@@ -23,12 +23,6 @@ REAL_NOTE = ("Boots the game in the emulator, hidden and muted, with this projec
              "game itself draws it. A minute or more (longer the first time a card is used); the emulator must be "
              "stopped.")
 
-#: PAD-1640: the Co-op Play row's style-picking form, told only while the Modes tab (where "Style picked" is) is
-#: shown: with the mode maker a preview switched off, no tab names it
-COOP_STYLE_WHERE = (" Where the Modes tab's co-op \"Style picked\" says the service menu (or both), the row is Off, "
-                    "Normal, Characters or Enhanced instead and picks the style. Where it says Alternative Modes, the "
-                    "row is ALTERNATIVE MODES: 0 Off; 1 On, the co-op and team games regular only; 2 Enhanced, "
-                    "everything with the start menu's version step (as with no row).")
 
 #: each setting of ours, its name, and where it is switched when not here
 SETTINGS = (
@@ -36,10 +30,21 @@ SETTINGS = (
     ("edition", "Edition", "Only for a card that holds several editions of the game (Write tab, Editions...): a "
                            "card of one edition has none to pick."),
     # Simon (2026-11-27, agreed with daveyvandy): "PAD - Item for coop play in service menu OFF/ON. SERVICE MENU - if
-    # set to have the item on will be able to turn coop off/on.. thats it." (PAD-1443 had taken the row away)
-    ("coop_play", "Co-op Play", "Ticking it switches co-op play on too. On the machine the row is Off / On: On, the "
-                                "start menu offers the co-op and team games (as with no row); Off, the stock game, "
-                                "reporting to Insider Connected as it always has."),
+    # set to have the item on will be able to turn coop off/on.. thats it." (PAD-1443 had taken the row away). Nathan
+    # Hestley (2026-12-01): it is ALTERNATIVE MODES - 0 Off, 1 Normal only, 2 All - with three rows after it
+    ("coop_play", "Alternative Modes", "Ticking it switches co-op play on too. On the machine: 0 Off, the stock "
+                                       "game, reporting to Insider Connected as it always has; 1 Normal only, the "
+                                       "co-op and team games at Normal; 2 All (to start with), as the three rows "
+                                       "after it say, within what Play options > Co-op & Teams ticks."),
+    ("alt_avail", "Modes Available", "Follows Alternative Modes, read at its 2: 0 Standard only, 1 Co-op only, "
+                                     "2 Teams only, 3 All. Its starting value is set on Play options > Co-op & "
+                                     "Teams."),
+    ("alt_style", "Default Style", "Follows Alternative Modes, read at its 2: 0 Normal, 1 Characters, 2 Enhanced - "
+                                   "the style a game plays when none is chosen. Starts on the project's default "
+                                   "style (Play options > Co-op & Teams)."),
+    ("alt_pick", "Style Selection", "Follows Alternative Modes, read at its 2: 0 Default style only (no style "
+                                    "step), 1 Player choice. Its starting value is set on Play options > Co-op & "
+                                    "Teams."),
     ("online_coop", "Online Co-op", "Set up on the Network tab (Online co-op). On the machine Off / On: Off, its "
                                     "score feed reports carry no online co-op counts; the scores still go."),
     ("handicap", "Handicap", ""),
@@ -153,9 +158,8 @@ class ServiceMenuTab(TabService):
                 continue
             if key == "video_modes" and not preview.enabled("modes"):   # PAD-1668: part of the mode maker's preview
                 continue
-            if key == "coop_play" and preview.enabled("modes"):
-                where += COOP_STYLE_WHERE
-            row = {"key": key, "name": name, "where": where, "can": False, "on": False, "note": ""}
+            row = {"key": key, "name": name, "where": where, "can": False, "on": False, "note": "",
+                   "sub": key in SM.ALT_SUB_KEYS}
             if key in SM.OFF_KEYS:                      # PAD-1393 round 2: ticked/unticked here
                 on = key in ticked                      # round 3: unticked until the owner ticks it
                 if on and key not in has:               # Simon: a row can go on before there is anything behind it
@@ -175,6 +179,9 @@ class ServiceMenuTab(TabService):
                 row.update(can=not why, on=on, note=why or ("" if on else (
                     "Not on the card: co-op play is always on. Tick to let the operator switch it." if coop else
                     "Not on the card: tick to add its row (and co-op play).")))
+            elif key in SM.ALT_SUB_KEYS:                # Nathan Hestley (2026-12-01): on with ALTERNATIVE MODES
+                on = CP.menu_asked(project)
+                row.update(on=on, note=where if on else "Not on the card: it comes with Alternative Modes.")
             elif key == "online_coop":                  # Simon (2026-11-27): ticked here, needs online co-op set up
                 from ...plugins.stern import online_coop as OC
                 on = key in ticked
@@ -200,7 +207,12 @@ class ServiceMenuTab(TabService):
             out.append(row)
         mine = SM.load(project)
         rank = {k: n for n, k in enumerate(mine["order"])}
-        return [r for _n, r in sorted(enumerate(out), key=lambda x: (rank.get(x[1]["key"], len(rank)), x[0]))]
+        out = [r for _n, r in sorted(enumerate(out), key=lambda x: (rank.get(x[1]["key"], len(rank)), x[0]))]
+        subs = [r for r in out if r["sub"]]             # Nathan: ALTERNATIVE MODES' rows always follow it
+        out = [r for r in out if not r["sub"]]
+        at = next((n + 1 for n, r in enumerate(out) if r["key"] == "coop_play"), len(out))
+        out[at:at] = subs
+        return out
 
     def publish(self):
         project = self._project()
@@ -278,14 +290,12 @@ class ServiceMenuTab(TabService):
         was = CP.menu_asked(project)
         if CP.load(project):
             CP.save(project, True, menu=on)
-        hist = history_log.diff_scalar("service menu  co-op play", "on the card" if was else "left off the card",
+        hist = history_log.diff_scalar("service menu  alternative modes", "on the card" if was else "left off the card",
                                        "on the card" if on else "left off the card")
         history_log.record(project, [hist] if hist else [])
         if was != on:
-            self.log("[service menu] Co-op Play %s - the card gets it at the next Write"
+            self.log("[service menu] Alternative Modes %s - the card gets it at the next Write"
                      % ("on the card" if on else "left off the card"))
-        if not on:                                      # no row: the style is the start menu's again
-            CP.save_place(project, "start")
         ok = True
         if not on and data["coop"]:
             data["coop"] = False
@@ -312,7 +322,7 @@ class ServiceMenuTab(TabService):
         project = self._project()
         if not project:
             return False
-        keys = [r["key"] for r in self._settings(project)]
+        keys = [r["key"] for r in self._settings(project) if not r["sub"]]   # Nathan: the sub rows move with theirs
         if key not in keys:
             return False
         i = keys.index(key)
