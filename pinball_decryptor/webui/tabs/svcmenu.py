@@ -333,6 +333,15 @@ class ServiceMenuTab(TabService):
             shown = owner
         else:
             shown = [dict(q, id="auto%d" % n) for n, q in enumerate(shown)]
+            # Simon (2026-12-03): Special Settings is a folder like the others - PAD's own pages (nothing laid out yet)
+            # and anything on the page itself show inside a Special Settings folder under Machine Settings
+            if home or any(q["under"] == "custom" for q in shown):
+                for q in shown:
+                    if q["under"] == "custom":
+                        q.update(under="machine", **({} if q.get("in") else {"in": SM.SPECIAL_ID}))
+                shown.insert(0, {"name": SM.OWN_HOME, "category": 15, "under": "machine", "keys": list(home),
+                                 "id": SM.SPECIAL_ID})
+                home = []
         rows = self.get("settings") or []
         labels = {x["key"]: (mine["names"].get(x["key"]) or x["name"]) for x in rows}
         # Simon (2026-12-02): the map's two panels - "Settings", every setting switched on but placed nowhere (no row:
@@ -413,9 +422,8 @@ class ServiceMenuTab(TabService):
             clean.append(dict({"name": name, "keys": keys_of(p.get("keys")),
                                "under": p.get("under") if p.get("under") in SM.UNDER else "custom"},
                               **{k: str(p[k]) for k in ("id", "in") if p.get(k)}))
-        # Simon (2026-12-02: "I want ONE more folder level allowable"): a folder in a folder holds no folders
-        ins = {p.get("id"): p.get("in") for p in clean}
-        if any(p.get("in") and ins.get(p["in"]) for p in clean):
+        # Simon (2026-12-03): three folder levels, no deeper
+        if _too_deep(clean):
             return False
         machine = keys_of(machine)
         for keys in [home, machine] + [p["keys"] for p in clean]:
@@ -456,7 +464,7 @@ class ServiceMenuTab(TabService):
                                "under": pg.get("under") if pg.get("under") in SM.UNDER else "custom"},
                               **{k: str(pg[k]) for k in ("id", "in") if pg.get(k)}))
         ins = {p.get("id"): p.get("in") for p in pages}  # PR #62 review: as set_layout, a folder in a folder holds
-        if any(p.get("in") and ins.get(p["in"]) for p in pages):     # no folders
+        if _too_deep(pages):                                          # three folder levels
             return None
         lay = self.get("layout") or {}
         off = set(listed(st.get("off")))
@@ -842,6 +850,19 @@ def _switched_off(key, project):
     except Exception:                                   # noqa: BLE001 - the stand-in values then
         return None
     return None
+
+
+def _too_deep(pages):
+    """Simon (2026-12-03): a folder more than three levels down (service_menu.FOLDER_DEPTH)."""
+    from ...plugins.stern import service_menu as SM
+    ins = {p.get("id"): p.get("in") for p in pages}
+    for p in pages:
+        d, at = 1, p.get("in")
+        while at and d <= SM.FOLDER_DEPTH:
+            d, at = d + 1, ins.get(at)
+        if d > SM.FOLDER_DEPTH:
+            return True
+    return False
 
 
 def _counted(keys, lay):
