@@ -543,21 +543,29 @@ function MenuMap({ lay, onOpen }) {
   // level of folders (three at most), then the settings
   const widest = (xs, min, chrome) => Math.max(min, ...xs.map((x) => nameWidth(x) + chrome));
   const deepest = Math.max(0, ...pages.map(depthOf));
+  const tW = widest([...placed].map((k) => names[k] || label(k)), MAP.tW, TILE_CHROME);
+  // Simon (2026-12-03): "Saved Progress and Edition are connected to machine settings ... it isn't clear that is where
+  // they come from" - a parent's own settings sit straight under its box, a little in, joined by a short elbow line;
+  // the first column of folders moves right to make room for them
+  const UNDER_IN = 28, UNDER_GAP = 12;
+  const underX = (id) => MAP.rootX + ROOT_X[id] + UNDER_IN;
+  const underRight = Math.max(0, ...ROOTS.filter((r) => r.sets && own[r.id].length).map((r) => underX(r.id) + tW));
   const colW = [0], colX = [0];
   for (let d = 1; d <= Math.max(1, deepest); d++) {
     colW[d] = widest(pages.filter((p) => depthOf(p) === d).map((p) => p.name), d === 1 ? MAP.fW : MAP.sW, FOLDER_CHROME);
-    colX[d] = d === 1 ? MAP.fX : colX[d - 1] + colW[d - 1] + COL_GAP;
+    colX[d] = d === 1 ? Math.max(MAP.fX, underRight ? underRight + COL_GAP : 0) : colX[d - 1] + colW[d - 1] + COL_GAP;
   }
-  const tW = widest([...placed].map((k) => names[k] || label(k)), MAP.tW, TILE_CHROME);
   const M = { ...MAP, fW: colW[1], sX: colX[2] || MAP.sX, sW: colW[2] || MAP.sW, tW };
-  const tileX = deepest ? colX[deepest] + colW[deepest] + COL_GAP : MAP.sX;
+  const tileX = deepest ? colX[deepest] + colW[deepest] + COL_GAP : colX[1];
   let y = 0;
   const tiles = [], nodeY = {}, rootY = {}, bands = [];
-  const putTiles = (keys, to) => { keys.forEach((k, j) => tiles.push({ k, to, y: y + j * M.row })); y += keys.length * M.row; };
+  const putTiles = (keys, to) => { keys.forEach((k, j) => tiles.push({ k, to, x: tileX, y: y + j * M.row })); y += keys.length * M.row; };
   const centre = (top) => top + (y - top - (M.row - M.tileH)) / 2 - M.pageH / 2;
   for (const r of ROOTS) {
     const top = y;
-    if (r.sets && own[r.id].length) { putTiles(own[r.id], "root:" + r.id); y += M.groupGap; }
+    const mine = r.sets ? own[r.id] : [];
+    mine.forEach((k, j) => tiles.push({ k, to: "root:" + r.id, under: true, x: underX(r.id), y: top + 80 + UNDER_GAP + j * M.row }));
+    const below = mine.length ? top + 80 + UNDER_GAP + mine.length * M.row - (M.row - M.tileH) : top;
     // a folder's settings, then the folders in it (and theirs), each folder centred on what it holds
     const putFolder = (f, n) => {
       const fTop = y;
@@ -571,7 +579,9 @@ function MenuMap({ lay, onOpen }) {
       y += M.groupGap;
     }
     if (y - top < 84) y = top + 84;                  // a parent's box is 80 high
-    rootY[r.id] = top + (y - top) / 2 - 40;
+    // a parent with settings of its own sits at the top of its part, its settings under it; else centred on its folders
+    rootY[r.id] = mine.length ? top : top + (y - top) / 2 - 40;
+    if (mine.length && y < below + M.groupGap) y = below + M.groupGap;
     bands.push({ id: r.id, top: top - M.rootGap / 2 });
     y += M.rootGap;
   }
@@ -743,8 +753,10 @@ function MenuMap({ lay, onOpen }) {
           marker-end="url(#mm-arrow)" />`)}
         ${pages.map((p) => wire(p.in ? outOf("pg:" + p.in) : outOf("root:" + p.under), nodeX(p), nodeY[p.id] + M.pageH / 2,
           colourOf(p.id), flash === "page:" + p.id, "w" + p.id))}
-        ${tiles.map((t) => wire(outOf(t.to), tileX, t.y + M.tileH / 2,
-          t.to.startsWith("root:") ? ROOT_COLOUR : colourOf(t.to.slice(3)), flash === t.k, "t" + t.k))}
+        ${tiles.map((t) => (t.under
+          ? html`<path key=${"t" + t.k} class=${cx("mm-wire", flash === t.k && "lit")} stroke=${ROOT_COLOUR}
+              d=${`M${t.x - UNDER_IN + 12},${rootY[t.to.slice(5)] + 80} L${t.x - UNDER_IN + 12},${t.y + M.tileH / 2} L${t.x},${t.y + M.tileH / 2}`} />`
+          : wire(outOf(t.to), t.x, t.y + M.tileH / 2, colourOf(t.to.slice(3)), flash === t.k, "t" + t.k)))}
       </svg>
       ${ROOTS.map((r) => html`<div key=${"root" + r.id}
           class=${cx("mm-node mm-root", "mm-r-" + r.id, r.id === "custom" && "mm-home", ring("root:" + r.id))}
@@ -776,7 +788,7 @@ function MenuMap({ lay, onOpen }) {
         <button type="button" class="mm-x" title="Remove this folder (and the folders in it): its settings go back to the Settings panel"
           onClick=${(e) => { e.stopPropagation(); removeFolder(p.id); }}>×</button>
       </div>`)}
-      ${tiles.map((t) => tileEl(t.k, t.to, { left: tileX + "px", top: t.y + "px", width: M.tW + "px" },
+      ${tiles.map((t) => tileEl(t.k, t.to, { left: t.x + "px", top: t.y + "px", width: M.tW + "px" },
         t.to.startsWith("root:") ? ROOT_COLOUR : colourOf(t.to.slice(3))))}
     </div></div>
     ${ask ? html`<${Modal} title="Put Edition in the menu?" onClose=${() => setAsk(null)}
