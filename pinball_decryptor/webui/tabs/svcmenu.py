@@ -585,7 +585,7 @@ class ServiceMenuTab(TabService):
 
     @rpc
     def auto_pages(self):
-        """Back to PAD's own grouping of the pages (the names the owner gave the settings stay)."""
+        """The switched-on settings laid out as the example layout (the names the owner gave the settings stay)."""
         from ...plugins.stern import service_menu as SM
         project = self._project()
         if not project:
@@ -597,8 +597,11 @@ class ServiceMenuTab(TabService):
         on = [x["key"] for x in (self.get("settings") or []) if x.get("on")]
         # a folder's size as it will be: EDITION in the layout (switched on) takes its row
         most = lay.get("rows_ed") if "edition" in on else lay.get("rows_no_ed")
-        auto = SM.default_layout(on, int(most or lay.get("rows_a_page") or 2))
+        # Simon (2026-12-03: "build auto from this retaining all names as they stand"): his example layout, switched-on
+        # settings only; his setting names go on where the owner has not named them
+        auto = SM.auto_layout(on, int(most or lay.get("rows_a_page") or 2))
         data["pages"], data["home"], data["machine"] = auto["pages"], auto["home"], auto["machine"]
+        data["names"] = dict(auto["names"], **data["names"])
         self._save(project, data, "pages back to automatic")
         return True
 

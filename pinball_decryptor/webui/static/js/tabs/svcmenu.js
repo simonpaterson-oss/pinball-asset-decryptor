@@ -762,7 +762,7 @@ function MenuMap({ lay, onOpen }) {
         <${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".sm-hero")}
           title="Scroll down to the machine screen below: the menu as the operator will see it">See it on the machine ↓<//>
         <${Button} size="sm" kind="ghost" icon="refresh" onClick=${() => { remember(); call("svcmenu.auto_pages"); }}
-          title="Puts the settings you have switched on into PAD's folders, a folder for each kind. Your names stay.">Automatic layout<//>
+          title="Lays out the settings you have switched on the way the example layout does. Folders with none of them are left out. Your names stay.">Automatic layout<//>
         <${Button} size="sm" kind="ghost" icon="list" onClick=${() => { remember(); call("svcmenu.example_pages"); }}
           title=${"Puts every setting into an example layout, so you can see the whole menu.\nNothing is switched on or off: a setting that isn't set up shows as a stand-in and does nothing."}>Example layout<//>
         ${/* Simon (2026-12-03): "we had better have a 'Clear' button" */ ""}
