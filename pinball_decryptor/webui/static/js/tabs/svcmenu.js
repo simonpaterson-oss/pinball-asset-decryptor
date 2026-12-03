@@ -719,7 +719,21 @@ function MenuMap({ lay, onOpen }) {
       Click a name to rename it. On the machine a list shows its folders first, then its settings.</p>
     <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
     <div class="mm-wrap">
-    <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}>
+    <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
+        onDragOver=${(e) => { if (drag && drag.kind !== "set") e.preventDefault(); }}
+        onDrop=${(e) => {
+          // Simon (2026-12-03: "I can't drag this folder to below custom code"): a folder dropped on the empty space of
+          // a parent's part of the map goes to the bottom of that parent's list
+          if (!drag || drag.kind === "set") return;
+          e.preventDefault();
+          const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+          const band = [...bands].reverse().find((b) => y >= b.top) || bands[0];
+          const to = "root:" + band.id;
+          const why = whyFolder(drag.kind === "new" ? {} : { id: drag.id }, to, "inside");
+          if (why) warn(to, why);
+          else moveFolder(drag.kind === "new" ? {} : { id: drag.id }, to, "inside");
+          setDrag(null); setOver(null);
+        }}>
       ${bands.map((b, i) => (i ? html`<div key=${"b" + b.id} class="mm-band" style=${{ top: b.top + "px", width: W + "px" }} />` : null))}
       <svg class="mm-wires" width=${W} height=${H} aria-hidden="true">
         <defs><marker id="mm-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
