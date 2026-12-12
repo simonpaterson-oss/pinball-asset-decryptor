@@ -1120,10 +1120,7 @@ static const struct pm_mode drawn_owner = { "co-op cards", 0, 0, 0, 0, 0 };
  * while its practice game is on */
 static const struct pm_mode ftq_owner = { "flipper techniques", 0, 0, 0, 0, 0 };
 static int ftq_live;
-static int runs_now(const struct pm_mode *m)
-{
-    return m && (m == running || m == &drawn_owner || (m == &ftq_owner && ftq_live) || layer_of(m) >= 0);
-}
+static int runs_now(const struct pm_mode *m) { return m && (m == running || m == &drawn_owner || (m == &ftq_owner && ftq_live) || layer_of(m) >= 0); }
 /* any mode of ours is running */
 static int any_ours(void) { return running || n_layers; }
 /* PAD-1656: the mode that has the game in screen game state (pm_screen_game, the buttons section below); 0 = none.
