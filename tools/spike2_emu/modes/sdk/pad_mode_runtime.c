@@ -1116,7 +1116,14 @@ static int layer_of(const struct pm_mode *m)
 /* m is running: the base, or a layer */
 /* PAD-2015: the co-op cards' own drawing (section "drawn screens") owns its pictures as a mode would, always running */
 static const struct pm_mode drawn_owner = { "co-op cards", 0, 0, 0, 0, 0 };
-static int runs_now(const struct pm_mode *m) { return m && (m == running || m == &drawn_owner || layer_of(m) >= 0); }
+/* Simon (2026-12-12): FLIPPER TECHNIQUES' lights, held game modes and screen (section "FLIPPER TECHNIQUES"), running
+ * while its practice game is on */
+static const struct pm_mode ftq_owner = { "flipper techniques", 0, 0, 0, 0, 0 };
+static int ftq_live;
+static int runs_now(const struct pm_mode *m)
+{
+    return m && (m == running || m == &drawn_owner || (m == &ftq_owner && ftq_live) || layer_of(m) >= 0);
+}
 /* any mode of ours is running */
 static int any_ours(void) { return running || n_layers; }
 /* PAD-1656: the mode that has the game in screen game state (pm_screen_game, the buttons section below); 0 = none.
@@ -12931,12 +12938,14 @@ static void on_tick(pm_reg *r)
 
 /* every mode's .shot, as it always was when no layer runs (the modes in the order they are registered); with
  * layers running, our running modes first, top-down, then the rest - each mode once, whatever begins or ends */
+static void ftq_shot(uint64_t mask);           /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
 static void deliver_shot(uint64_t mask)
 {
     const struct pm_mode *m, *order[LAYERS_MAX + 1];
     int n = 0, i, j;
     shot_claim = -1;
     shot_delivering = 1;
+    ftq_shot(mask);                          /* Simon (2026-12-12): FLIPPER TECHNIQUES flashes a shot's inserts */
     if (!n_layers) {
         EACH_MODE(m) if (m->shot) HL_CB(m, m->shot(mask));
     } else {
@@ -13080,6 +13089,8 @@ static void roster_late_run(const char *why);
 static void place_ball_end(void);         /* PAD-710 */
 static void og_ball_end(void);                   /* PAD-1400, below */
 static void prc_ball_end(void);                  /* PAD-2004 round 2: PRACTICE MODE's turns and its menu, below */
+static void ftq_ball_end(void);                  /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
+static void ftq_shot(uint64_t mask);
 static void on_ball_end(pm_reg *r)
 {
     static int said;
@@ -13105,6 +13116,7 @@ static void on_ball_end(pm_reg *r)
     fl_done("the ball ended", 0);             /* PAD-1406: the game's next ball brings them back */
     ball_end_hold_run();                      /* PAD-622: a mode's total first, as the game's own mini-wizards */
     beh.holding = 0;
+    ftq_ball_end();                           /* Simon (2026-12-12): FLIPPER TECHNIQUES' drain after its time */
     prc_ball_end();                           /* PAD-2004 round 2: the next player's turn, or the practice menu */
     beh.tilts = pm_event("tilt") >= 0 ? event_count(pm_event("tilt")) : 0;
     if (disp_linger_until) disp_release("the ball ended");
@@ -18552,9 +18564,11 @@ static const char *frame_caption_word;       /* PAD-2004: the words it has now (
 
 /* PAD-2004: letter the entry's caption message *cmsg* for the item it shows (*stock*: one of the game's own modes
  * PRACTICE MODE put there, PRACTICE; a pack's challenge, the game's CHALLENGE), or put the game's words back (*back*) */
+static void ftq_ahead(void);                 /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
 static void frame_caption(long cmsg, int stock, int back, int arriving)
 {
     long cap = pm_port_value("challenge_menu_caption", 0);
+    if (stock < 0 && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
     const char *w = back ? 0 : stock ? "PRACTICE" : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
     if (!w && frame_caption_msg) {
@@ -19762,7 +19776,8 @@ static int dto_for(const struct pm_mode *m)
 
 static int block_live(void)
 {
-    return block_owner && (running == block_owner || dto_for(block_owner));
+    return block_owner && (running == block_owner || dto_for(block_owner)
+                           || (block_owner == &ftq_owner && ftq_live));   /* Simon (2026-12-12): FLIPPER TECHNIQUES */
 }
 
 static unsigned dto_trough_hits(void)
@@ -39204,6 +39219,7 @@ static int startm_call(const char *route, unsigned n, const char **why)
 
 static void msel_ball_tick(void);        /* PAD-2004, below */
 static void prc_tick(void);              /* PAD-2004 round 2, below */
+static void ftq_tick(void);              /* Simon (2026-12-12), below */
 static void on_startm_tick(pm_reg *regs)
 {
     char b[40], nm[24];
@@ -39226,6 +39242,7 @@ static void on_startm_tick(pm_reg *regs)
     }
     msel_ball_tick();                                         /* PAD-2004: MODE SELECT's pick on the BALL line */
     prc_tick();                                               /* PAD-2004 round 2: the practice game's turns */
+    ftq_tick();                                               /* Simon (2026-12-12): FLIPPER TECHNIQUES */
     if (!startm.pending) return;
     if (startm.after && pm_ms() - startm.at < startm.after) return;   /* PAD-2004 */
     if (!pm_player() || !pm_in_game()) {
@@ -39385,9 +39402,12 @@ static int msel_take(unsigned slot)              /* never called: a stock pick g
 }
 
 static void prc_begin(int i, const char *how);   /* PAD-2004 round 2, below */
+static void ftq_picked(int k);                   /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
+static int ftq_line(const char *p);
 static void msel_picked(int k)
 {
     unsigned i = (unsigned)own_challenge[k].stock - 1u;
+    if (own_challenge[k].stock < 0) { ftq_picked(k); return; }
     if (i >= (unsigned)msel.n) return;
     if (!startm_hook()) return;
     prc_begin((int)i, "picked on the start menu");
@@ -39464,6 +39484,7 @@ static void msel_arm(void)
                 v = (pm_addr)number(&p, &ok);
                 if (ok && is_ball) cfg_ball = (long)v;
                 else if (ok) cfg_table = v;
+            } else if (ftq_line(p)) {                        /* Simon (2026-12-12): FLIPPER TECHNIQUES */
             } else if ((str_starts(p, "mode ") || str_starts(p, "mode\t")) && msel.n < N_MSEL
                        && msel_line(p + 5, route, sizeof route, &num, &name)) {
                 str_copy(msel_mode[msel.n].route, sizeof msel_mode[msel.n].route, route, sizeof route);
@@ -40184,10 +40205,13 @@ static int prc_fresh(int mode, unsigned players)
 }
 
 /* the game's player change after the last player's bonus: the menu, then the next round from player 1 or the end */
+static unsigned ftq_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3);   /* below */
+static int ftq_ending(void);
 static unsigned prc_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
 {
     unsigned ball = prc_ball(), players = prc_players();
     int mode = prc.mode, how;
+    if (ftq_ending()) return ftq_change(r0, r1, r2, r3);       /* Simon (2026-12-12): FLIPPER TECHNIQUES' end */
     prc_held = 0;
     if (!prc.on || !pm_player()) return coop_change_game(r0, r1, r2, r3);
     say("practice mode: every player has played %s - the menu, after the bonus", msel_mode[prc.mode].name);
@@ -40295,6 +40319,349 @@ static void prc_arm(void)
         ? "the menu on the BALL line" : !chg_balls_hooked() ? "the game as long as its own (no balls getter: no menu)"
         : "the game's end (no BALL line, proc_sleep or flipper buttons: no menu)");
 }
+
+/* ---- FLIPPER TECHNIQUES (Simon, 2026-12-12) ----------------------------------------------------------------------
+ * Simon: "another mode alongside practice called Flipper Techniques. When this is selected the player is then given the
+ * option of Game Length Choices - 10 mins, 5 mins 1min. ... For the set time the ball save will be active, Autolaunch
+ * waits for 30 seconds. On screen show a video or animation of ... one of these techniques. Holding action button for
+ * five seconds will drop them back to the menu they came from. Lighting: Ideally only the sling areas are normally
+ * lit, everything else is low brightness. However anything a ball hits which has an LED close to it - that LED should
+ * flash. If you have doubt about locations just don't flash anything". His answers: under PRACTICE beside GAME MODES;
+ * the time up stops the ball save and the ball plays on until it drains, then the start menu.
+ * modeselect.cfg's ftq_ lines (flipper_techniques.cfg_lines): ftq_time <minutes> - one entry each in the PRACTICE
+ * entry's FLIPPER TECHNIQUES folder (own_challenge, stock = -minutes); ftq_gfx (the clip's frames f000... and a font),
+ * ftq_frames <n> <ms each>, ftq_name, ftq_launch <ms>, ftq_hold <ms>, ftq_lit <inserts kept lit>. Picked, the game plays
+ * a Standard game (a practice game: off Insider Connected) and as its ball starts:
+ * - every insert dimmed (FTQ_DIM) but the lit ones (white), held by ftq_owner; a shot flashes its inserts (pm_lamp_flash:
+ *   only inserts the port ties to a shot - an insert with no shot never flashes);
+ * - the game's modes kept from starting (pm_block_game_modes), so the table is the player's to practise on;
+ * - the clip drawn full screen over the game's display (pm_gfx), the time left under it;
+ * - the ball waits in the shooter lane FTQ launch ms, then is launched for the player (the game's ball_launch);
+ * - once it left the lane, a ball save to the end of the time, renewed before each runs out (pm_ball_save: 120 s at most);
+ * - Action held ftq_hold ms, or the ball's end after the time, goes back to the start menu with the game's own reset
+ *   (as the practice menu's START MENU: no match, no high scores, no game over). */
+#define FTQ_DIM 0x101010u
+#define FTQ_LIT 0xffffffu
+#define FTQ_FLASH 0xffffffu
+#define FTQ_FLASH_MS 350u
+#define FTQ_MAX_FRAMES 200
+#define FTQ_SAVE_AHEAD_MS 20000ul
+static struct {
+    int armed, on, minutes, frames, frame_ms, launched, lane_was, time_up, ending, lamps, blocked, set, fnt, shown_f,
+        shown_s, calls, warm, flashes;
+    unsigned overs, launch_ms, hold_ms;
+    unsigned long began, end_at, saved_until, held_since, last_call;
+    char gfx[64], name[40], lit[512];
+    int pic[FTQ_MAX_FRAMES];
+} ftq;
+
+static void ftq_as(int on) { static const struct pm_mode *was; if (on) { was = current; current = &ftq_owner; } else current = was; }
+
+/* the set read ahead while the start menu shows (a read at the pick would stop the game while it reads) */
+static void ftq_ahead(void)
+{
+    if (!ftq.armed || ftq.warm || !ftq.gfx[0]) return;
+    ftq.warm = 1;
+    ftq_as(1);
+    pm_gfx_preload(ftq.gfx);
+    ftq_as(0);
+}
+
+/* "M:SS" of ms (tests lift it verbatim) */
+static void ftq_clock(char *w, unsigned cap, unsigned long ms)
+{
+    unsigned long s = (ms + 999ul) / 1000ul;
+    pm_snprintf(w, cap, "%lu:%02lu", s / 60ul, s % 60ul);
+}
+
+/* the clip's frame at `since` ms into the mode (tests lift it verbatim) */
+static int ftq_frame_at(unsigned long since, int frames, int ms)
+{
+    if (frames <= 0) return -1;
+    if (ms <= 0) ms = 100;
+    return (int)((since / (unsigned long)ms) % (unsigned long)frames);
+}
+
+static void ftq_draw(unsigned long now)
+{
+    char w[64], t[16];
+    int f = ftq_frame_at(now - ftq.began, ftq.frames, ftq.frame_ms), s;
+    unsigned pw = 0, ph = 0;
+    float k;
+    unsigned long left = ftq.end_at > now ? ftq.end_at - now : 0;
+    s = ftq.held_since ? (int)((now - ftq.held_since) / 1000ul) + 1000 : !ftq.launched ? (int)((now - ftq.began) / 1000ul)
+        : ftq.time_up ? -2 : (int)(left / 1000ul);
+    if (f == ftq.shown_f && s == ftq.shown_s) return;
+    ftq.shown_f = f;
+    ftq.shown_s = s;
+    ftq_as(1);
+    if (!ftq.set && ftq.gfx[0]) {
+        int i;
+        ftq.set = pm_gfx_load(ftq.gfx);
+        ftq.fnt = ftq.set ? pm_gfx_font(ftq.set, 0) : 0;
+        for (i = 0; i < ftq.frames && i < FTQ_MAX_FRAMES; i++) {
+            char nm[8];
+            pm_snprintf(nm, sizeof nm, "f%03d", i);
+            ftq.pic[i] = ftq.set ? pm_gfx_picture(ftq.set, nm) : 0;
+        }
+        say("flipper techniques: %s - %s, %d frames of %d ms", ftq.gfx, ftq.set ? "loaded" : "could not be loaded",
+            ftq.frames, ftq.frame_ms);
+        if (!ftq.set) ftq.gfx[0] = 0;                 /* not again */
+    }
+    if (ftq.set && pm_gfx_begin()) {
+        pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.88f, 0);
+        if (ftq.fnt) {
+            pm_gfx_text(ftq.fnt, "FLIPPER TECHNIQUES", 680.0f, 18.0f, 52.0f, PM_ALIGN_CENTER, 0xffc828u, 1.0f, 1);
+            pm_gfx_text(ftq.fnt, ftq.name, 680.0f, 82.0f, 40.0f, PM_ALIGN_CENTER, 0xffffffu, 1.0f, 1);
+        }
+        if (f >= 0 && f < FTQ_MAX_FRAMES && ftq.pic[f] && pm_gfx_picture_size(ftq.pic[f], &pw, &ph) && pw && ph) {
+            struct pm_quad q = { 0 };
+            k = 900.0f / (float)pw;
+            if (460.0f / (float)ph < k) k = 460.0f / (float)ph;
+            q.pic = ftq.pic[f];
+            q.x = 680.0f; q.y = 375.0f; q.ax = 0.5f; q.ay = 0.5f;
+            q.scale_x = q.scale_y = k;
+            q.alpha = 1.0f;
+            q.depth = 1;
+            pm_gfx_quad(&q);
+        }
+        if (ftq.fnt) {
+            if (ftq.held_since) {
+                unsigned long held = now - ftq.held_since;
+                pm_snprintf(w, sizeof w, "BACK TO THE MENU IN %lu", held >= ftq.hold_ms ? 0ul
+                            : (ftq.hold_ms - held + 999ul) / 1000ul);
+            } else if (!ftq.launched) {
+                unsigned long gone = now - ftq.began;
+                pm_snprintf(w, sizeof w, "BALL LAUNCHES IN %lu", gone >= ftq.launch_ms ? 0ul
+                            : (ftq.launch_ms - gone + 999ul) / 1000ul);
+            } else if (ftq.time_up)
+                str_copy(w, sizeof w, "TIME UP - PLAY ON TO THE DRAIN", 31);
+            else {
+                ftq_clock(t, sizeof t, left);
+                pm_snprintf(w, sizeof w, "TIME LEFT %s", t);
+            }
+            pm_gfx_text(ftq.fnt, w, 680.0f, 630.0f, 48.0f, PM_ALIGN_CENTER, 0xffffffu, 1.0f, 1);
+            pm_gfx_text(ftq.fnt, "HOLD ACTION 5 SECONDS: BACK TO THE MENU", 680.0f, 704.0f, 28.0f, PM_ALIGN_CENTER,
+                        0xb8bccau, 1.0f, 1);
+        }
+        pm_gfx_end();
+    }
+    ftq_as(0);
+}
+
+/* the lights, the game's modes held off and the screen taken down (0), or the lights and the hold on (1) */
+static void ftq_things(int on)
+{
+    ftq_as(1);
+    if (on) {
+        ftq.lamps = pm_lamp_all(FTQ_DIM, PM_LAMP_SOLID, 0) > 0;
+        if (ftq.lamps && ftq.lit[0]) pm_lamp_set(ftq.lit, FTQ_LIT, PM_LAMP_SOLID, 0);
+        ftq.blocked = pm_block_game_modes(1);
+    } else {
+        if (ftq.lamps) pm_lamp_release_all();
+        if (ftq.blocked) pm_block_game_modes(0);
+        if (ftq.set) { pm_gfx_clear(); pm_gfx_free(ftq.set); }
+        ftq.lamps = ftq.blocked = ftq.set = 0;
+        ftq.warm = 0;
+    }
+    ftq_as(0);
+}
+
+static void ftq_off(const char *why)
+{
+    if (!ftq.on) return;
+    ftq_things(0);
+    ftq.on = 0;
+    ftq_live = 0;
+    say("flipper techniques: over (%s)", why);
+}
+
+static void ftq_begin(int minutes)
+{
+    unsigned long now = pm_ms();
+    ftq.on = 1;
+    ftq_live = 1;
+    ftq.minutes = minutes;
+    ftq.began = now;
+    ftq.end_at = 0;                                    /* the time counts from the launch (ftq_tick) */
+    ftq.overs = prc_overs();
+    ftq.launched = ftq.lane_was = ftq.time_up = ftq.ending = ftq.calls = ftq.flashes = 0;
+    ftq.saved_until = ftq.held_since = ftq.last_call = 0;
+    ftq.shown_f = ftq.shown_s = -1;
+    ftq_things(1);
+    say("flipper techniques: %d minute(s) of %s - %s, the game's modes %s, the ball launched after %u ms", minutes,
+        ftq.name, ftq.lamps ? "the lit inserts kept, the rest dimmed" : "the lights stay the game's (no lamp layer)",
+        ftq.blocked ? "held off" : "not held off (this port cannot)", ftq.launch_ms);
+}
+
+/* the game's reset from a process of ours (the practice menu's START MENU's) */
+static void ftq_to_start(const char *why)
+{
+    proc_create_fn mk = (proc_create_fn)(unsigned long)fn("proc_create");
+    unsigned id = (unsigned)pm_port_value("show_proc", 0) & 0xffffu;
+    ftq_off(why);
+    if (prc_reset_fn && id && mk && mk(id + 52u, prc_reset_proc, 0)) {
+        say("flipper techniques: back to the start menu with the game's own reset");
+        return;
+    }
+    say("flipper techniques: %s - the game plays on as a Standard game", prc_reset_fn
+        ? "the reset's process could not start" : "this card has no reset for the game");
+}
+
+/* every STARTM_POLL_TICKS of the game's tick */
+static void ftq_tick(void)
+{
+    unsigned long now = pm_ms();
+    int lane, in;
+    if (!ftq.on) return;
+    if (ftq.ending) return;                            /* the ball's end goes to the start menu */
+    if (!pm_player() || prc_overs() != ftq.overs) { ftq_off("the game ended"); return; }
+    lane = msel_lane();
+    in = game_flag((unsigned)pm_port_value("ball_launch_flag", 0));
+    if (lane < 0) lane = in == 1;                      /* no shooter lane switch: the game's launch flag */
+    if (!ftq.launched) {
+        if (lane > 0) ftq.lane_was = 1;
+        if (ftq.lane_was && lane == 0) {
+            ftq.launched = 1;
+            ftq.end_at = now + (unsigned long)ftq.minutes * 60000ul;
+            say("flipper techniques: the ball left the shooter lane after %lu ms - %d minute(s) from now", now - ftq.began,
+                ftq.minutes);
+        } else if (now - ftq.began >= ftq.launch_ms && fn("ball_launch") && (in == 1 || lane > 0)
+                   && (!ftq.calls || now - ftq.last_call >= 500ul) && ftq.calls < 10) {
+            ftq.calls++;
+            ftq.last_call = now;
+            sg_own_launch = 1;
+            ((int (*)(void))(unsigned long)fn("ball_launch"))();
+            sg_own_launch = 0;
+            if (ftq.calls == 1) say("flipper techniques: %u ms waited - the ball is launched for the player", ftq.launch_ms);
+        }
+    }
+    if (ftq.launched && !ftq.time_up) {
+        if (now >= ftq.end_at) {
+            ftq.time_up = 1;
+            say("flipper techniques: the time is up - no more ball save, the ball plays on to its drain");
+        } else if (!ftq.saved_until || (now + FTQ_SAVE_AHEAD_MS >= ftq.saved_until && ftq.saved_until < ftq.end_at)) {
+            unsigned long secs = (ftq.end_at - now + 999ul) / 1000ul;
+            if (secs > 120ul) secs = 120ul;
+            if (pm_ball_save((unsigned)secs)) ftq.saved_until = now + secs * 1000ul;
+            else ftq.saved_until = now + 2000ul;       /* refused (a drain being served): asked again soon */
+        }
+    }
+    if (msel.action && prc_sw(msel.action)) {
+        if (!ftq.held_since) ftq.held_since = now | 1ul;
+        else if (now - ftq.held_since >= ftq.hold_ms) { ftq_to_start("Action held"); return; }
+    } else
+        ftq.held_since = 0;
+    ftq_draw(now);
+}
+
+/* a shot: its inserts flash */
+static void ftq_shot(uint64_t mask)
+{
+    int n;
+    if (!ftq.on || !ftq.lamps || !mask) return;
+    ftq_as(1);
+    n = pm_lamp_flash(mask, FTQ_FLASH, FTQ_FLASH_MS);
+    ftq_as(0);
+    if (n > 0 && ftq.flashes++ < 3)
+        say("flipper techniques: a shot (%08x_%08x) flashed %d insert(s)", (unsigned)(mask >> 32), (unsigned)mask, n);
+}
+
+/* from on_ball_end, on the game thread: inside the time a ball save's drain never ends the ball (a tilt does); after
+ * it, the drain is the end - the start menu, from the game's player change after the bonus (as the practice menu) */
+static void ftq_ball_end(void)
+{
+    if (!ftq.on || ftq.ending) return;
+    ftq.ending = 1;
+    ftq_things(0);
+    if (coop_change_game) {
+        prc_held = 1;
+        say("flipper techniques: the ball ended%s - the start menu after its bonus", ftq.time_up ? " after the time"
+            : " inside the time (a tilt, or no ball save)");
+        return;
+    }
+    ftq.ending = 0;
+    ftq_to_start("the ball ended (no player change to wait in)");
+}
+
+/* in the game's player change: the start menu (prc_to_start's reset) */
+static unsigned ftq_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
+{
+    unsigned ball = prc_ball();
+    prc_held = 0;
+    ftq.ending = 0;
+    ftq.on = 1;                                        /* ftq_off says it once */
+    ftq_off("the ball ended - back to the start menu");
+    return prc_to_start(ball, 0, r0, r1, r2, r3);
+}
+
+/* the picked entry (own_challenge stock -minutes) */
+static void ftq_picked(int k)
+{
+    int minutes = -own_challenge[k].stock;
+    if (!ftq.armed || minutes <= 0) return;
+    if (!startm_hook()) return;
+    ftq_begin(minutes);
+}
+
+/* modeselect.cfg's ftq_ lines (from msel_arm): 1 when the line was one */
+static int ftq_line(const char *p)
+{
+    int ok, j;
+    if (!str_starts(p, "ftq_")) return 0;
+    if (str_starts(p, "ftq_gfx ")) str_copy(ftq.gfx, sizeof ftq.gfx, p + 8, sizeof ftq.gfx);
+    else if (str_starts(p, "ftq_name ")) str_copy(ftq.name, sizeof ftq.name, p + 9, sizeof ftq.name);
+    else if (str_starts(p, "ftq_lit ")) str_copy(ftq.lit, sizeof ftq.lit, p + 8, sizeof ftq.lit);
+    else if (str_starts(p, "ftq_launch ")) { p += 11; ftq.launch_ms = (unsigned)number(&p, &ok); if (!ok) ftq.launch_ms = 30000; }
+    else if (str_starts(p, "ftq_hold ")) { p += 9; ftq.hold_ms = (unsigned)number(&p, &ok); if (!ok) ftq.hold_ms = 5000; }
+    else if (str_starts(p, "ftq_frames ")) {
+        p += 11;
+        ftq.frames = (int)number(&p, &ok);
+        while (*p == ' ') p++;
+        ftq.frame_ms = (int)number(&p, &ok);
+        if (ftq.frames > FTQ_MAX_FRAMES) ftq.frames = FTQ_MAX_FRAMES;
+    } else if (str_starts(p, "ftq_time ")) {
+        unsigned m;
+        p += 9;
+        m = (unsigned)number(&p, &ok);
+        if (!ok || !m || m > 120u) return 1;
+        for (j = 0; j < N_OWN_CHALLENGE && own_challenge[j].fn; j++) ;
+        if (j >= N_OWN_CHALLENGE) return 1;
+        own_challenge[j].fn = msel_take;
+        own_challenge[j].by = 0;
+        pm_snprintf(own_challenge[j].name, sizeof own_challenge[j].name, "%u MINUTE%s", m, m == 1u ? "" : "S");
+        own_challenge[j].launch = 0;
+        str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder, "FLIPPER TECHNIQUES", 19);
+        own_challenge[j].stock = -(int)m;
+        ftq.armed = 1;
+    }
+    return 1;
+}
+
+static int ftq_ending(void) { return ftq.ending; }
+
+/* after co-op's arm: the start menu's folders open only where co-op knows the Action button (coop.cfg `action`,
+ * PAD-1715); on a card with no co-op each entry is a step of its own, so it says what it is (tests lift it verbatim) */
+static void ftq_entry_words(char *w, unsigned cap, unsigned minutes, int folders)
+{
+    pm_snprintf(w, cap, "%s%u MINUTE%s", folders ? "" : "FLIPPER TECHNIQUES ", minutes, minutes == 1u ? "" : "S");
+}
+
+static void ftq_after_arm(void)
+{
+    int k, n = 0;
+    if (!ftq.armed) return;
+    for (k = 0; k < N_OWN_CHALLENGE; k++)
+        if (own_challenge[k].fn && own_challenge[k].stock < 0) {
+            ftq_entry_words(own_challenge[k].name, sizeof own_challenge[k].name, (unsigned)-own_challenge[k].stock,
+                            coop_action != 0);
+            n++;
+        }
+    say("flipper techniques: armed - %d game length(s) under PRACTICE %s; %s, %d frame(s) of %d ms; lit: %s", n,
+        coop_action ? "in the FLIPPER TECHNIQUES folder (Action opens it)"
+        : "as steps of their own (no co-op on this card: no folders)", ftq.gfx[0] ? ftq.gfx : "no clip", ftq.frames,
+        ftq.frame_ms, ftq.lit[0] ? ftq.lit : "none");
+}
 #else
 static void startm_arm(void) {}
 static void msel_edge(unsigned id, unsigned level, unsigned flags, unsigned polarity)
@@ -40309,6 +40676,10 @@ static void msel_arm(void) {}
 static int msel_wanted(void) { return 0; }
 static int prc_on(void) { return 0; }
 static void prc_ball_end(void) {}
+static void ftq_ball_end(void) {}
+static void ftq_shot(uint64_t mask) { (void)mask; }
+static void ftq_ahead(void) {}
+static void ftq_after_arm(void) {}
 static void prc_bonus_seen(void) {}
 static unsigned prc_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
 {
@@ -40555,6 +40926,7 @@ static void pad_mode_start(void)
     msel_arm();                                     /* PAD-2004: MODE SELECT's stock modes on it (after challenges_arm) */
     attract_arm();                                  /* PAD-782: the owner's attract items */
     coop_arm();                                     /* PAD-1017: co-op play */
+    ftq_after_arm();                                /* Simon (2026-12-12): FLIPPER TECHNIQUES' entries, after co-op */
     sg_arm();                                       /* PAD-1656: after co-op's wrap of the add a player */
     rec_arm();                                      /* PAD-1280: the owner's records on the high scores */
     if (pm_hit_sounds()) {                          /* PAD-415: the game's own hit sounds */

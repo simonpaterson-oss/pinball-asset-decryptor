@@ -349,7 +349,7 @@ def test_round_5_mode_names_follow_the_projects_text():
     assert MSel.follow_text("Battle vs Ebirah", {}) == "Battle vs Ebirah"
     assert MSel.follow_text("Battle vs Ebirah", {"g": [("EBIRAH", "EBIRAH")]}) == "Battle vs Ebirah"
     eng = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pinball_decryptor", "plugins", "stern", "engine.py"), encoding="utf-8").read()
-    assert "text_edits=text_edits, save_menu=psave_menu)" in eng and "_MSel.follow_text(m[\"label\"], text_edits)" in eng
+    assert "text_edits=text_edits, save_menu=psave_menu, project=assets_dir)" in eng and "_MSel.follow_text(m[\"label\"], text_edits)" in eng
 
 
 def test_round_4_the_row_is_off_and_on_stored_0_and_1():

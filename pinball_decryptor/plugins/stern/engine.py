@@ -4474,7 +4474,8 @@ def _menu_done(menu_job):
     if menu_job is None:
         return []
     from .menu_settings import caption_of
-    return [(caption_of(j.KEY), bool(getattr(j, "placeholder", False))) for j in menu_job.jobs if j.ok]
+    return [(caption_of(j.KEY) + (" with FLIPPER TECHNIQUES" if getattr(j, "ftq", False) else ""),   # Simon, 2026-12-12
+             bool(getattr(j, "placeholder", False))) for j in menu_job.jobs if j.ok]
 
 
 def _compute_patches_or_restore(restore_ok, log, *args, allow_empty=False, **kwargs):
@@ -11412,7 +11413,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                 if msel_cfg:                                # PAD-2004: MODE SELECT, with this build's modes
                     msel_cfg = _mode_select_cfg(msel_menu, grow_work, mode_plan.port, only=not (_modes_on or _coop_on),
                                                 game_elf=bytes(reader.read_file_bytes(fw_node)),
-                                                text_edits=text_edits, save_menu=psave_menu)
+                                                text_edits=text_edits, save_menu=psave_menu, project=assets_dir)
                 mode_plan.modeselect_file = msel_cfg
                 # PAD-1035: the project's own edits of a scene the modes rewrite whole (the co-op
                 # pick's screens in Godzilla's HUD, a mode's screen, random clips in the bank) go
@@ -14364,7 +14365,7 @@ def _shared_settings_cfg(menu_job, work, log):
     return path
 
 
-def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edits=None, save_menu=None):
+def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edits=None, save_menu=None, project=None):
     """PAD-2004: MODE SELECT's ``modeselect.cfg`` in *work* (:func:`.mode_select.cfg_text`), its path: the row's word
     and, once the card's *port* is known, the modes it can start (``only``: the card has no modes and no co-op) and
     the buttons of the BALL line's pick (read from *game_elf*, the game program). The modes' names follow the
@@ -14430,6 +14431,21 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
         save_row = save_menu.setting.live if save_menu is not None and save_menu.ok else None
         save_adj = _MSel.save_adj_of(game_elf) if save_row and game_elf else None
         f.write(_MSel.cfg_text(menu.setting.live, modes, only, buttons, ball_line, reset, gfx, save_row, save_adj))
+        if modes and game_elf and project and _MSel.menu_fits(text):
+            # Simon (2026-12-12): FLIPPER TECHNIQUES beside GAME MODES under PRACTICE (flipper_techniques.py)
+            from . import flipper_techniques as _FT
+            try:
+                ftq = _FT.build(project, _lp(work), text, menu.log)
+                f.write(ftq)
+                menu.ftq = bool(ftq)                    # the finished Write names it
+            except Exception as e:                      # noqa: BLE001 - Practice Mode goes on without it
+                menu.log("Flipper Techniques: could not be added (%s). Practice Mode goes on without it." % e,
+                         "warning")
+        elif project and port and modes and not _MSel.menu_fits(text):
+            from . import flipper_techniques as _FT
+            if _FT.load(project)["on"]:
+                menu.log("Flipper Techniques: this game's start menu has no room for it, so it is not on the card.",
+                         "warning")
     return path
 
 

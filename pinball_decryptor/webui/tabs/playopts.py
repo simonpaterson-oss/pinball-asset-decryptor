@@ -11,7 +11,12 @@ The options' state and actions stay the Modes service's (``modes.set_handicap``,
 ``modes.set_idle_pause``, ``modes.set_wifi_qr``, the handicap levels dialog): this tab asks it to publish them for
 the project and its page draws them from the ``modes`` namespace."""
 
+import os
+
 from .base import TabService, rpc
+
+#: Flipper Techniques rides Practice Mode's row (service_menu.MSEL_KEY)
+FT_PRACTICE_KEY = "mode_select"
 
 #: the page's lead and the line that says Insider Connected stays (mode_project.KEEPS_IC_NOTE)
 #: (no word of the mode maker: the tab shows on a Spike 2 card whatever the Modes tab's switch says)
@@ -21,7 +26,8 @@ INTRO = "Options for how the game itself plays and what it reports. Tick what yo
 #: Option"" - the tab's own pages, hung under it in the left column (Mockups/play-options-subtabs.html): key, label,
 #: icon. Co-op & Teams holds Nathan Hestley's grid and ALTERNATIVE MODES; the two co-op pages show only with the
 #: preview switch that shows co-op play (the Modes tab's)
-SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"))
+SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"),
+        ("flipper", "Flipper Techniques", "play"))   # Simon (2026-12-12): under PRACTICE on the start menu
 #: ... and the banner, which says Insider Connected keeps working, says what the co-op pages cost (a game played as one
 #: of them stays off it; PAD-1443) whenever they are shown
 COOP_IC_NOTE = ("Co-op & Teams and Online co-op are the exception: a game played as co-op, a team game or an "
@@ -64,7 +70,7 @@ class PlayOptionsTab(TabService):
             sub = ""
         if sub and sub not in [x["key"] for x in subs]:
             sub = ""
-        self.set(project=project, subs=subs, sub=sub, online=self._online(project),
+        self.set(project=project, subs=subs, sub=sub, online=self._online(project), flipper=self._flipper(project),
                  coop_ic=COOP_IC_NOTE if any(x["key"] != "handicap" for x in subs) else "")
 
     def _coop_shown(self):
@@ -85,6 +91,10 @@ class PlayOptionsTab(TabService):
                 if not st("hand_shown") and not st("diff_shown"):     # PAD-2061: the game difficulty is here too
                     continue
                 on = bool(st("hand_on")) or bool(st("diff_on"))
+            elif key == "flipper":
+                if not st("hand_shown") and not st("diff_shown"):     # a Stern card's project, as Handicap
+                    continue
+                on = bool(self._flipper(project).get("on"))
             elif not self._coop_shown() or not st("coop_shown"):
                 continue
             elif key == "coop":
@@ -110,6 +120,104 @@ class PlayOptionsTab(TabService):
                     "help": OC.MENU_HELP}
         except Exception:                                   # noqa: BLE001 - shown as not set up
             return {}
+
+    def _flipper(self, project):
+        """The Flipper Techniques page (Simon, 2026-12-12): its switch, the technique's name, the clip (or the stand-in
+        drawing) for the preview, and whether Practice Mode, which it rides, goes on the card."""
+        if not project:
+            return {}
+        try:
+            from ...plugins.stern import flipper_techniques as FT
+            from ...plugins.stern import service_menu as SM
+            st = FT.load(project)
+            clip = FT.clip_path(project, st)
+            problem = FT.clip_ok(clip) if clip else ""
+            shown = clip if clip and not problem else self._stand_in(st["name"])
+            return {"on": st["on"], "name": st["name"], "clip": os.path.basename(clip) if clip else "",
+                    "problem": problem, "preview": shown, "stand_in": not clip or bool(problem),
+                    "practice": FT_PRACTICE_KEY in SM.on_keys(project),
+                    "minutes": [FT.entry_words(m) for m in FT.MINUTES], "name_max": 32}
+        except Exception:                                   # noqa: BLE001 - shown as off
+            return {}
+
+    def _stand_in(self, name):
+        """PAD's stand-in drawing as a GIF for the preview (the app's own folder), its path."""
+        from ...plugins.stern import flipper_techniques as FT
+        folder = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "pinball_decryptor")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "flipper_stand_in.gif")
+        key = path + ".name"
+        try:
+            with open(key, encoding="utf-8") as f:
+                same = f.read() == name and os.path.isfile(path)
+        except OSError:
+            same = False
+        if not same:
+            FT.stand_in_gif(path, name)
+            with open(key, "w", encoding="utf-8") as f:
+                f.write(name)
+        return path
+
+    def _project(self):
+        modes = self._modes()
+        return modes.project() if modes is not None else ""
+
+    @rpc
+    def set_flipper(self, on):
+        """Flipper Techniques on the card or not. On also ticks Practice Mode on the Service menu tab, which it needs."""
+        from ...plugins.stern import flipper_techniques as FT
+        project = self._project()
+        if not project:
+            return False
+        FT.save(project, on=bool(on))
+        if on:
+            svc = self.window.service("svcmenu")
+            if svc is not None and not self._flipper(project).get("practice"):
+                try:
+                    svc.set_row(FT_PRACTICE_KEY, True)
+                except Exception:                           # noqa: BLE001 - the page says Practice Mode is off
+                    pass
+        self.publish()
+        return True
+
+    @rpc
+    def set_flipper_name(self, name):
+        """The technique's name, shown over the clip."""
+        from ...plugins.stern import flipper_techniques as FT
+        project = self._project()
+        if project:
+            FT.save(project, name=name)
+        self.publish()
+        return True
+
+    @rpc
+    def choose_flipper_clip(self):
+        """Pick the clip (an animated GIF): it is copied into the project."""
+        from .. import compat
+        from ...plugins.stern import flipper_techniques as FT
+        project = self._project()
+        if not project:
+            return False
+        got = compat.filedialog.askopenfilename(title="Choose the technique's clip", filetypes=list(FT.CLIP_TYPES))
+        if not got:
+            return False
+        try:
+            FT.bring_clip(project, got)
+        except Exception as e:                              # noqa: BLE001 - said on the page's log
+            self.log("Flipper Techniques: %s" % e, "error")
+            return False
+        self.publish()
+        return True
+
+    @rpc
+    def clear_flipper_clip(self):
+        """Back to PAD's stand-in drawing."""
+        from ...plugins.stern import flipper_techniques as FT
+        project = self._project()
+        if project:
+            FT.save(project, clip="")
+        self.publish()
+        return True
 
     @rpc
     def open_sub(self, key):
