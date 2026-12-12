@@ -40491,13 +40491,47 @@ static void ftq_begin(int minutes)
         ftq.blocked ? "held off" : "not held off (this port cannot)", ftq.launch_ms);
 }
 
-/* the game's reset from a process of ours (the practice menu's START MENU's) */
-static void ftq_to_start(const char *why)
+/* Simon (2026-12-12): "Yes, open the menu" - back is the start menu itself, not attract. Held in attract, both flipper
+ * buttons run a short process of the game's (Godzilla LE 1.16: 0x3940d8, 62 ticks of both held) that then sends the
+ * game's own signal for the start menu (`site start_menu_signal` with `value start_menu_signal_id`, 50, and `data
+ * start_menu_signal_arg`, the empty text it passes: found by tracing the game's calls while the buttons were held in the
+ * emulator). So, the game reset and attract settled, the runtime sends that signal itself. A port that names none
+ * leaves the game in attract (the start menu is the player's both flippers then). Marking the buttons' levels held was
+ * tried first: the game reads its cabinet buttons elsewhere, so that opened nothing. */
+#define FTQ_MENU_SETTLE_MS 1500ul
+static void ftq_reset_proc(void)
+{
+    void (*sleep1)(unsigned) = (void (*)(unsigned))(unsigned long)fn("proc_sleep");
+    pm_addr sig = fn("start_menu_signal"), arg = data("start_menu_signal_arg");
+    long id = pm_port_value("start_menu_signal_id", -1);
+    unsigned long t0;
+    say("flipper techniques: the game's reset runs, then the start menu");
+    ((void (*)(void))(unsigned long)prc_reset_fn)();
+    for (t0 = pm_ms(); (pm_in_game() || pm_player()) && pm_ms() - t0 < 5000ul; ) sleep1(1);
+    for (t0 = pm_ms(); pm_ms() - t0 < FTQ_MENU_SETTLE_MS; ) sleep1(1);      /* attract settles */
+    if (pm_in_game()) { say("flipper techniques: a game began meanwhile - no start menu of ours"); return; }
+    if (!sig || !arg || id < 0) {
+        say("flipper techniques: this build's port names no start menu signal - attract (both flippers held opens "
+            "the start menu)");
+        return;
+    }
+    ((void (*)(unsigned, unsigned, unsigned, pm_addr))(unsigned long)sig)((unsigned)id, 0, 0, arg);
+    say("flipper techniques: the game's start menu signal (%ld) sent - the start menu", id);
+}
+
+/* the game's reset and the start menu, from a process of ours: 1 when it started */
+static int ftq_menu_proc(void)
 {
     proc_create_fn mk = (proc_create_fn)(unsigned long)fn("proc_create");
     unsigned id = (unsigned)pm_port_value("show_proc", 0) & 0xffffu;
+    return prc_reset_fn && id && mk && mk(id + 52u, ftq_reset_proc, 0);
+}
+
+/* the game's reset from a process of ours (the practice menu's START MENU's) */
+static void ftq_to_start(const char *why)
+{
     ftq_off(why);
-    if (prc_reset_fn && id && mk && mk(id + 52u, prc_reset_proc, 0)) {
+    if (ftq_menu_proc()) {
         say("flipper techniques: back to the start menu with the game's own reset");
         return;
     }
@@ -40589,6 +40623,15 @@ static unsigned ftq_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
     ftq.ending = 0;
     ftq.on = 1;                                        /* ftq_off says it once */
     ftq_off("the ball ended - back to the start menu");
+    if (ftq_menu_proc()) {                             /* the ball's end waits for the reset, as prc_to_start */
+        void (*sleep1)(unsigned) = (void (*)(unsigned))(unsigned long)fn("proc_sleep");
+        unsigned long t0;
+        say("flipper techniques: the ball's end waits for the game's reset (no match, no high scores, no game over)");
+        for (t0 = pm_ms(); pm_ms() - t0 < PRC_RESET_WAIT_MS; ) sleep1(1);
+        say("flipper techniques: the game's reset left the ball's end running - the game ends as its own");
+        chg_balls_set(ball);
+        return coop_change_game(r0, r1, r2, r3);
+    }
     return prc_to_start(ball, 0, r0, r1, r2, r3);
 }
 
@@ -40643,6 +40686,7 @@ static void ftq_entry_words(char *w, unsigned cap, unsigned minutes, int folders
 {
     pm_snprintf(w, cap, "%s%u MINUTE%s", folders ? "" : "FLIPPER TECHNIQUES ", minutes, minutes == 1u ? "" : "S");
 }
+
 
 static void ftq_after_arm(void)
 {

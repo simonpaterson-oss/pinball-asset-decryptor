@@ -165,3 +165,22 @@ def test_frame_at(since, frames, ms, want):
     assert frame_at(since, frames, ms) == want
     rt = _runtime()
     assert "return (int)((since / (unsigned long)ms) % (unsigned long)frames);" in rt
+
+
+def test_back_is_the_start_menu_itself():
+    """Simon: "Yes, open the menu". After the game's reset the runtime sends the game's own start menu signal, the one
+    both flipper buttons held in attract send (traced on Godzilla LE 1.16): no signal named, attract as before."""
+    port = _port()
+    assert "site  start_menu_signal        0x00405908 0xe92d4070 0xe24dd008" in port
+    assert "value start_menu_signal_id     50" in port
+    assert "data  start_menu_signal_arg    0x0070c378" in port
+    rt = _runtime()
+    body = rt[rt.index("static void ftq_reset_proc(void)\n{"):]
+    body = body[:body.index("\n}\n")]
+    assert "((void (*)(void))(unsigned long)prc_reset_fn)();" in body
+    assert body.index("prc_reset_fn)();") < body.index("(unsigned)id, 0, 0, arg);")
+    assert 'fn("start_menu_signal")' in body and 'data("start_menu_signal_arg")' in body
+    assert "if (!sig || !arg || id < 0) {" in body
+    # both ways back go through it: Action held, and the drain after the time
+    assert "if (ftq_menu_proc()) {\n        say(\"flipper techniques: back to the start menu" in rt
+    assert "    if (ftq_menu_proc()) {                             /* the ball's end waits" in rt

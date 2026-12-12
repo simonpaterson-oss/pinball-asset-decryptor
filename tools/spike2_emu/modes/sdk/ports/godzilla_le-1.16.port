@@ -1404,3 +1404,9 @@ event mystery_award   site audit_add arg 190
 
 # ---- PAD-1894: phone Wi-Fi QR codes (portwifi.py) ----
 site wifi_qr_store  0x003d64b0 0xe3520000 0xe30fccf4
+# Simon (2026-12-12): FLIPPER TECHNIQUES goes back to the start menu itself. Both flipper buttons held in attract run
+# 0x3940d8 (62 ticks of both held), which then sends this signal (r0 50, r1 0, r2 0, r3 the empty text at 0x70c378) -
+# the game's own start menu opens. Found by tracing the game's calls in the emulator while the buttons were held.
+site  start_menu_signal        0x00405908 0xe92d4070 0xe24dd008
+value start_menu_signal_id     50
+data  start_menu_signal_arg    0x0070c378
