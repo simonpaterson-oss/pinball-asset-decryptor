@@ -27,7 +27,8 @@ INTRO = "Options for how the game itself plays and what it reports. Tick what yo
 #: icon. Co-op & Teams holds Nathan Hestley's grid and ALTERNATIVE MODES; the two co-op pages show only with the
 #: preview switch that shows co-op play (the Modes tab's)
 SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"),
-        ("flipper", "Flipper Techniques", "play"))   # Simon (2026-12-12): under PRACTICE on the start menu
+        ("flipper", "Flipper Techniques", "play"),   # Simon (2026-12-12): under PRACTICE on the start menu
+        ("practice", "Practice menu", "list"))       # Simon (2026-12-13): the PRACTICE folders (practice_menu.py)
 #: ... and the banner, which says Insider Connected keeps working, says what the co-op pages cost (a game played as one
 #: of them stays off it; PAD-1443) whenever they are shown
 COOP_IC_NOTE = ("Co-op & Teams and Online co-op are the exception: a game played as co-op, a team game or an "
@@ -71,6 +72,7 @@ class PlayOptionsTab(TabService):
         if sub and sub not in [x["key"] for x in subs]:
             sub = ""
         self.set(project=project, subs=subs, sub=sub, online=self._online(project), flipper=self._flipper(project),
+                 practice=self._practice(project),
                  coop_ic=COOP_IC_NOTE if any(x["key"] != "handicap" for x in subs) else "")
 
     def _coop_shown(self):
@@ -95,6 +97,10 @@ class PlayOptionsTab(TabService):
                 if not st("hand_shown") and not st("diff_shown"):     # a Stern card's project, as Handicap
                     continue
                 on = bool(self._flipper(project).get("on"))
+            elif key == "practice":
+                if not st("hand_shown") and not st("diff_shown"):     # a Stern card's project, as Handicap
+                    continue
+                on = bool(self._practice(project).get("folders"))
             elif not self._coop_shown() or not st("coop_shown"):
                 continue
             elif key == "coop":
@@ -139,6 +145,40 @@ class PlayOptionsTab(TabService):
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "name_max": 32}
         except Exception:                                   # noqa: BLE001 - shown as off
             return {}
+
+    def _practice(self, project):
+        """The Practice menu page (Simon, 2026-12-13): whether the project has the training folders, the layout as
+        rows to draw (depth, name, kind), and whether Practice Mode and Flipper Techniques go on the card."""
+        if not project:
+            return {}
+        try:
+            from ...plugins.stern import practice_menu as PMn
+            from ...plugins.stern import flipper_techniques as FT
+            from ...plugins.stern import service_menu as SM
+            tree = PMn.load(project)
+            rows = []
+
+            def walk(nodes, depth):
+                for n in nodes:
+                    rows.append({"depth": depth, "name": n["name"], "kind": n["kind"]})
+                    if n["kind"] == "folder":
+                        walk(n["items"], depth + 1)
+            walk(tree if tree is not None else PMn.PLAIN, 0)
+            return {"folders": tree is not None, "rows": rows, "practice": FT_PRACTICE_KEY in SM.on_keys(project),
+                    "flipper": bool(FT.load(project)["on"])}
+        except Exception:                                   # noqa: BLE001 - shown as the plain menu
+            return {}
+
+    @rpc
+    def set_practice_layout(self, folders):
+        """The training folders (Simon's layout) on the card, or the plain menu (GAME MODES and FLIPPER TECHNIQUES)."""
+        from ...plugins.stern import practice_menu as PMn
+        project = self._project()
+        if not project:
+            return False
+        PMn.save(project, PMn.EXAMPLE if folders else None)
+        self.publish()
+        return True
 
     def _stand_in(self, name):
         """PAD's stand-in drawing as a GIF for the preview (the app's own folder), its path."""

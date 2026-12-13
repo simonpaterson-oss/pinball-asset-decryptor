@@ -189,6 +189,7 @@ pyinstaller \
     --hidden-import "pinball_decryptor.plugins.stern.game_history" \
     --hidden-import "pinball_decryptor.plugins.stern.mode_select" \
     --hidden-import "pinball_decryptor.plugins.stern.flipper_techniques" \
+    --hidden-import "pinball_decryptor.plugins.stern.practice_menu" \
     --hidden-import "pinball_decryptor.plugins.stern.gfx_set" \
     --hidden-import "pinball_decryptor.plugins.stern.online_coop" \
     --hidden-import "pinball_decryptor.plugins.stern.emulator_log" \
@@ -237,6 +238,7 @@ pyinstaller \
     --hidden-import "pinball_decryptor.plugins.stern.game_history" \
     --hidden-import "pinball_decryptor.plugins.stern.mode_select" \
     --hidden-import "pinball_decryptor.plugins.stern.flipper_techniques" \
+    --hidden-import "pinball_decryptor.plugins.stern.practice_menu" \
     --hidden-import "pinball_decryptor.plugins.stern.menu_visibility" \
     --hidden-import "pinball_decryptor.plugins.stern.coin_door" \
     --hidden-import "pinball_decryptor.plugins.stern.info" \
@@ -310,6 +312,7 @@ pyinstaller \
     --hidden-import "pinball_decryptor.plugins.stern.mode_project" \
     --hidden-import "pinball_decryptor.plugins.stern.mode_select" \
     --hidden-import "pinball_decryptor.plugins.stern.flipper_techniques" \
+    --hidden-import "pinball_decryptor.plugins.stern.practice_menu" \
     --hidden-import "pinball_decryptor.plugins.stern.mode_records" \
     --hidden-import "pinball_decryptor.plugins.stern.saved_progress" \
     --hidden-import "pinball_decryptor.plugins.stern.video_modes_setting" \

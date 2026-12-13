@@ -14430,13 +14430,13 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
     with open(_lp(path), "w", encoding="utf-8", newline="\n") as f:
         save_row = save_menu.setting.live if save_menu is not None and save_menu.ok else None
         save_adj = _MSel.save_adj_of(game_elf) if save_row and game_elf else None
-        f.write(_MSel.cfg_text(menu.setting.live, modes, only, buttons, ball_line, reset, gfx, save_row, save_adj))
+        cfg = _MSel.cfg_text(menu.setting.live, modes, only, buttons, ball_line, reset, gfx, save_row, save_adj)
         if modes and game_elf and project and _MSel.menu_fits(text):
             # Simon (2026-12-12): FLIPPER TECHNIQUES beside GAME MODES under PRACTICE (flipper_techniques.py)
             from . import flipper_techniques as _FT
             try:
                 ftq = _FT.build(project, _lp(work), text, menu.log)
-                f.write(ftq)
+                cfg += ftq
                 menu.ftq = bool(ftq)                    # the finished Write names it
             except Exception as e:                      # noqa: BLE001 - Practice Mode goes on without it
                 menu.log("Flipper Techniques: could not be added (%s). Practice Mode goes on without it." % e,
@@ -14446,6 +14446,19 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
             if _FT.load(project)["on"]:
                 menu.log("Flipper Techniques: this game's start menu has no room for it, so it is not on the card.",
                          "warning")
+        if modes and game_elf and project and _MSel.menu_fits(text):
+            # Simon (2026-12-13): the PRACTICE folders (Basic / Flipper / Function Training), practice_menu.py
+            from . import practice_menu as _PMn
+            tree = _PMn.load(project)
+            if tree is not None:
+                from .handicap import start_button
+                try:
+                    start = start_button(game_elf)
+                except Exception:                       # noqa: BLE001 - placeholders then let Start through
+                    start = None
+                cfg = _PMn.arrange(cfg, tree, start, menu.log)
+                menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree), "info")
+        f.write(cfg)
     return path
 
 

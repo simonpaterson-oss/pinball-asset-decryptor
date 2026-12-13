@@ -46,6 +46,7 @@ const SUB_DOES = {
   coop: "2-4 players share one game, or play as teams; the styles each game offers and the service menu's co-op rows.",
   online: "Co-op with players on other machines, toward one shared goal.",
   flipper: "Flipper skills to practise under PRACTICE on the start menu, with a clip of the technique on the screen.",
+  practice: "The folders under PRACTICE on the start menu.",
 };
 
 function Overview({ p, s, setLevels }) {
@@ -363,11 +364,45 @@ function FlipperPage({ p }) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- Practice menu (Simon, 2026-12-13)
+const PRACTICE_WHAT = {
+  folder: () => "",
+  hold: () => "Shown, does nothing yet",
+  flipper: (m) => m.flipper ? "Flipper Techniques: 10, 5 or 1 minute" : "Flipper Techniques is off, so this is not shown",
+  modes: () => "The game's own modes",
+};
+
+function PracticePage({ p }) {
+  const m = p.practice || {};
+  return html`<div class="po-sub-grid">
+    <div class="po-col">
+      <${Card} cls="po-opt" title="Practice menu">
+        <p class="po-does">Chooses the folders under PRACTICE on the start menu. The player opens a folder with Action and picks with Start.</p>
+        <${Check} checked=${!!m.folders} wrap label="Training folders" onChange=${(v) => call("playopts.set_practice_layout", v)} />
+        <p class="hint">Off: PRACTICE has GAME MODES and FLIPPER TECHNIQUES. On: Basic, Flipper and Function Training, then GAME MODES.</p>
+        ${!m.practice ? html`<${Note} kind="warn">It needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the start menu.<//>` : null}
+        <div class="row"><${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")}
+          title="Practice Mode is ticked on the Service menu tab">Service menu tab<//></div>
+      <//>
+    </div>
+    <div class="po-col">
+      <${Card} cls="po-opt" title="On the start menu">
+        <ul class="po-tree">
+          ${(m.rows || []).map((r, i) => html`<li key=${i} class=${cx("po-tree-row", "k-" + r.kind)} style=${"padding-left:" + (r.depth * 18) + "px"}>
+            <${Icon} name=${r.kind === "hold" ? "minus" : "folder"} /><span class="po-tree-name">${r.depth ? "" : "PRACTICE "}${r.name}</span>
+            <span class="small muted">${PRACTICE_WHAT[r.kind](m)}</span></li>`)}
+        </ul>
+      <//>
+    </div>
+  </div>`;
+}
+
 const SUB_HEAD = {
   handicap: ["Handicap", "How hard the game is for everyone, and a handicap for each player so players of different skill can play one game fairly."],
   coop: ["Co-op & Teams", "Which co-op and team games the card offers, in which styles, and what the operator can change in the service menu."],
   online: ["Online co-op", "Co-op with players on other machines."],
   flipper: ["Flipper Techniques", "Practise a flipper skill for 10, 5 or 1 minute, with a clip of it on the screen."],
+  practice: ["Practice menu", "The folders under PRACTICE on the start menu."],
 };
 
 export default function PlayOptionsTab() {
@@ -387,6 +422,7 @@ export default function PlayOptionsTab() {
       : sub === "coop" ? html`<${CoopPage} s=${s} />`
       : sub === "online" ? html`<${OnlinePage} p=${p} />`
       : sub === "flipper" ? html`<${FlipperPage} p=${p} />`
+      : sub === "practice" ? html`<${PracticePage} p=${p} />`
       : html`<${Overview} p=${p} s=${s} setLevels=${setLevels} />`}
     ${levels ? html`<${HandicapLevelsDialog} s=${s} kind=${levels === "presets" ? "presets" : "levels"} onClose=${() => setLevels(false)} />` : null}
   </div>`;
