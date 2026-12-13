@@ -81,3 +81,47 @@ def test_the_engine_lays_the_cfg_out_by_the_project():
     body = src[src.index("def _mode_select_cfg("):src.index("def _game_history_cfg(")]
     assert "cfg = _PMn.arrange(cfg, tree, start, menu.log)" in body
     assert body.index("cfg += ftq") < body.index("_PMn.arrange") < body.index("f.write(cfg)")
+
+
+def test_the_page_is_told_what_the_write_would_leave_off():
+    deep = PMn.clean([{"name": "A" * 30, "kind": "folder", "items": [{"name": "B" * 30, "kind": "folder", "items": [
+        {"name": "C" * 10, "kind": "hold"}]}]}, {"name": "Lonely", "kind": "hold"}])
+    why = PMn.problems(deep)
+    assert any("Too deep" in w for w in why.values())
+    assert why["LONELY"].startswith("Not in a folder")
+    assert PMn.problems(PMn.clean(PMn.EXAMPLE)) == {}
+
+
+def test_the_start_menu_drawing_is_spike2s_until_pad_reads_a_machines_own():
+    scr = PMn.screen("")
+    assert scr["source"] == "pad" and scr["group"] == "PRACTICE"
+    assert scr["own"] == ["STANDARD", "COMPETITION", "CHALLENGE"]
+    assert (scr["change"], scr["open"], scr["pick"], scr["hold"]) == (
+        "USE FLIPPERS TO CHANGE", "ACTION TO OPEN", "START TO SELECT", "NOT SET UP YET")
+    scr["own"].append("X")
+    assert PMn.screen("")["own"] == ["STANDARD", "COMPETITION", "CHALLENGE"]   # a copy each time
+    assert PMn.game_modes("") == []
+
+
+def test_the_page_saves_the_maps_layout(tmp_path, monkeypatch):
+    from pinball_decryptor.webui.tabs import playopts as PO
+    tab = PO.PlayOptionsTab.__new__(PO.PlayOptionsTab)
+    monkeypatch.setattr(tab, "_project", lambda: str(tmp_path), raising=False)
+    monkeypatch.setattr(tab, "publish", lambda: None, raising=False)
+    tree = [{"name": "drills", "kind": "folder", "items": [{"name": "ramp shots", "kind": "hold"}]},
+            {"name": "GAME MODES", "kind": "modes"}]
+    assert tab.set_practice_tree(tree)
+    assert PMn.load(str(tmp_path))[0] == {"name": "DRILLS", "kind": "folder",
+                                          "items": [{"name": "RAMP SHOTS", "kind": "hold", "items": []}]}
+    tab.set_practice_layout(False)
+    assert PMn.load(str(tmp_path)) is None
+
+
+def test_the_map_steps_the_screen_as_the_runtime_does():
+    js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    # past either end of a folder climbs one level, the top wraps (pad_mode_runtime.c challenge_frame_edge)
+    assert "if (!nav.folders.length) return setNav({ folders: [], i: (j + list.length) % list.length });" in js
+    assert "const up = nav.folders.slice(0, -1);" in js
+    assert 'call("playopts.set_practice_tree", next);' in js
+    assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted

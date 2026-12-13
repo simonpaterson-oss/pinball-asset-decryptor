@@ -147,8 +147,9 @@ class PlayOptionsTab(TabService):
             return {}
 
     def _practice(self, project):
-        """The Practice menu page (Simon, 2026-12-13): whether the project has the training folders, the layout as
-        rows to draw (depth, name, kind), and whether Practice Mode and Flipper Techniques go on the card."""
+        """The Practice menu page (Simon, 2026-12-13): the layout (the project's, else the plain menu) for the map, the
+        machine's limits, the game's modes and start menu for the mock-up, and whether Practice Mode and Flipper
+        Techniques go on the card."""
         if not project:
             return {}
         try:
@@ -156,27 +157,34 @@ class PlayOptionsTab(TabService):
             from ...plugins.stern import flipper_techniques as FT
             from ...plugins.stern import service_menu as SM
             tree = PMn.load(project)
-            rows = []
-
-            def walk(nodes, depth):
-                for n in nodes:
-                    rows.append({"depth": depth, "name": n["name"], "kind": n["kind"]})
-                    if n["kind"] == "folder":
-                        walk(n["items"], depth + 1)
-            walk(tree if tree is not None else PMn.PLAIN, 0)
-            return {"folders": tree is not None, "rows": rows, "practice": FT_PRACTICE_KEY in SM.on_keys(project),
-                    "flipper": bool(FT.load(project)["on"])}
+            shown = tree if tree is not None else PMn.clean(PMn.PLAIN)
+            return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
+                    "problems": PMn.problems(shown), "screen": PMn.screen(project), "modes": PMn.game_modes(project),
+                    "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),
+                    "practice": FT_PRACTICE_KEY in SM.on_keys(project),
+                    "limits": {"name": PMn.NAME_MAX, "path": PMn.PATH_MAX, "entries": PMn.ENTRIES_MAX}}
         except Exception:                                   # noqa: BLE001 - shown as the plain menu
             return {}
 
     @rpc
     def set_practice_layout(self, folders):
-        """The training folders (Simon's layout) on the card, or the plain menu (GAME MODES and FLIPPER TECHNIQUES)."""
+        """Simon's example layout on the card (True), or the plain menu (GAME MODES and FLIPPER TECHNIQUES)."""
         from ...plugins.stern import practice_menu as PMn
         project = self._project()
         if not project:
             return False
         PMn.save(project, PMn.EXAMPLE if folders else None)
+        self.publish()
+        return True
+
+    @rpc
+    def set_practice_tree(self, tree):
+        """The layout as the map left it (folders, placeholders and the two folders PAD fills)."""
+        from ...plugins.stern import practice_menu as PMn
+        project = self._project()
+        if not project or not isinstance(tree, list):
+            return False
+        PMn.save(project, tree)
         self.publish()
         return True
 

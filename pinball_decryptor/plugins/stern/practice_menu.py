@@ -168,3 +168,51 @@ def summary(tree):
         else:
             parts.append(node["name"])
     return ", ".join(parts)
+
+
+#: what PAD draws for the game's start menu on the Practice menu page (Simon, 2026-12-13: "a mockup of the game screen -
+#: note that we would need to cater for different machines ... This would require some logic in PAD to pull the menu
+#: system in from that machine ... just allow for it"). Spike 2's start menu as Godzilla 1.16 shows it; ``source`` says
+#: where the picture came from, so a later reading of the machine's own menu can stand in for PAD's.
+SPIKE2_SCREEN = {
+    "source": "pad",
+    "title": "CHOOSE YOUR MODE OF PLAY",
+    "own": ["STANDARD", "COMPETITION", "CHALLENGE"],
+    "group": "PRACTICE",
+    "change": "USE FLIPPERS TO CHANGE",
+    "open": "ACTION TO OPEN",
+    "pick": "START TO SELECT",
+    "hold": "NOT SET UP YET",
+}
+
+
+def screen(project=None):
+    """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own)."""
+    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]))
+
+
+def game_modes(project):
+    """The names of the game's own modes the card's GAME MODES folder lists, from the project's port ([] when PAD has
+    no port for the game)."""
+    try:
+        from . import coop_play as CP
+        from . import mode_project as MP
+        from . import game_mode_start as GMS
+        prof = CP.project_title(project) if project else None
+        if prof is None:
+            return []
+        return [" ".join(str(m.get("label", "")).split()).upper()[:39] for m in GMS.modes_for_port(MP.port_path(prof))]
+    except Exception:                                   # noqa: BLE001 - no port: the page says so
+        return []
+
+
+def problems(tree):
+    """``{path: why}`` for the nodes the Write would leave off (too deep, a placeholder outside a folder)."""
+    out = {}
+    for path, node in _walk(tree):
+        full = _path(path, node)
+        if len(full) > PATH_MAX:
+            out[full] = "Too deep for the machine: the folder names come to more than %d characters." % PATH_MAX
+        elif node["kind"] == "hold" and not path:
+            out[full] = "Not in a folder, so it is left off. Put it in a folder."
+    return out

@@ -11,6 +11,7 @@
 // row; Awards, Characters, Save and Load moved here from the Modes tab).
 import { html, useState, PageHead, Card, Button, Check, Note, Empty, Select, Icon, Field, call, cx, tip, mediaUrl } from "../core/ui.js";
 import { useNs } from "../core/store.js";
+import { PracticeMap } from "./practice_map.js";
 import { HandicapLevelsDialog, CoopAwardsDialog, CoopCharsDialog } from "./modes_dialogs.js";
 
 // the co-op dialogs' styles are the Modes tab's (Simon, 2026-12-02: they moved here from it)
@@ -365,35 +366,13 @@ function FlipperPage({ p }) {
 }
 
 // ---------------------------------------------------------------- Practice menu (Simon, 2026-12-13)
-const PRACTICE_WHAT = {
-  folder: () => "",
-  hold: () => "Shown, does nothing yet",
-  flipper: (m) => m.flipper ? "Flipper Techniques: 10, 5 or 1 minute" : "Flipper Techniques is off, so this is not shown",
-  modes: () => "The game's own modes",
-};
-
+// the map and the start menu screen are practice_map.js
 function PracticePage({ p }) {
   const m = p.practice || {};
-  return html`<div class="po-sub-grid">
-    <div class="po-col">
-      <${Card} cls="po-opt" title="Practice menu">
-        <p class="po-does">Chooses the folders under PRACTICE on the start menu. The player opens a folder with Action and picks with Start.</p>
-        <${Check} checked=${!!m.folders} wrap label="Training folders" onChange=${(v) => call("playopts.set_practice_layout", v)} />
-        <p class="hint">Off: PRACTICE has GAME MODES and FLIPPER TECHNIQUES. On: Basic, Flipper and Function Training, then GAME MODES.</p>
-        ${!m.practice ? html`<${Note} kind="warn">It needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the start menu.<//>` : null}
-        <div class="row"><${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")}
-          title="Practice Mode is ticked on the Service menu tab">Service menu tab<//></div>
-      <//>
-    </div>
-    <div class="po-col">
-      <${Card} cls="po-opt" title="On the start menu">
-        <ul class="po-tree">
-          ${(m.rows || []).map((r, i) => html`<li key=${i} class=${cx("po-tree-row", "k-" + r.kind)} style=${"padding-left:" + (r.depth * 18) + "px"}>
-            <${Icon} name=${r.kind === "hold" ? "minus" : "folder"} /><span class="po-tree-name">${r.depth ? "" : "PRACTICE "}${r.name}</span>
-            <span class="small muted">${PRACTICE_WHAT[r.kind](m)}</span></li>`)}
-        </ul>
-      <//>
-    </div>
+  return html`<div class="pm-page">
+    ${!m.practice ? html`<${Note} kind="warn">It needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the start menu.
+      <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
+    ${m.tree ? html`<${PracticeMap} m=${m} />` : null}
   </div>`;
 }
 
@@ -402,7 +381,7 @@ const SUB_HEAD = {
   coop: ["Co-op & Teams", "Which co-op and team games the card offers, in which styles, and what the operator can change in the service menu."],
   online: ["Online co-op", "Co-op with players on other machines."],
   flipper: ["Flipper Techniques", "Practise a flipper skill for 10, 5 or 1 minute, with a clip of it on the screen."],
-  practice: ["Practice menu", "The folders under PRACTICE on the start menu."],
+  practice: ["Practice menu", "The folders under PRACTICE on the start menu. The player opens a folder with Action and starts an entry with Start."],
 };
 
 export default function PlayOptionsTab() {
