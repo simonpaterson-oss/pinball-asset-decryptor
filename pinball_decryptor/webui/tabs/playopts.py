@@ -158,8 +158,11 @@ class PlayOptionsTab(TabService):
             from ...plugins.stern import service_menu as SM
             tree = PMn.load(project)
             shown = tree if tree is not None else PMn.clean(PMn.PLAIN)
+            opts = PMn.options(project)
             return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
-                    "problems": PMn.problems(shown), "screen": PMn.screen(project), "modes": PMn.game_modes(project),
+                    "options": opts, "root": PMn.ROOT_NAME,
+                    "problems": PMn.problems(shown, opts), "screen": PMn.screen(project),
+                    "modes": PMn.game_modes(project),
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),
                     "practice": FT_PRACTICE_KEY in SM.on_keys(project),
                     "limits": {"name": PMn.NAME_MAX, "path": PMn.PATH_MAX, "entries": PMn.ENTRIES_MAX}}
@@ -174,6 +177,17 @@ class PlayOptionsTab(TabService):
         if not project:
             return False
         PMn.save(project, PMn.EXAMPLE if folders else None)
+        self.publish()
+        return True
+
+    @rpc
+    def set_practice_options(self, changes):
+        """Simon (2026-12-13): the menu style (Step through / List) and the List's settings (top level, ends)."""
+        from ...plugins.stern import practice_menu as PMn
+        project = self._project()
+        if not project or not isinstance(changes, dict):
+            return False
+        PMn.save_options(project, **{k: changes[k] for k in ("style", "top", "ends") if k in changes})
         self.publish()
         return True
 

@@ -99,21 +99,20 @@ def test_the_frame_walks_the_folder_and_action_on_it_opens_it():
     frame = _lift(src, "static void challenge_menu_frame(")
     # folders only where the Action button is known (co-op's, else modeselect.cfg's), not a `moved` (Spike 3) menu
     assert "folders = !moved && frame_act_id() != 0u;" in frame
-    assert "frame_sub = challenge_frame_step(m, frame_sub, lp, rp, &eat);" in frame
+    assert "frame_sub = challenge_frame_step(listing ? m + 1 : m, frame_sub, lp, rp, &eat);" in frame   # (List: + BACK)
     assert "frame_path[cut] = 0;" in frame                                     # past either end: one level up
-    assert "name = item >= 0 ? own_challenge[own[item]].name" in frame
-    assert "own_pending = item < 0 || frame_shows_hold ? -1 : own[item];" in frame   # a folder picks no mode
+    assert "name = back_row ? \"BACK\" : item >= 0 ? own_challenge[own[item]].name" in frame   # (List: its BACK row)
+    assert "own_pending = back_row || item < 0 || frame_shows_hold ? -1 : own[item];" in frame   # a folder picks no mode
     assert "frame_folder = -1;                                   /* PAD-1715: off the entry" in frame
     assert "|| frame_resay ||" in frame                                           # the first mode of a new-opened folder said
     assert "sty_menu_hint(0);" in frame                                         # the hint line follows the folder
-    # Action (or Start) pressed on a folder is the folder's at the switch drain, before the style step's edge: kept
+    # Action pressed on a folder is the folder's at the switch drain, before the style step's edge: kept
     # from the game until released (coop_hides), so Godzilla's menu never sees it and stays up - holding back the game
     # start it began left the menu for attract either way (emulator)
     edge = _lift(src, "static int challenge_frame_edge(")
     assert "if (id && id == frame_eat_id) frame_eat_id = 0;" in edge and "frame_eat_id = id;" in edge
-    assert edge.index("frame_eat_id = id;") < edge.index("if (id != frame_act_id()) {") < edge.index(
-        "frame_path[at++] = '/';") < edge.index("frame_resay = 1;")
-    assert "!challenge_frame_hint_kind()) return 0;" in edge
+    assert edge.index("if (!id || id != frame_act_id() || !challenge_frame_hint_kind()) return 0;") < edge.index(
+        "frame_path[at++] = '/';") < edge.rindex("frame_resay = 1;")
     coop = _lift(src, "static void coop_edge(")
     assert coop.index("if (challenge_frame_edge(id, (level & 1u) == closed)) return;") < coop.index(
         "coop_go_edge(") < coop.index("sty_menu_edge(")
@@ -122,12 +121,9 @@ def test_the_frame_walks_the_folder_and_action_on_it_opens_it():
     wrap = _lift(src, "static unsigned coop_start_game_wrap(")
     assert "challenge_frame_folder_held" not in src
     assert wrap.index("challenge_frame_stale();") < wrap.index("sty_menu_held()") < wrap.index("lb_start_game(")
-    # Simon (2026-12-13): "Shown, Start does nothing" - Godzilla began a game from Start on a placeholder even with the
-    # press hidden (emulator), so the game start it makes is refused, first thing; the menu stays up (emulator)
-    assert wrap.index("if (challenge_frame_held()) return 0;") < wrap.index("challenge_frame_stale();")
-    assert "if (id == frame_start_id()) frame_hold_ms = pm_ms() | 1ul;" in edge
-    held = _lift(src, "static int challenge_frame_held(")
-    assert "frame_hold_ms = 0;" in held and "pm_ms() - (at & ~1ul) >= FRAME_HOLD_MS) return 0;" in held
+    # Simon (2026-12-13): "Start always starts a normal game" - Start is never the folder's: on a folder, a
+    # placeholder or the list's BACK row no mode is picked and the game begins its plain game (the old refusal gone)
+    assert "challenge_frame_held" not in src and "frame_hold_ms" not in src and "frame_start_id" not in edge
     assert "challenge_menu_frame_poll" not in src and "DBG1715" not in src
     stale = _lift(src, "static void challenge_frame_stale(")
     assert "pm_ms() - (frame_ms & ~1ul) <= 3000ul" in stale and "own_pending = -1;" in stale

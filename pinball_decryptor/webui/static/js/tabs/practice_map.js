@@ -5,14 +5,18 @@
 // by dragging, renaming and adding, with Undo / Redo; beside it the start menu as the machine shows it, stepped with
 // the flipper, Action and Start buttons as the runtime steps it (pad_mode_runtime.c challenge_frame_edge). The screen's
 // words come from the server (practice_menu.screen): PAD's picture of a Spike 2 start menu until PAD reads a machine's.
-import { html, useState, useEffect, useRef, Button, Icon, call, cx } from "../core/ui.js";
+// Simon (2026-12-13): the menu's style - Step through (one entry at a time on the game's own screen) or List (an open
+// folder drawn as a scrolling list with a BACK row; both flipper buttons held 1 second go back a level) - and the List's
+// settings; Start always starts a game ("Start always starts a normal game").
+import { html, useState, useEffect, useRef, Button, Icon, Seg, call, cx } from "../core/ui.js";
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
 const COL = 44, ROW = 38, NODE_W = 270, NODE_H = 30, ROOT_W = 220;   // a level is indented COL under its folder
 const FILLED = { flipper: true, modes: true };
+const OPENS = { folder: true, flipper: true, modes: true };   // Action opens these
 const KIND_TIP = {
   folder: "A folder. On the machine, Action opens it.",
-  hold: "Shown on the start menu. Start on it does nothing yet.",
+  hold: "Shown on the start menu, but not set up yet. Start on it begins a normal game.",
   flipper: "PAD puts Flipper Techniques' lengths in this folder. Move or rename it. It can't be removed.",
   modes: "PAD puts the game's own modes in this folder. Move or rename it. It can't be removed.",
 };
@@ -61,59 +65,128 @@ function pathOf(tree, target, base = []) {
 const fullName = (tree, path) => path.map((_, j) => atPath(tree, path.slice(0, j + 1)).name).join("/");
 
 // ------------------------------------------------------------------ the start menu as the machine shows it
+// nav: { folders: [the open folders, outermost first], i: the picked row }
 function StartScreen({ m, tree, nav, setNav, onShow }) {
   const scr = m.screen || {};
+  const opts = m.options || { style: "step", top: "steps", ends: "stop" };
+  const asList = opts.style === "list";
   const own = (scr.own || []).map((n) => ({ name: n, kind: "own" }));
   const [said, setSaid] = useState("");
+  // List with one PRACTICE entry: the folders sit in a folder of their own
+  const root = useRef(null);
+  if (!root.current || root.current.items !== tree) root.current = { name: m.root || "PRACTICE MENU", kind: "folder", items: tree, root: true };
+  const topTree = asList && opts.top === "one" ? [root.current] : tree;
   const levelOf = (folders) => {
-    if (!folders.length) return [...own, ...tree.filter((n) => listed(n, m))];
+    if (!folders.length) return [...own, ...topTree.filter((n) => listed(n, m))];
     const f = folders[folders.length - 1];
-    return kidsOf(f, m).filter((n) => !n.kind || n.kind === "time" || n.kind === "mode" || listed(n, m));
+    const kids = kidsOf(f, m).filter((n) => !n.kind || n.kind === "time" || n.kind === "mode" || listed(n, m));
+    return asList ? [...kids, { name: scr.back || "BACK", kind: "back" }] : kids;   // every list ends with BACK
   };
+  const inList = asList && nav.folders.length > 0;
   const list = levelOf(nav.folders);
   const i = Math.min(nav.i, Math.max(0, list.length - 1));
   const cur = list[i];
+  const up = () => {                                    // one level up, the folder just left picked
+    const outer = nav.folders.slice(0, -1);
+    return setNav({ folders: outer, i: Math.max(0, levelOf(outer).indexOf(nav.folders[nav.folders.length - 1])) });
+  };
   const step = (d) => {
     setSaid("");
     let j = i + d;
     if (j >= 0 && j < list.length) return setNav({ folders: nav.folders, i: j });
     if (!nav.folders.length) return setNav({ folders: [], i: (j + list.length) % list.length });
-    const up = nav.folders.slice(0, -1);                  // past either end climbs one level (the runtime's way)
-    return setNav({ folders: up, i: Math.max(0, levelOf(up).indexOf(nav.folders[nav.folders.length - 1])) });
+    if (inList && opts.ends === "stop") return null;    // the bar stops at the list's ends
+    return up();                                        // past either end climbs one level (the runtime's way)
   };
-  const opens = cur && cur.kind !== "own" && cur.kind !== "hold" && cur.kind !== "time" && cur.kind !== "mode";
-  const action = () => { setSaid(""); if (opens) setNav({ folders: [...nav.folders, cur], i: 0 }); };
+  const opens = !!cur && OPENS[cur.kind];
+  const action = () => {
+    setSaid("");
+    if (cur && cur.kind === "back") return up();
+    if (opens) setNav({ folders: [...nav.folders, cur], i: 0 });
+    return null;
+  };
+  const bothHeld = () => { setSaid(""); if (inList) up(); };
   const start = () => {
     if (!cur) return;
     setSaid(cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
-      : cur.kind === "hold" ? "Nothing happens: it is not set up yet."
       : cur.kind === "time" ? `Starts Flipper Techniques for ${cur.name.toLowerCase()}.`
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
-      : "Start does nothing on a folder. Action opens it.");
+      : "Starts a normal game. Start always starts a game.");
   };
-  useEffect(() => { if (onShow) onShow(cur); }, [cur]);
+  useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur); }, [cur]);
   const key = (e) => {
-    const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), ArrowUp: action, Enter: start }[e.key];
+    const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), ArrowUp: action, Enter: start, ArrowDown: bothHeld }[e.key];
     if (k) { e.preventDefault(); k(); }
   };
   const top = !cur ? "" : cur.kind === "own" ? cur.name : scr.group;
   const second = !cur || cur.kind === "own" ? "" : cur.name;
   const hint = !cur ? "" : `${scr.change} / ${opens ? scr.open : cur.kind === "hold" ? scr.hold : scr.pick}`;
+  // the List as runtime draws it (pad_mode_runtime.c flist_show): PRACTICE / folders, 5 rows around the pick
+  let listView = null;
+  if (inList) {
+    const rows = Math.min(list.length, scr.rows || 5);
+    let first = i - Math.floor(rows / 2);
+    if (first > list.length - rows) first = list.length - rows;
+    if (first < 0) first = 0;
+    const heads = nav.folders.filter((f) => !f.root).map((f) => f.name);
+    const help = scr.help || {};
+    const kindOf = (n) => (n.kind === "back" || n.kind === "hold" ? n.kind : OPENS[n.kind] ? "folder" : "entry");
+    const entries = list.length - 1;
+    listView = html`<div class="pm-list">
+      <div class="pm-l-head">${["PRACTICE", ...heads].join(" / ")}</div>
+      <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
+        const kd = kindOf(n);
+        return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, first + k === i && "on")}>${n.name}${kd === "folder" ? "  >" : ""}</div>`;
+      })}</div>
+      <div class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : " "}</div>
+      <div class="pm-l-help">${help[kindOf(cur)] || ""}</div>
+    </div>`;
+  }
   return html`<div class="pm-screen-wrap">
-    <div class="pm-screen" tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start.">
+    <div class="pm-screen" tabindex="0" onKeyDown=${key} title=${"Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start."
+      + (asList ? " Down holds both flippers for 1 second." : "")}>
       <div class="pm-s-title">${scr.title}</div>
-      <div class="pm-s-group">${top}</div>
-      <div class="pm-s-entry">${second}</div>
-      <div class="pm-s-hint">${hint}</div>
+      <div class="pm-s-group">${inList ? "" : top}</div>
+      <div class="pm-s-entry">${inList ? "" : second}</div>
+      <div class="pm-s-hint">${inList ? "" : hint}</div>
+      ${listView}
     </div>
     <div class="pm-pad">
-      <${Button} size="sm" icon="left" onClick=${() => step(-1)} title="The left flipper button: the entry before.">Left flipper<//>
-      <${Button} size="sm" onClick=${action} disabled=${!opens} title=${opens ? "The Action button: opens this folder." : "The Action button opens folders only."}>Action<//>
-      <${Button} size="sm" onClick=${start} title="The Start button: starts what is shown.">Start<//>
-      <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title="The right flipper button: the next entry.">Right flipper<//>
+      <${Button} size="sm" icon="left" onClick=${() => step(-1)} title=${inList ? "The left flipper button: the row above." : "The left flipper button: the entry before."}>Left flipper<//>
+      <${Button} size="sm" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
+        title=${cur && cur.kind === "back" ? "The Action button: back up a level." : opens ? "The Action button: opens this folder." : "The Action button opens folders only."}>Action<//>
+      <${Button} size="sm" onClick=${start} title="The Start button: starts what is shown. On a folder, BACK or an entry that is not set up yet, it starts a normal game.">Start<//>
+      <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "The right flipper button: the row below." : "The right flipper button: the next entry."}>Right flipper<//>
     </div>
-    <div class="pm-said small">${said || "\u00a0"}</div>
+    ${asList ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!inList}
+      title=${inList ? "Both flipper buttons held for 1 second: back up a level." : "Works inside a list only. Open a folder first."}>Hold both flippers<//></div>` : null}
+    <div class="pm-said small">${said || " "}</div>
     <p class="hint">${scr.source === "pad" ? "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words." : "Read from the machine."}</p>
+  </div>`;
+}
+
+// the menu's style and the List's settings
+function StyleBar({ m }) {
+  const opts = m.options || { style: "step", top: "steps", ends: "stop" };
+  const set = (k, v) => call("playopts.set_practice_options", { [k]: v });
+  const off = opts.style !== "list";
+  const why = "Only for the List style.";
+  return html`<div class="pm-style">
+    <div class="pm-style-row"><span class="pm-style-k">Menu style</span>
+      <${Seg} value=${opts.style} onChange=${(v) => set("style", v)} options=${[
+        { value: "step", label: "Step through", title: "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder, Action opens a folder." },
+        { value: "list", label: "List", title: "An open folder shows as a list of 5 rows over the dimmed start menu. The last row is BACK. Holding both flipper buttons for 1 second also goes back a level." },
+      ]} /></div>
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Folders on the start menu</span>
+      <${Seg} value=${opts.top} disabled=${off} onChange=${(v) => set("top", v)} options=${[
+        { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step beside STANDARD, COMPETITION and CHALLENGE. Action opens it as a list." },
+        { value: "one", label: "One PRACTICE step", title: off ? why : "One PRACTICE step beside STANDARD. Action on it opens a list of the folders." },
+      ]} /></div>
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">At the ends of a list</span>
+      <${Seg} value=${opts.ends} disabled=${off} onChange=${(v) => set("ends", v)} options=${[
+        { value: "stop", label: "The bar stops", title: off ? why : "The bar stops at the first and last rows. BACK or both flipper buttons held go back a level." },
+        { value: "back", label: "Back up a level", title: off ? why : "A flipper press past the first or last row goes back a level." },
+      ]} /></div>
   </div>`;
 }
 
@@ -261,9 +334,10 @@ export function PracticeMap({ m }) {
 
   return html`<div class="pm-wrap">
     <div class="pm-map-card">
+      <${StyleBar} m=${m} />
       <div class="pm-tools">
         <${Button} size="sm" icon="plus" onClick=${() => add("folder")} title="A new folder: inside the picked folder, or after the picked entry.">Add folder<//>
-        <${Button} size="sm" icon="plus" onClick=${() => add("hold")} title="A new entry that is shown but does nothing yet.">Add entry<//>
+        <${Button} size="sm" icon="plus" onClick=${() => add("hold")} title="A new entry that is shown but not set up yet.">Add entry<//>
         <span class="pm-gap"></span>
         <${Button} size="sm" icon="undo" disabled=${!hist.undo.length} onClick=${() => back("undo", "redo")} title="Undo the last change (Ctrl+Z).">Undo<//>
         <${Button} size="sm" icon="redo" disabled=${!hist.redo.length} onClick=${() => back("redo", "undo")} title="Redo what was undone (Ctrl+Y).">Redo<//>

@@ -4639,7 +4639,7 @@ static void clip_frames_said(void);
 
 static void gw_tick(void);
 static void gfx_tick(void);                  /* PAD-1655 */
-static void flist_stale(void);               /* PROOF: the practice list off the glass once the start menu goes */
+static void flist_stale(void);               /* Simon (2026-12-13): the practice list off the glass once the start menu goes */
 static void ait_tick(void);                   /* PAD-782 */
 static void clip_tick(void)
 {
@@ -12908,7 +12908,7 @@ static void on_tick(pm_reg *r)
     EACH_MODE(m) if (m->tick) HL_CB(m, m->tick());
     current = 0;
     gfx_tick();                               /* PAD-1655: a drawing mode's end takes its pictures off the glass */
-    flist_stale();                            /* PROOF */
+    flist_stale();                            /* Simon (2026-12-13): the practice list's held BACK and its end */
     drawn_tick();                             /* PAD-2015: the co-op cards drawn on Spike 3 */
     magnet_tick();                            /* PAD-381: after the modes, so a grab's deadline is checked the tick it passes */
     scoop_tick();                             /* PAD-381: the scoop's wrap goes in on the first tick */
@@ -18355,7 +18355,7 @@ static int challenge_frame_arrive(int n, int from_before)
 static char frame_path[FRAME_PATH_MAX];     /* the open folder's path, "" the top */
 static char frame_comp_top[N_OWN_CHALLENGE][40];   /* a folder step's name at the top, by own_challenge index */
 static char frame_comp_in[N_OWN_CHALLENGE][40];    /* ... inside the open folder */
-static unsigned frame_msel_action, frame_msel_start;   /* modeselect.cfg `action` / `start` (no co-op) */
+static unsigned frame_msel_action;          /* modeselect.cfg `action` (no co-op) */
 static int frame_shows_hold;                /* the entry shows a placeholder */
 
 /* a mode's folder `path` against the open folder `open`: 2 the mode is a step of that folder, 1 it is in a folder
@@ -18409,15 +18409,29 @@ static unsigned coop_action;                /* below (PAD-1449) */
 static unsigned frame_eat_id;               /* Action / Start the folder took: hidden from the game till released */
 static const char *frame_folder_name = "";   /* the folder shown */
 static int frame_hinted;                    /* the hint line is the folder's (1) or a placeholder's (2) */
-/* Simon (2026-12-13) PROOF: a PRACTICE folder drawn as a list over the start menu (modeselect.cfg `style list`) */
-static int flist_on, flist_up, flist_back;
-static unsigned long flist_both_ms;             /* PROOF: both flippers down since (Simon: held 1-2 s = BACK) */
-static unsigned flist_l, flist_r;              /* PROOF: modeselect.cfg's left / right flippers */
+/* Simon (2026-12-13): "a list mode where it can scroll vertically" - the Practice menu page's Menu style List
+ * (modeselect.cfg `style list`): an open PRACTICE folder is drawn as a list of 5 rows over the dimmed start menu, with
+ * PAD's own lettering (the practice menu's font set, `gfx`); the game's caption, name and hint lines blank under it.
+ * Every list ends with a BACK row ("A back item - ideally in a different colour which can be selected with the action
+ * button") and "Hold both flippers for say 1 second - also backs up a level". `list_ends stop`: the bar stops at the
+ * list's ends (else a press past either end goes up a level, as Step through does); `list_top one`: the folders sit in
+ * one folder of their own (practice_menu.arrange), whose name the list's heading leaves out. A card without the font
+ * set works as Step through */
+#define FLIST_ROWS 5
+#define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
+#define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
+static int flist_on, flist_up, flist_back, flist_stop, flist_root;
+static unsigned long flist_both_ms;             /* both flippers down since */
+static unsigned flist_l, flist_r;              /* modeselect.cfg's left / right flippers */
+static char flist_snap_path[FRAME_PATH_MAX];    /* where the list was before the last flipper step (a both-press undoes it) */
+static int flist_snap_sub;
+static unsigned long flist_snap_ms;
+static int frame_shows_back;                    /* the entry shows the list's BACK row */
+static int flist_font(void);
 static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds);
 static void flist_hide(void);
-static int switch_held(unsigned id);               /* PROOF: the co-op section below */
+static int switch_held(unsigned id);               /* the co-op section below */
 static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
-static unsigned frame_start_id(void);       /* below: co-op's Start, else modeselect.cfg's */
 static int frame_moving;                    /* PAD-1715: this frame's press moves the cursor onto our entry (1) or off
                                              * it (-1): the frame the game draws next shows that already */
 static unsigned frame_ours_g = ~0u;         /* PAD-1715: our entry's list position, the steps it shows (the last frame) */
@@ -18605,7 +18619,7 @@ static void frame_caption(long cmsg, int stock, int back, int arriving)
     if (stock < 0 && stock != FRAME_HOLD_STOCK && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
     const char *w = back ? 0 : stock ? "PRACTICE" : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
-    if (flist_up && !back) return;                                   /* PROOF: the list's blank stays */
+    if (flist_up && !back) return;                                   /* Simon (2026-12-13): the list's blank stays */
     if (!w && frame_caption_msg) {
         pm_message_restore(frame_caption_msg);
         frame_caption_msg = 0;
@@ -18706,11 +18720,20 @@ static void challenge_menu_frame(pm_reg *r)
         on = cursor == ours_at;
         if (on && !sty_menu_up()) {                          /* PAD-1449 round 2: the style step has the flippers */
             int lp = (r[breg] & lbit) != 0, rp = (r[breg] & rbit) != 0;
-            /* PROOF: both flippers quickly = BACK (one level up), kept from the game, which leaves its start menu on them */
+            /* Simon (2026-12-13): the List's BACK (both flippers held, or Action on the BACK row) goes one level up */
             int both = flist_back && frame_path[0];
+            int listing = flist_on && frame_path[0] && flist_font();
             flist_back = 0;
+            if ((lp || rp) && listing) {                     /* a both-press's first flipper: its step undone */
+                str_copy(flist_snap_path, sizeof flist_snap_path, frame_path, sizeof frame_path);
+                flist_snap_sub = frame_sub;
+                flist_snap_ms = pm_ms() | 1ul;
+            }
             if (both) eat = 0;
-            else frame_sub = challenge_frame_step(m, frame_sub, lp, rp, &eat);
+            else {
+                frame_sub = challenge_frame_step(listing ? m + 1 : m, frame_sub, lp, rp, &eat);   /* the BACK row last */
+                if (!eat && listing && flist_stop && (lp || rp)) eat = lp ? 1u : 2u;   /* the bar stops at the ends */
+            }
             if (!eat && frame_path[0] && (lp || rp || both)) {   /* PAD-1715: past either end of the folder: out to it -
                                                           * Simon (2026-12-13): one level up */
                 char child[40];
@@ -18732,46 +18755,56 @@ static void challenge_menu_frame(pm_reg *r)
             if (eat == 2) r[breg] &= ~rbit;
             if (both) {
                 r[breg] &= ~(lbit | rbit);
-                say("list proof: both flippers - BACK to %s, kept from the game", frame_path[0] ? frame_path : "the top");
+                say("challenge menu: the list's BACK - up to %s", frame_path[0] ? frame_path : "the top");
             }
             leaving = !eat && (lp || rp);                    /* PAD-1715: the press moves the cursor off, below */
         }
     }
     if (on) {
-        if (frame_sub < 0 || frame_sub >= m) frame_sub = 0;
-        item = items[frame_sub];
-        name = item >= 0 ? own_challenge[own[item]].name
+        int listing = flist_on && frame_path[0] && !leaving && flist_font();   /* Simon (2026-12-13): the List */
+        int back_row;
+        if (frame_sub < 0 || frame_sub >= m + (listing ? 1 : 0)) frame_sub = 0;
+        back_row = listing && frame_sub == m;                /* the BACK row, last in every list */
+        item = back_row ? 0 : items[frame_sub];
+        name = back_row ? "BACK" : item >= 0 ? own_challenge[own[item]].name
              : frame_path[0] ? frame_comp_in[own[-1 - item]] : frame_comp_top[own[-1 - item]];
-        frame_shows_folder = item < 0 ? -1 - item : -1;   /* PAD-1715: Action on it opens it */
-        frame_folder_name = item < 0 ? name : "";
-        frame_shows_hold = item >= 0 && own_challenge[own[item]].stock == FRAME_HOLD_STOCK;
+        frame_shows_folder = !back_row && item < 0 ? -1 - item : -1;   /* PAD-1715: Action on it opens it */
+        frame_folder_name = !back_row && item < 0 ? name : "";
+        frame_shows_hold = !back_row && item >= 0 && own_challenge[own[item]].stock == FRAME_HOLD_STOCK;
+        frame_shows_back = back_row;
+        if (listing) {                                       /* the folder as a list, the game's lines blank under it */
+            const char *nm[N_OWN_CHALLENGE + 1];
+            int kd[N_OWN_CHALLENGE + 1];
+            for (k = 0; k < m; k++) {
+                nm[k] = items[k] >= 0 ? own_challenge[own[items[k]]].name : frame_comp_in[own[-1 - items[k]]];
+                kd[k] = items[k] < 0 ? 1 : own_challenge[own[items[k]]].stock == FRAME_HOLD_STOCK ? 2 : 0;
+            }
+            nm[m] = "BACK";
+            kd[m] = 3;
+            flist_show(frame_path, m, frame_sub, nm, kd);
+            if (cmsg > 0 && pm_message_set((unsigned)cmsg, " ")) { frame_caption_msg = (unsigned)cmsg; frame_caption_word = " "; }
+        } else if (flist_up) flist_hide();
         /* PAD-1715: this frame's press moves the cursor off our entry after this point and the game draws the frame
          * then: its own words go back NOW, or the entry it lands on (the game's own challenge shares the message)
          * flashes the mode's name for a frame */
         frame_moving = leaving ? -1 : 0;
         if (msg > 0 && leaving) pm_message_restore((unsigned)msg);
+        else if (msg > 0 && flist_up) pm_message_set((unsigned)msg, " ");   /* under the list: blank */
         else if (msg > 0) pm_message_set((unsigned)msg, name);
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
-        frame_caption(cmsg, item < 0 ? own_challenge[own[-1 - item]].stock : own_challenge[own[item]].stock, leaving, 0);
+        if (!back_row)
+            frame_caption(cmsg, item < 0 ? own_challenge[own[-1 - item]].stock : own_challenge[own[item]].stock, leaving, 0);
         if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay || !str_eq(prev_path, frame_path))
-            say("challenge menu: MODE CHALLENGE shows %s%s (%d of %d%s%s)", name,
-                item < 0 ? ", a folder - Action opens it" : frame_shows_hold ? ", a placeholder - Start does nothing" : "",
-                frame_sub + 1, m, frame_path[0] ? " in " : "", frame_path);
+            say("challenge menu: MODE CHALLENGE shows %s%s (%d of %d%s%s%s)", name,
+                back_row ? " - Action goes up a level" : item < 0 ? ", a folder - Action opens it"
+                : frame_shows_hold ? ", a placeholder - Start begins a normal game" : "",
+                frame_sub + 1, m, frame_path[0] ? " in " : "", frame_path, listing ? ", as a list" : "");
         frame_resay = 0;
-        if (flist_on && frame_path[0] && !leaving) {          /* PROOF: the folder as a list, the game's lines blank */
-            const char *nm[N_OWN_CHALLENGE];
-            int kd[N_OWN_CHALLENGE];
-            for (k = 0; k < m; k++) {
-                nm[k] = items[k] >= 0 ? own_challenge[own[items[k]]].name : frame_comp_in[own[-1 - items[k]]];
-                kd[k] = items[k] < 0 ? 1 : own_challenge[own[items[k]]].stock == FRAME_HOLD_STOCK ? 2 : 0;
-            }
-            flist_show(frame_path, m, frame_sub, nm, kd);
-            if (msg > 0) pm_message_set((unsigned)msg, " ");
-            if (cmsg > 0 && pm_message_set((unsigned)cmsg, " ")) { frame_caption_msg = (unsigned)cmsg; frame_caption_word = " "; }
-        } else if (flist_up) flist_hide();
         str_copy(prev_path, sizeof prev_path, frame_path, sizeof frame_path);
-        own_pending = item < 0 || frame_shows_hold ? -1 : own[item];
+        /* Simon (2026-12-13): "Start always starts a normal game" - on a folder, a placeholder or BACK no mode is
+         * picked, so Start begins the game's plain game (the pick below) */
+        own_pending = back_row || item < 0 || frame_shows_hold ? -1 : own[item];
         frame_pick = own_pending >= 0;
         /* the menu applied the entry LIVE as the cursor came (the game-play mode's index, then its flags), and the
          * game's start applies that index's flags again: left on King of the Monsters, the game starts its battle with
@@ -18795,11 +18828,12 @@ static void challenge_menu_frame(pm_reg *r)
             }
         }
         frame_folder = -1;                                   /* PAD-1715: off the entry, at the top again */
-        if (flist_up) flist_hide();                          /* PROOF */
+        if (flist_up) flist_hide();                          /* Simon (2026-12-13): the list goes with it */
         frame_path[0] = 0;
         prev_path[0] = 0;
         frame_shows_folder = -1;
         frame_shows_hold = 0;
+        frame_shows_back = 0;
         /* this frame's press moves the cursor after this point: onto ours from before it, or from after it (a wrap) */
         if (!moved && (r[breg] & rbit) && (cursor + 1 == ours_at || (ours_at == 0 && cursor + 1 == cnt)))
             frame_sub = challenge_frame_arrive(mt, 1);
@@ -18842,23 +18876,25 @@ static void challenge_menu_frame(pm_reg *r)
 /* the hint line under the menu on a folder (tests lift it verbatim) */
 static const char *challenge_frame_hint_words(void)
 {
-    if (flist_up) return " ";                                /* PROOF */
+    if (flist_up) return " ";                                /* Simon (2026-12-13): the list has its own */
     return "USE FLIPPERS TO CHANGE / ACTION TO OPEN";
 }
 
 /* Simon (2026-12-13): ... and on a placeholder */
 static const char *challenge_frame_hint_hold_words(void)
 {
-    if (flist_up) return " ";                                /* PROOF */
+    if (flist_up) return " ";                                /* Simon (2026-12-13): the list has its own */
     return "USE FLIPPERS TO CHANGE / NOT SET UP YET";
 }
 
-/* the entry shows a folder (1) or a placeholder (2) now: the menu's hint says so (sty_menu_hint), 0 neither */
+/* the entry shows a folder (1), a placeholder (2), the List's BACK row (3) or an entry under the List (4) now: the menu's
+ * hint says so (sty_menu_hint), 0 neither */
 static int challenge_frame_hint_kind(void)
 {
     if (!((frame_on ? frame_moving >= 0 : frame_moving > 0) && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 1000ul))
         return 0;
-    return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : 0;
+    return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : frame_shows_back ? 3 : flist_up ? 4 : 0;   /* 4: an
+                                                             * entry under the List - the game's hint blank too */
 }
 
 /* PAD-1715 (David's recording: stepping MODE CHALLENGE, the hint line flashed the game's "USE FLIPPERS TO CHANGE /
@@ -18872,20 +18908,6 @@ static int challenge_frame_keeps(unsigned cursor, int lp, int rp)
     if (!(lp || rp) || !frame_on || cursor != frame_ours_g || frame_m_g <= 0 || sty_menu_up()) return 0;
     (void)challenge_frame_step(frame_m_g, frame_sub, lp, rp, &eat);
     return eat != 0 || frame_path[0];
-}
-
-/* Simon (2026-12-13): "Shown, Start does nothing" - Start on a placeholder is hidden from the menu, but Godzilla LE
- * 1.16 begins the entry's game through the game start itself (emulator: a game began). The press is noted and the game
- * start it makes, within FRAME_HOLD_MS, is refused (coop_start_game_wrap): no game, the menu stays up */
-#define FRAME_HOLD_MS 600ul
-static unsigned long frame_hold_ms;
-static int challenge_frame_held(void)
-{
-    unsigned long at = frame_hold_ms;
-    frame_hold_ms = 0;
-    if (!at || pm_ms() - (at & ~1ul) >= FRAME_HOLD_MS) return 0;
-    say("challenge menu: Start on a placeholder began a game - refused, the menu stays");
-    return 1;
 }
 
 /* PAD-1715: a game start the frame menu did not make (its frame gone for over 3 s: it timed out to attract, or a
@@ -18903,6 +18925,7 @@ static void challenge_frame_stale(void)
     frame_path[0] = 0;
     frame_shows_folder = -1;
     frame_shows_hold = 0;
+    frame_shows_back = 0;
 }
 
 /* PAD-619: challenge n's pick in this game - 1 / 0, -1 unknown: its flag, or the game-play mode's index */
@@ -24708,45 +24731,54 @@ static void sty_home_tick(void)
 }
 
 /* PAD-1715: a switch edge from the drain (coop_edge, before the style step's): Action on the MODE CHALLENGE entry while
- * it shows a folder opens the folder (the flippers step through its modes, Start begins the one shown); a Start there
- * begins nothing. Either press is the folder's: coop_hides keeps it from the game until released, so the game's menu
- * never sees it and stays up (Godzilla LE 1.16's menu leaves on either, a game start held back or not). 1 = taken */
+ * it shows a folder opens the folder (the flippers step through its modes, Start begins the one shown). The press is
+ * the folder's: coop_hides keeps it from the game until released, so the game's menu never sees it and stays up
+ * (Godzilla LE 1.16's menu leaves on it, a game start held back or not). Simon (2026-12-13): "Start always starts a
+ * normal game" - Start is never taken: on a folder, a placeholder or the list's BACK row no mode is picked and the
+ * game begins its plain game. 1 = taken */
 static int challenge_frame_edge(unsigned id, int press)
 {
-    static unsigned long lms, rms;                        /* PROOF: both flippers quickly */
-    if (press && id && frame_path[0] && (id == flist_l || id == flist_r)) {
+    static unsigned long fms[2];                          /* each flipper's last press */
+    if (id && (id == flist_l || id == flist_r) && flist_on) {
         unsigned long now = pm_ms();
-        if (id == flist_l) lms = now | 1ul; else rms = now | 1ul;
-        say("list proof: flipper %u down (%s), other %lu ms ago", id, id == flist_l ? "left" : "right",
-            (id == flist_l ? rms : lms) ? now - ((id == flist_l ? rms : lms) & ~1ul) : 99999ul);
-        if (flist_up && switch_held(id == flist_l ? flist_r : flist_l)) {   /* the other one is down: BACK, kept from
-                                                                              * the game (it leaves its menu on both) */
-            frame_eat_id = id;
-            flist_both_ms = now | 1ul;
-            say("list proof: both flippers down - this one kept from the game; held 1.5 s is BACK");
-            return 1;
+        int me = id == flist_r, was = flist_up || (flist_snap_ms && now - (flist_snap_ms & ~1ul) < FLIST_UNDO_MS);
+        if (!press) {
+            if (flist_both_ms) say("challenge menu: a flipper let go after %lu ms of both", now - (flist_both_ms & ~1ul));
+            flist_both_ms = 0;
+        } else {
+            fms[me] = now | 1ul;
+            if (was && switch_held(me ? flist_l : flist_r)) {
+                /* both flippers down in a list: this one kept from the game (Godzilla leaves its start menu on both);
+                 * held FLIST_BACK_MS is BACK (flist_stale). The first one's step, just made, is undone */
+                frame_eat_id = id;
+                flist_both_ms = now | 1ul;
+                if (flist_snap_ms && now - (flist_snap_ms & ~1ul) < FLIST_UNDO_MS && fms[!me]
+                    && now - (fms[!me] & ~1ul) < FLIST_UNDO_MS) {
+                    str_copy(frame_path, sizeof frame_path, flist_snap_path, sizeof flist_snap_path);
+                    frame_sub = flist_snap_sub;
+                    frame_folder = frame_path[0] ? 0 : -1;
+                    frame_resay = 1;
+                }
+                flist_snap_ms = 0;
+                say("challenge menu: both flippers down in the list - held %lu ms is BACK", FLIST_BACK_MS);
+                return 1;
+            }
         }
     }
     if (!press) {
-        if (id && (id == flist_l || id == flist_r) && flist_both_ms) {
-            say("list proof: a flipper let go after %lu ms of both - %s", pm_ms() - (flist_both_ms & ~1ul),
-                "no BACK unless 1.5 s");
-            flist_both_ms = 0;
-        }
         if (id && id == frame_eat_id) frame_eat_id = 0;
         return 0;
     }
-    if (!id || (id != frame_act_id() && id != frame_start_id()) || !challenge_frame_hint_kind()) return 0;
+    if (!id || id != frame_act_id() || !challenge_frame_hint_kind()) return 0;
+    if (challenge_frame_hint_kind() == 4) return 0;           /* an entry in the List: Action is the game's, as Step through's */
     frame_eat_id = id;
     if (challenge_frame_hint_kind() == 2) {                   /* Simon (2026-12-13): a placeholder - nothing */
-        say("challenge menu: %s on a placeholder of MODE CHALLENGE - kept from the game, nothing begins",
-            id == frame_act_id() ? "Action" : "Start");
-        if (id == frame_start_id()) frame_hold_ms = pm_ms() | 1ul;
+        say("challenge menu: Action on a placeholder of MODE CHALLENGE - kept from the game, nothing opens");
         return 1;
     }
-    if (id != frame_act_id()) {
-        say("challenge menu: Start on the folder %s of MODE CHALLENGE - kept from the game, nothing begins (Action "
-            "opens it)", frame_folder_name);
+    if (challenge_frame_hint_kind() == 3) {                   /* the list's BACK row: up a level */
+        flist_back = 1;
+        say("challenge menu: Action on the list's BACK row - up a level");
         return 1;
     }
     {                                                         /* Simon (2026-12-13): into the folder, a level down */
@@ -24763,8 +24795,6 @@ static int challenge_frame_edge(unsigned id, int press)
         "through it, Start begins a mode", frame_path);
     return 1;
 }
-
-static unsigned frame_start_id(void) { return ci.start_sw ? ci.start_sw : frame_msel_start; }
 
 static void sty_menu_edge(unsigned id, int press)
 {
@@ -28711,7 +28741,6 @@ static unsigned coop_lobby_due(unsigned armed, unsigned size, unsigned done, int
 static unsigned coop_start_game_wrap(unsigned r0, unsigned r1, unsigned r2, unsigned r3, unsigned s0)
 {
     unsigned ret;
-    if (challenge_frame_held()) return 0;                     /* Simon (2026-12-13): Start on a placeholder */
     challenge_frame_stale();                                  /* PAD-1715: no pick left behind */
     if (sty_menu_held()) return 0;                            /* PAD-1449 round 4: the menu's Action is the step's */
     sty_menu_begin();                                         /* PAD-1449 round 4: the menu's pick, no wait */
@@ -39636,8 +39665,12 @@ static void msel_arm(void)
                 p += 6;
                 msel.start = (unsigned)number(&p, &ok);
                 if (!ok) msel.start = 0;
-            } else if (str_eq(p, "style list")) {            /* PROOF */
+            } else if (str_eq(p, "style list")) {            /* Simon (2026-12-13): the Menu style List */
                 flist_on = 1;
+            } else if (str_eq(p, "list_ends stop")) {        /* the bar stops at the list's ends */
+                flist_stop = 1;
+            } else if (str_eq(p, "list_top one")) {          /* the folders in one PRACTICE folder of their own */
+                flist_root = 1;
             } else if (str_starts(p, "modes_folder ")) {
                 str_copy(msel_folder, sizeof msel_folder, p + 13, sizeof msel_folder);
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
@@ -39675,8 +39708,7 @@ static void msel_arm(void)
             start = i + 1;
         }
     frame_msel_action = msel.action;                  /* Simon (2026-12-13): the start menu's folders */
-    frame_msel_start = msel.start;
-    flist_l = msel.left;                              /* PROOF */
+    flist_l = msel.left;                              /* Simon (2026-12-13): the list's both-flipper BACK */
     flist_r = msel.right;
     if (msel.at && !maps_has(msel.at, sizeof(unsigned), MAP_R)) {
         say("practice mode: the MODE SELECT row's word 0x%08" PMA " is not mapped - no row (the modes show)", msel.at);
@@ -40275,57 +40307,121 @@ static void prc_screen(int on)
         ? "the bonus's loop could not play behind it" : "no bonus loop was seen");
 }
 
-/* Simon (2026-12-13) PROOF: the open PRACTICE folder as a list of 5 rows over the start menu */
-static char flist_key[96];
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds)
+/* Simon (2026-12-13): the open PRACTICE folder as a list (FLIST_ROWS rows) over the start menu, dimmed. The font set
+ * read the first time a list is wanted (the proof: in time for the frame that opens it); none, the Step through menu */
+static int flist_font(void)
 {
-    const struct pm_mode *was = current;
-    char key[96], w[80];
-    int k, rows, first;
-    pm_snprintf(key, sizeof key, "%s#%d#%d", path, sub, m);
-    if (flist_up && str_eq(key, flist_key)) return;
+    static int said;
     if (prc_gfx_file[0] && !prc_gfx_set) {
+        const struct pm_mode *was = current;
         current = &drawn_owner;
         prc_gfx_set = pm_gfx_load(prc_gfx_file);
         prc_gfx_fnt = prc_gfx_set ? pm_gfx_font(prc_gfx_set, 0) : 0;
         current = was;
-        say("list proof: font set %s %s", prc_gfx_file, prc_gfx_fnt ? "loaded" : "NOT loaded");
     }
-    if (!prc_gfx_fnt) return;
+    if (!prc_gfx_fnt && !said++)
+        say("challenge menu: the practice list's lettering (%s) is not on the card - the folders step through as before",
+            prc_gfx_file[0] ? prc_gfx_file : "no gfx line");
+    return prc_gfx_fnt != 0;
+}
+
+/* the list's help line for the picked row's kind (tests lift it verbatim): 0 an entry, 1 a folder, 2 a placeholder,
+ * 3 the BACK row. Simon (2026-12-13): "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK",
+ * fitted to the picked row; Start begins a normal game on anything but an entry */
+static const char *flist_help(int kind)
+{
+    return kind == 1 ? "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK"
+         : kind == 2 ? "FLIPPERS: UP / DOWN   NOT SET UP YET   HOLD BOTH FLIPPERS: BACK"
+         : kind == 3 ? "FLIPPERS: UP / DOWN   ACTION: BACK   HOLD BOTH FLIPPERS: BACK"
+         : "FLIPPERS: UP / DOWN   START: PLAY   HOLD BOTH FLIPPERS: BACK";
+}
+
+/* the first of the `rows` rows shown, of `n`, with `sub` picked: the pick kept mid-list (tests lift it verbatim) */
+static int flist_first(int n, int sub, int rows)
+{
+    int first = sub - rows / 2;
+    if (first > n - rows) first = n - rows;
+    return first < 0 ? 0 : first;
+}
+
+/* a row: a folder's name with " >", a placeholder's grey, the BACK row orange on a red bar ("ideally in a different
+ * colour") */
+static void flist_row(const char *name, float y, int on, int kind)
+{
+    char w[48];
+    float size = 44.0f, wd;
+    unsigned ink = on ? 0xffffffu : kind == 2 ? 0x646a78u : kind == 3 ? 0xff9a3cu : 0x9aa2b4u;
+    pm_snprintf(w, sizeof w, kind == 1 ? "%s  >" : "%s", name);
+    wd = pm_gfx_text_width(prc_gfx_fnt, w, size);
+    if (wd > 1240.0f) { size = size * 1240.0f / wd; wd = 1240.0f; }
+    if (on) pm_gfx_box(680.0f - wd / 2 - 36.0f, y - 12.0f, wd + 72.0f, size + 24.0f, kind == 3 ? 0xb4321eu : 0x1c46c8u,
+                       0.92f, 0);
+    pm_gfx_text(prc_gfx_fnt, w, 680.0f, y, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+}
+
+static void flist_line(const char *w, float y, float size, unsigned ink)
+{
+    float wd = pm_gfx_text_width(prc_gfx_fnt, w, size);
+    if (wd > 1300.0f) size = size * 1300.0f / wd;
+    pm_gfx_text(prc_gfx_fnt, w, 680.0f, y, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+}
+
+/* `m` entries in names[0..m-1], the BACK row names[m]; kinds as flist_help's */
+static char flist_key[96];
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds)
+{
+    const struct pm_mode *was = current;
+    char key[96], w[160];
+    int k, rows, first, n = m + 1;
+    unsigned at = 0, x;
+    pm_snprintf(key, sizeof key, "%s#%d#%d", path, sub, m);
+    if (flist_up && str_eq(key, flist_key)) return;
+    if (!flist_font()) return;
     current = &drawn_owner;
     if (pm_gfx_begin()) {
         pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.6f, 0);
-        pm_snprintf(w, sizeof w, "PRACTICE / %s", path);
-        pm_gfx_text(prc_gfx_fnt, w, 680.0f, 205.0f, 44.0f, PM_ALIGN_CENTER, 0xffc828u, 1.0f, 0);
-        rows = m < 5 ? m : 5;
-        first = sub - rows / 2;
-        if (first > m - rows) first = m - rows;
-        if (first < 0) first = 0;
-        for (k = 0; k < rows; k++) prc_item(names[first + k], 285.0f + 64.0f * (float)k, first + k == sub, 44.0f);
-        pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
-        pm_gfx_text(prc_gfx_fnt, w, 680.0f, 612.0f, 26.0f, PM_ALIGN_CENTER, 0x9aa2b4u, 1.0f, 0);
-        pm_gfx_text(prc_gfx_fnt, kinds[sub] == 1 ? "FLIPPERS: UP / DOWN   ACTION: OPEN   HOLD BOTH FLIPPERS: BACK"
-                    : kinds[sub] == 2 ? "FLIPPERS: UP / DOWN   NOT SET UP YET   HOLD BOTH FLIPPERS: BACK"
-                    : "FLIPPERS: UP / DOWN   START: SELECT   HOLD BOTH FLIPPERS: BACK",
-                    680.0f, 690.0f, 30.0f, PM_ALIGN_CENTER, 0xb8bccau, 1.0f, 0);
+        str_copy(w, sizeof w, "PRACTICE", 9);                /* the heading: PRACTICE / its folders */
+        x = 0;
+        if (flist_root) {                                    /* `list_top one`: the folders' own folder left out */
+            while (path[x] && path[x] != '/') x++;
+            if (path[x]) x++;
+        }
+        at = 8;
+        while (path[x] && at + 4 < sizeof w) {                 /* each folder after " / " */
+            w[at++] = ' '; w[at++] = '/'; w[at++] = ' ';
+            while (path[x] && path[x] != '/' && at + 1 < sizeof w) w[at++] = path[x++];
+            if (path[x] == '/') x++;
+        }
+        w[at] = 0;
+        flist_line(w, 205.0f, 44.0f, 0xffc828u);
+        rows = n < FLIST_ROWS ? n : FLIST_ROWS;
+        first = flist_first(n, sub, rows);
+        for (k = 0; k < rows; k++) flist_row(names[first + k], 285.0f + 64.0f * (float)k, first + k == sub, kinds[first + k]);
+        if (sub < m) {
+            pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
+            flist_line(w, 612.0f, 26.0f, 0x9aa2b4u);
+        }
+        flist_line(flist_help(kinds[sub]), 690.0f, 30.0f, 0xb8bccau);
         pm_gfx_end();
-        if (!flist_up) say("list proof: the list is drawn over the start menu (%s)", path);
+        if (!flist_up) say("challenge menu: the folder %s is drawn as a list over the start menu", path);
         flist_up = 1;
         frame_hinted = -1;                                   /* the game's hint line blanked */
         str_copy(flist_key, sizeof flist_key, key, sizeof key);
-    } else say("list proof: pm_gfx_begin refused");
+    } else say("challenge menu: the practice list could not be drawn (no room to draw)");
     current = was;
 }
 
+/* each tick: both flippers held FLIST_BACK_MS is BACK; the start menu's frame gone (a game began, the menu timed out
+ * to attract) takes the list off the glass */
 static void flist_stale(void)
 {
-    if (flist_both_ms && flist_up && pm_ms() - (flist_both_ms & ~1ul) >= 1500ul) {
+    if (flist_both_ms && pm_ms() - (flist_both_ms & ~1ul) >= FLIST_BACK_MS) {
         flist_both_ms = 0;
         flist_back = 1;
-        say("list proof: both flippers held 1.5 s - BACK");
+        say("challenge menu: both flippers held %lu ms - BACK", FLIST_BACK_MS);
     }
     if (flist_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) {
-        say("list proof: the start menu's frame stopped - the list goes");
+        say("challenge menu: the start menu's frame stopped - the practice list goes");
         flist_hide();
     }
 }
@@ -40339,7 +40435,6 @@ static void flist_hide(void)
     flist_up = 0;
     flist_key[0] = 0;
     frame_hinted = -1;
-    say("list proof: the list is taken down");
 }
 
 /* START MENU: the game's own reset, from a process of ours */
@@ -40970,6 +41065,13 @@ static void ftq_shot(uint64_t mask) { (void)mask; }
 static void ftq_ahead(void) {}
 static void ftq_after_arm(void) {}
 static void prc_bonus_seen(void) {}
+static int flist_font(void) { return 0; }          /* the practice list: 32-bit Spike 2 only (Step through here) */
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds)
+{
+    (void)path; (void)m; (void)sub; (void)names; (void)kinds; (void)flist_root;
+}
+static void flist_hide(void) {}
+static void flist_stale(void) {}
 static unsigned prc_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
 {
     prc_held = 0;

@@ -94,12 +94,30 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-x:hover:not(:disabled) { opacity: 1; color: #e05555; }
 .pm-x:disabled { opacity: .2; cursor: default; }
 .pm-screen-wrap { flex: 0 1 460px; min-width: 320px; display: flex; flex-direction: column; gap: 8px; }
-.pm-screen { aspect-ratio: 16 / 9; border-radius: 8px; background: radial-gradient(ellipse at 50% 35%, #5a5a5a 0%, #262626 55%, #0b0b0b 100%); display: grid; grid-template-rows: 22% 22% 14% 18% 1fr; justify-items: center; align-items: center; text-align: center; padding: 0 4%; font-family: "Arial Black", "Segoe UI", sans-serif; font-weight: 900; letter-spacing: .04em; outline: none; user-select: none; }
+.pm-screen { aspect-ratio: 16 / 9; border-radius: 8px; background: radial-gradient(ellipse at 50% 35%, #5a5a5a 0%, #262626 55%, #0b0b0b 100%); display: grid; grid-template-rows: 16% 16% 18% 12% 1fr;   /* the machine's lines: 24%, 42%, 56%, 72% down */ justify-items: center; align-items: center; text-align: center; padding: 0 4%; font-family: "Arial Black", "Segoe UI", sans-serif; font-weight: 900; letter-spacing: .04em; outline: none; user-select: none; }
 .pm-screen:focus { box-shadow: 0 0 0 2px #e8862a; }
 .pm-s-title { grid-row: 2; color: #fff; font-size: clamp(14px, 3.4vw, 24px); -webkit-text-stroke: 1px #000; text-shadow: 0 2px 0 #000; }
 .pm-s-group, .pm-s-entry { background: linear-gradient(#ffd84a, #ff8a00); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 2px 0 #000); }
 .pm-s-group { grid-row: 3; font-size: clamp(18px, 4.4vw, 32px); }
 .pm-s-entry { grid-row: 4; font-size: clamp(13px, 3vw, 22px); }
-.pm-s-hint { grid-row: 5; align-self: start; padding-top: 2%; color: #fff; font-size: clamp(9px, 2vw, 15px); }
+.pm-s-hint { grid-row: 5; align-self: start; padding-top: 5%; color: #fff; font-size: clamp(9px, 2vw, 15px); }
 .pm-pad { display: flex; gap: 6px; justify-content: space-between; flex-wrap: wrap; }
 .pm-said { min-height: 1.4em; color: #e8862a; }
+/* Simon (2026-12-13): the Practice menu's style and the List drawn on the screen */
+.pm-style { display: grid; gap: 6px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line, #333); }
+.pm-style-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pm-style-k { width: 190px; flex: none; font-size: 13px; color: var(--ink-2, #ccc); }
+.pm-style-off .pm-style-k { opacity: .45; }
+/* placed as pad_mode_runtime.c flist_show draws on the 1360 x 768 glass (cqw: 1360ths of the screen's width x 100) */
+.pm-screen { position: relative; container-type: inline-size; }
+.pm-list { position: absolute; inset: 0; border-radius: 8px; background: rgba(0, 0, 0, .6); font-family: "Segoe UI", sans-serif; letter-spacing: .02em; text-align: center; font-weight: 700; }
+.pm-list > div { position: absolute; left: 0; right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-l-head { top: 26.7%; color: #ffc828; font-size: 3.2cqw; }
+.pm-l-rows { top: 35.5%; display: flex; flex-direction: column; align-items: center; }
+.pm-l-row { height: 4.7cqw; line-height: 4.7cqw; color: #9aa2b4; font-size: 3.2cqw; padding: 0 2.6cqw; border-radius: 3px; white-space: pre; }
+.pm-l-row.pm-l-hold { color: #646a78; }
+.pm-l-row.pm-l-back { color: #ff9a3c; }
+.pm-l-row.on { color: #fff; background: rgba(28, 70, 200, .92); }
+.pm-l-row.pm-l-back.on { background: rgba(180, 50, 30, .92); }
+.pm-l-count { top: 79.7%; color: #9aa2b4; font-size: 1.9cqw; }
+.pm-l-help { top: 89.8%; color: #b8bcca; font-size: 2.2cqw; }

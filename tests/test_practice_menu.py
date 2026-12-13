@@ -79,7 +79,7 @@ def test_the_engine_lays_the_cfg_out_by_the_project():
     src = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "plugins", "stern", "engine.py"),
                encoding="utf-8").read()
     body = src[src.index("def _mode_select_cfg("):src.index("def _game_history_cfg(")]
-    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log)" in body
+    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts)" in body and "opts = _PMn.options(project)" in body
     assert body.index("cfg += ftq") < body.index("_PMn.arrange") < body.index("f.write(cfg)")
 
 
@@ -122,6 +122,101 @@ def test_the_map_steps_the_screen_as_the_runtime_does():
                            "practice_map.js"), encoding="utf-8").read()
     # past either end of a folder climbs one level, the top wraps (pad_mode_runtime.c challenge_frame_edge)
     assert "if (!nav.folders.length) return setNav({ folders: [], i: (j + list.length) % list.length });" in js
-    assert "const up = nav.folders.slice(0, -1);" in js
+    assert "const outer = nav.folders.slice(0, -1);" in js
     assert 'call("playopts.set_practice_tree", next);' in js
     assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted
+
+
+# ---- Simon (2026-12-13): the Menu style - Step through or List ---------------------------------------------------
+
+RUNTIME = os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c")
+
+
+def _rt():
+    return open(RUNTIME, encoding="utf-8", errors="replace").read()
+
+
+def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
+    project = str(tmp_path)
+    assert PMn.options(project) == {"style": "step", "top": "steps", "ends": "stop"}
+    assert PMn.save_options(project, style="list", ends="back") == {"style": "list", "top": "steps", "ends": "back"}
+    assert PMn.load(project) == PMn.clean(PMn.PLAIN)          # the settings kept beside the plain menu's layout
+    PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
+    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(PMn.EXAMPLE)
+    assert PMn.save_options(project, style="sideways")["style"] == "step"   # unknown words: the default
+    PMn.save(project, None)
+    assert PMn.options(project)["style"] == "step"
+
+
+def test_step_through_writes_the_same_lines_as_before():
+    tree = PMn.clean(PMn.EXAMPLE)
+    assert PMn.arrange(CFG, tree, 36) == PMn.arrange(CFG, tree, 36, opts={"style": "step", "top": "one", "ends": "back"})
+    assert "style " not in PMn.arrange(CFG, tree, 36)
+
+
+def test_the_list_writes_its_settings():
+    tree = PMn.clean(PMn.EXAMPLE)
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "list"}).splitlines()
+    assert got[got.index("start 36") + 1:got.index("start 36") + 3] == ["style list", "list_ends stop"]
+    assert "list_top one" not in got
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one", "ends": "back"}).splitlines()
+    assert "list_ends stop" not in got and "list_top one" in got
+    # one PRACTICE step: every folder inside PRACTICE MENU
+    assert "hold PRACTICE MENU/BASIC TRAINING|TARGET PRACTICE" in got
+    assert "ftq_folder PRACTICE MENU/FLIPPER TRAINING/FLIPPER SKILLS 1" in got
+    assert "modes_folder PRACTICE MENU/GAME MODES" in got
+    # an earlier Write's style lines never doubled
+    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one", "ends": "back"})
+    assert again.count("style list") == 1
+    assert "PRACTICE MENU" in PMn.summary(tree, {"style": "list", "top": "one"}) or "one PRACTICE folder" in \
+        PMn.summary(tree, {"style": "list", "top": "one"})
+
+
+def test_one_practice_step_counts_its_folder_in_the_room():
+    tree = PMn.clean([{"name": "A" * 24, "kind": "folder", "items": [{"name": "B" * 24, "kind": "folder", "items": [
+        {"name": "C", "kind": "hold"}]}]}])
+    assert PMn.problems(tree) == {}
+    assert any("one PRACTICE folder" in w for w in PMn.problems(tree, {"style": "list", "top": "one"}).values())
+
+
+def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():
+    src = _rt()
+    for word in ('str_eq(p, "style list")', 'str_eq(p, "list_ends stop")', 'str_eq(p, "list_top one")'):
+        assert word in src
+    assert "#define FLIST_ROWS 5" in src and PMn.LIST_ROWS == 5
+    assert "#define FLIST_BACK_MS 1000ul" in src                   # Simon: "Hold both flippers for say 1 second"
+    # no font set on the card: the folders step through as before
+    assert "int listing = flist_on && frame_path[0] && !leaving && flist_font();" in src
+
+
+def test_the_lists_words_are_the_pages():
+    src = _rt()
+    i = src.index("static const char *flist_help(int kind)")
+    body = src[i:src.index("}", i)]
+    help_ = PMn.screen("")["help"]
+    for kind in ("entry", "folder", "hold", "back"):
+        assert '"%s"' % help_[kind] in body
+    assert help_["folder"] == "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK"
+    assert 'nm[m] = "BACK";' in src and PMn.screen("")["back"] == "BACK"
+
+
+def test_start_always_starts_a_game():
+    src = _rt()
+    i = src.index("static int challenge_frame_edge(unsigned id, int press)")
+    edge = src[i:src.index("\n}\n", i)]
+    assert "if (!id || id != frame_act_id() || !challenge_frame_hint_kind()) return 0;" in edge   # Start never taken
+    assert "challenge_frame_held" not in src
+    js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert "Starts a normal game. Start always starts a game." in js
+    assert "does nothing" not in js
+
+
+def test_the_page_saves_the_style(tmp_path, monkeypatch):
+    from pinball_decryptor.webui.tabs import playopts as PO
+    tab = PO.PlayOptionsTab.__new__(PO.PlayOptionsTab)
+    monkeypatch.setattr(tab, "_project", lambda: str(tmp_path), raising=False)
+    monkeypatch.setattr(tab, "publish", lambda: None, raising=False)
+    assert tab.set_practice_options({"style": "list", "top": "one", "junk": 1})
+    assert PMn.options(str(tmp_path)) == {"style": "list", "top": "one", "ends": "stop"}
+    assert tab._practice(str(tmp_path))["options"]["style"] == "list"
