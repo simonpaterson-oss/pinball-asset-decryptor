@@ -15825,7 +15825,7 @@ static char challenge_title[N_CHALLENGE][40];   /* round 2: the name the start m
 #define CHALLENGE_OWN 16
 #define N_OWN_CHALLENGE 96       /* PAD-686: Godzilla's MODE CHALLENGE steps through every mode of a pack (13 and more; PAD-1715: 32, a pack and its video modes; PAD-2004: and MODE SELECT's stock modes, Venom's 56) */
 /* PAD-2004: `stock` 1 + an index of msel_mode - one of the game's own modes MODE SELECT put on the start menu (by 0) */
-static struct { int (*fn)(unsigned slot); const struct pm_mode *by; char name[40]; int launch; char folder[24]; int stock; } own_challenge[N_OWN_CHALLENGE];
+static struct { int (*fn)(unsigned slot); const struct pm_mode *by; char name[40]; int launch; char folder[64]; int stock; } own_challenge[N_OWN_CHALLENGE];   /* Simon (2026-12-13): folder a path */
 static int msel_shows(void);             /* PAD-2004: MODE SELECT's row is not Off (below) */
 static void msel_picked(int k);          /* PAD-2004: a stock mode picked: the game's own start of it as the ball starts */
 static int prc_on(void);                 /* PAD-2004 round 2: a practice game of PRACTICE MODE's is being played (below) */
@@ -18344,31 +18344,56 @@ static int challenge_frame_arrive(int n, int from_before)
     return n <= 0 ? 0 : from_before ? 0 : n - 1;
 }
 
-/* PAD-1715: the steps of the entry, from the state alone (tests lift it verbatim): the modes' own by position 0..n-1,
- * fold[i] the position of the first mode in mode i's folder (-1: in none). At the top (`open` -1) each mode in no
- * folder is a step, and each folder one step where its first mode stands, given as -1 - that position; inside the
- * folder whose first mode is at `open`, its modes. Returns how many steps */
-static int challenge_frame_items(int n, const int *fold, int open, int *items)
+/* Simon (2026-12-13): "I am absolutely fine with using Action to open a menu and a sub menu and a sub - sub menu" -
+ * a mode's folder is a path ("FLIPPER TRAINING/FLIPPER SKILLS 1"): Action opens a folder inside a folder, a press past
+ * either end goes up one level. A placeholder ("mainly placeholders for now") is listed, and Start on it does
+ * nothing. Folders also where co-op is off: modeselect.cfg names the Action and Start buttons */
+#define FRAME_PATH_MAX 64
+#define FRAME_HOLD_STOCK (-10000)           /* own_challenge[].stock of a placeholder */
+static char frame_path[FRAME_PATH_MAX];     /* the open folder's path, "" the top */
+static char frame_comp_top[N_OWN_CHALLENGE][40];   /* a folder step's name at the top, by own_challenge index */
+static char frame_comp_in[N_OWN_CHALLENGE][40];    /* ... inside the open folder */
+static unsigned frame_msel_action, frame_msel_start;   /* modeselect.cfg `action` / `start` (no co-op) */
+static int frame_shows_hold;                /* the entry shows a placeholder */
+
+/* a mode's folder `path` against the open folder `open`: 2 the mode is a step of that folder, 1 it is in a folder
+ * inside it (its name to `comp`), 0 neither (tests lift it verbatim) */
+static int frame_path_under(const char *path, const char *open, char *comp, unsigned cap)
 {
-    int i, m = 0;
-    for (i = 0; i < n; i++)
-        if (open >= 0) { if (fold[i] == open) items[m++] = i; }
-        else if (fold[i] < 0) items[m++] = i;
-        else if (fold[i] == i) items[m++] = -1 - i;
+    unsigned i = 0, j = 0;
+    while (open[i] && path[i] == open[i]) i++;
+    if (open[i]) return 0;
+    if (!path[i]) return 2;
+    if (i) {
+        if (path[i] != '/') return 0;
+        i++;
+    }
+    while (path[i] && path[i] != '/' && j + 1 < cap) comp[j++] = path[i++];
+    comp[j] = 0;
+    return j ? 1 : 0;
+}
+
+/* the steps of the open folder `open` (tests lift it verbatim): modes `own[0..n-1]`, each a step (its position) or,
+ * for a folder inside, one step where its first mode stands (-1 - that position), its name in comp[own[i]]; `folders`
+ * 0: every mode a step. Returns how many */
+static int challenge_frame_level(int n, const int *own, int folders, const char *open, int *items, char comp[][40])
+{
+    int i, j, m = 0, r;
+    char c[40], d[40];
+    for (i = 0; i < n; i++) {
+        r = folders ? frame_path_under(own_challenge[own[i]].folder, open, c, sizeof c) : 2;
+        if (r == 2) items[m++] = i;
+        else if (r == 1) {
+            for (j = 0; j < i; j++)
+                if (frame_path_under(own_challenge[own[j]].folder, open, d, sizeof d) == 1 && str_eq(c, d)) break;
+            str_copy(comp[own[i]], 40, c, sizeof c);
+            if (j == i) items[m++] = -1 - i;
+        }
+    }
     return m;
 }
 
-/* PAD-1715: where a press inside the open folder goes, from the state alone (tests lift it verbatim): `top` the top
- * steps (m of them), `open` the folder's first mode. A press past either end of the folder (challenge_frame_step ate
- * none) shuts it: the top step that is the folder, which the entry shows again (0 should it be gone) */
-static int challenge_frame_shut(const int *top, int m, int open)
-{
-    int x;
-    for (x = 0; x < m; x++)
-        if (top[x] == -1 - open) return x;
-    return 0;
-}
-
+static unsigned frame_act_id(void);         /* the Action button folders open with, 0 none */
 static int frame_folder = -1;               /* PAD-1715: the open folder (its first mode's position), -1 none */
 static int frame_shows_folder = -1;         /* the folder the entry shows as a step now, -1 a mode */
 static unsigned long frame_ms;              /* the menu's frame last seen */
@@ -18381,12 +18406,15 @@ static int frame_pick;                      /* PAD-1715: own_pending is the fram
 static unsigned coop_action;                /* below (PAD-1449) */
 static unsigned frame_eat_id;               /* Action / Start the folder took: hidden from the game till released */
 static const char *frame_folder_name = "";   /* the folder shown */
-static int frame_hinted;                    /* the hint line is the folder's */
+static int frame_hinted;                    /* the hint line is the folder's (1) or a placeholder's (2) */
+static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
+static unsigned frame_start_id(void);       /* below: co-op's Start, else modeselect.cfg's */
 static int frame_moving;                    /* PAD-1715: this frame's press moves the cursor onto our entry (1) or off
                                              * it (-1): the frame the game draws next shows that already */
 static unsigned frame_ours_g = ~0u;         /* PAD-1715: our entry's list position, the steps it shows (the last frame) */
 static int frame_m_g;
-static int challenge_frame_hint_folder(void);
+static int challenge_frame_hint_kind(void);
+static const char *challenge_frame_hint_hold_words(void);
 static void sty_menu_hint(int chooser);     /* PAD-1449 round 4, below: the menu's hint line */
 
 /* PAD-1369: the press a `moved` frame site saw, from where the cursor was and is (`n` entries, both ways wrapping):
@@ -18565,7 +18593,7 @@ static void ftq_ahead(void);                 /* Simon (2026-12-12): FLIPPER TECH
 static void frame_caption(long cmsg, int stock, int back, int arriving)
 {
     long cap = pm_port_value("challenge_menu_caption", 0);
-    if (stock < 0 && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
+    if (stock < 0 && stock != FRAME_HOLD_STOCK && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
     const char *w = back ? 0 : stock ? "PRACTICE" : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
     if (!w && frame_caption_msg) {
@@ -18606,8 +18634,9 @@ static void challenge_menu_frame(pm_reg *r)
         ? (unsigned *)(unsigned long)(data("game_play_modes") + (unsigned)pm_port_value("game_play_mode_at", 8)) : 0;
     static unsigned ours_at;                 /* the list position of our entry */
     static int said_n, room_said;
-    int own[N_OWN_CHALLENGE], fold[N_OWN_CHALLENGE], items[N_OWN_CHALLENGE], top[N_OWN_CHALLENGE];
-    int n = 0, m, mt, k, j, on, prev_sub = frame_sub, prev_folder = frame_folder, copy, item, leaving = 0, arriving = 1;
+    int own[N_OWN_CHALLENGE], items[N_OWN_CHALLENGE], top[N_OWN_CHALLENGE], folders;
+    int n = 0, m, mt, k, on, prev_sub = frame_sub, prev_folder = frame_folder, copy, item, leaving = 0, arriving = 1;
+    static char prev_path[FRAME_PATH_MAX];
     const char *name;
     unsigned cursor, eat, at;
     if (creg > FULL_REG_LAST || breg > FULL_REG_LAST || !challenge_frame_list(r, &list, &count, &copy)) return;
@@ -18624,18 +18653,17 @@ static void challenge_menu_frame(pm_reg *r)
     frame_ms = pm_ms() | 1ul;
     /* PAD-1715: the folders - only where Start on one can be held back (the game's start wrapped; a `moved` menu has
      * none): elsewhere each mode is a step of its own as before */
-    for (k = 0; k < n; k++) {
-        fold[k] = -1;
-        if (moved || !coop_action || !own_challenge[own[k]].folder[0]) continue;
-        for (j = 0; j <= k && fold[k] < 0; j++)
-            if (str_eq(own_challenge[own[j]].folder, own_challenge[own[k]].folder)) fold[k] = j;
+    folders = !moved && frame_act_id() != 0u;          /* Simon (2026-12-13): co-op's Action, else modeselect.cfg's */
+    if ((unsigned long)sp != frame_sp) frame_path[0] = 0;   /* a new menu: the top */
+    mt = challenge_frame_level(n, own, folders, "", top, frame_comp_top);
+    m = frame_path[0] ? challenge_frame_level(n, own, folders, frame_path, items, frame_comp_in) : mt;
+    if (frame_path[0] && !m) {                               /* the folder's modes gone: the top */
+        frame_path[0] = 0;
+        m = mt;
     }
-    if ((unsigned long)sp != frame_sp || frame_folder >= n || (frame_folder >= 0 && fold[frame_folder] != frame_folder))
-        frame_folder = -1;                                   /* a new menu, or the folder's modes gone: the top */
-    mt = challenge_frame_items(n, fold, -1, top);
-    m = frame_folder >= 0 ? challenge_frame_items(n, fold, frame_folder, items) : mt;
-    if (frame_folder < 0)
+    if (!frame_path[0])
         for (k = 0; k < mt; k++) items[k] = top[k];
+    frame_folder = frame_path[0] ? 0 : -1;
     if ((unsigned long)sp != frame_sp || ours_at >= cnt || list[ours_at] != entry) {   /* a new menu: append ours */
         frame_sp = (unsigned long)sp;
         frame_on = 0;
@@ -18669,11 +18697,21 @@ static void challenge_menu_frame(pm_reg *r)
         if (on && !sty_menu_up()) {                          /* PAD-1449 round 2: the style step has the flippers */
             int lp = (r[breg] & lbit) != 0, rp = (r[breg] & rbit) != 0;
             frame_sub = challenge_frame_step(m, frame_sub, lp, rp, &eat);
-            if (!eat && frame_folder >= 0 && (lp || rp)) {   /* PAD-1715: past either end of the folder: out to it */
-                frame_sub = challenge_frame_shut(top, mt, frame_folder);
-                frame_folder = -1;
-                for (k = 0; k < mt; k++) items[k] = top[k];
-                m = mt;
+            if (!eat && frame_path[0] && (lp || rp)) {   /* PAD-1715: past either end of the folder: out to it -
+                                                          * Simon (2026-12-13): one level up */
+                char child[40];
+                unsigned cut = 0, x;
+                for (x = 0; frame_path[x]; x++)
+                    if (frame_path[x] == '/') cut = x;
+                str_copy(child, sizeof child, frame_path + (cut ? cut + 1 : 0), sizeof frame_path);
+                frame_path[cut] = 0;
+                if (frame_path[0]) m = challenge_frame_level(n, own, folders, frame_path, items, frame_comp_in);
+                else for (m = 0; m < mt; m++) items[m] = top[m];
+                frame_sub = 0;
+                for (k = 0; k < m; k++)
+                    if (items[k] < 0 && str_eq(frame_path[0] ? frame_comp_in[own[-1 - items[k]]]
+                                                             : frame_comp_top[own[-1 - items[k]]], child)) frame_sub = k;
+                frame_folder = frame_path[0] ? 0 : -1;
                 eat = lp ? 1u : 2u;
             }
             if (eat == 1) r[breg] &= ~lbit;
@@ -18684,9 +18722,11 @@ static void challenge_menu_frame(pm_reg *r)
     if (on) {
         if (frame_sub < 0 || frame_sub >= m) frame_sub = 0;
         item = items[frame_sub];
-        name = item < 0 ? own_challenge[own[-1 - item]].folder : own_challenge[own[item]].name;
+        name = item >= 0 ? own_challenge[own[item]].name
+             : frame_path[0] ? frame_comp_in[own[-1 - item]] : frame_comp_top[own[-1 - item]];
         frame_shows_folder = item < 0 ? -1 - item : -1;   /* PAD-1715: Action on it opens it */
-        frame_folder_name = item < 0 ? own_challenge[own[-1 - item]].folder : "";
+        frame_folder_name = item < 0 ? name : "";
+        frame_shows_hold = item >= 0 && own_challenge[own[item]].stock == FRAME_HOLD_STOCK;
         /* PAD-1715: this frame's press moves the cursor off our entry after this point and the game draws the frame
          * then: its own words go back NOW, or the entry it lands on (the game's own challenge shares the message)
          * flashes the mode's name for a frame */
@@ -18696,12 +18736,13 @@ static void challenge_menu_frame(pm_reg *r)
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
         frame_caption(cmsg, item < 0 ? own_challenge[own[-1 - item]].stock : own_challenge[own[item]].stock, leaving, 0);
-        if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay)
+        if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay || !str_eq(prev_path, frame_path))
             say("challenge menu: MODE CHALLENGE shows %s%s (%d of %d%s%s)", name,
-                item < 0 ? ", a folder - Action opens it" : "", frame_sub + 1, m, frame_folder >= 0 ? " in " : "",
-                frame_folder >= 0 ? own_challenge[own[frame_folder]].folder : "");
+                item < 0 ? ", a folder - Action opens it" : frame_shows_hold ? ", a placeholder - Start does nothing" : "",
+                frame_sub + 1, m, frame_path[0] ? " in " : "", frame_path);
         frame_resay = 0;
-        own_pending = item < 0 ? -1 : own[item];
+        str_copy(prev_path, sizeof prev_path, frame_path, sizeof frame_path);
+        own_pending = item < 0 || frame_shows_hold ? -1 : own[item];
         frame_pick = own_pending >= 0;
         /* the menu applied the entry LIVE as the cursor came (the game-play mode's index, then its flags), and the
          * game's start applies that index's flags again: left on King of the Monsters, the game starts its battle with
@@ -18718,14 +18759,17 @@ static void challenge_menu_frame(pm_reg *r)
             frame_caption_word = 0;
             own_pending = -1;
             frame_pick = 0;
-            if (frame_folder >= 0) say("challenge menu: the cursor left MODE CHALLENGE - its folder shut");
+            if (frame_path[0]) say("challenge menu: the cursor left MODE CHALLENGE - its folder %s shut", frame_path);
             if (cursor < cnt && list[cursor] == entry) {     /* onto the game's own entry: its pick again */
                 if (gpm) *gpm = entry;
                 if (flag > 0) game_flag_set((unsigned)flag);
             }
         }
         frame_folder = -1;                                   /* PAD-1715: off the entry, at the top again */
+        frame_path[0] = 0;
+        prev_path[0] = 0;
         frame_shows_folder = -1;
+        frame_shows_hold = 0;
         /* this frame's press moves the cursor after this point: onto ours from before it, or from after it (a wrap) */
         if (!moved && (r[breg] & rbit) && (cursor + 1 == ours_at || (ours_at == 0 && cursor + 1 == cnt)))
             frame_sub = challenge_frame_arrive(mt, 1);
@@ -18737,12 +18781,13 @@ static void challenge_menu_frame(pm_reg *r)
          * or that frame shows the game's own words (King of the Monsters) a moment before the mode's */
         frame_moving = arriving && frame_sub >= 0 && frame_sub < mt;
         if (frame_moving) frame_shows_folder = top[frame_sub] < 0 ? -1 - top[frame_sub] : -1;   /* its hint line too */
+        if (frame_moving) frame_shows_hold = top[frame_sub] >= 0 && own_challenge[own[top[frame_sub]]].stock == FRAME_HOLD_STOCK;
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
         if (frame_moving)
             frame_caption(cmsg, own_challenge[own[top[frame_sub] < 0 ? -1 - top[frame_sub] : top[frame_sub]]].stock, 0, 1);
         if (frame_moving && msg > 0)
-            pm_message_set((unsigned)msg, top[frame_sub] < 0 ? own_challenge[own[-1 - top[frame_sub]]].folder
+            pm_message_set((unsigned)msg, top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
                                                              : own_challenge[own[top[frame_sub]]].name);
         /* PAD-1715 (David: on "VIDEO MODES" Action started King of the Monsters): an arrival made ready above that
          * did not happen (the press went elsewhere) left the mode's name on the shared message, so the game's own
@@ -18758,8 +18803,8 @@ static void challenge_menu_frame(pm_reg *r)
     frame_on = on;
     frame_ours_g = ours_at;                               /* PAD-1715: challenge_frame_keeps */
     frame_m_g = m;
-    if (challenge_frame_hint_folder() != frame_hinted) {     /* PAD-1715: the hint line says what Action does */
-        frame_hinted = !frame_hinted;
+    if (challenge_frame_hint_kind() != frame_hinted) {     /* PAD-1715: the hint line says what Action does */
+        frame_hinted = challenge_frame_hint_kind();
         sty_menu_hint(0);
     }
 }
@@ -18770,11 +18815,18 @@ static const char *challenge_frame_hint_words(void)
     return "USE FLIPPERS TO CHANGE / ACTION TO OPEN";
 }
 
-/* the entry shows a folder now: the menu's hint says Action opens it (sty_menu_hint) */
-static int challenge_frame_hint_folder(void)
+/* Simon (2026-12-13): ... and on a placeholder */
+static const char *challenge_frame_hint_hold_words(void)
 {
-    return (frame_on ? frame_moving >= 0 : frame_moving > 0) && frame_shows_folder >= 0 && frame_ms &&
-           pm_ms() - (frame_ms & ~1ul) <= 1000ul;
+    return "USE FLIPPERS TO CHANGE / NOT SET UP YET";
+}
+
+/* the entry shows a folder (1) or a placeholder (2) now: the menu's hint says so (sty_menu_hint), 0 neither */
+static int challenge_frame_hint_kind(void)
+{
+    if (!((frame_on ? frame_moving >= 0 : frame_moving > 0) && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 1000ul))
+        return 0;
+    return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : 0;
 }
 
 /* PAD-1715 (David's recording: stepping MODE CHALLENGE, the hint line flashed the game's "USE FLIPPERS TO CHANGE /
@@ -18787,7 +18839,21 @@ static int challenge_frame_keeps(unsigned cursor, int lp, int rp)
     unsigned eat = 0;
     if (!(lp || rp) || !frame_on || cursor != frame_ours_g || frame_m_g <= 0 || sty_menu_up()) return 0;
     (void)challenge_frame_step(frame_m_g, frame_sub, lp, rp, &eat);
-    return eat != 0 || frame_folder >= 0;
+    return eat != 0 || frame_path[0];
+}
+
+/* Simon (2026-12-13): "Shown, Start does nothing" - Start on a placeholder is hidden from the menu, but Godzilla LE
+ * 1.16 begins the entry's game through the game start itself (emulator: a game began). The press is noted and the game
+ * start it makes, within FRAME_HOLD_MS, is refused (coop_start_game_wrap): no game, the menu stays up */
+#define FRAME_HOLD_MS 600ul
+static unsigned long frame_hold_ms;
+static int challenge_frame_held(void)
+{
+    unsigned long at = frame_hold_ms;
+    frame_hold_ms = 0;
+    if (!at || pm_ms() - (at & ~1ul) >= FRAME_HOLD_MS) return 0;
+    say("challenge menu: Start on a placeholder began a game - refused, the menu stays");
+    return 1;
 }
 
 /* PAD-1715: a game start the frame menu did not make (its frame gone for over 3 s: it timed out to attract, or a
@@ -18802,7 +18868,9 @@ static void challenge_frame_stale(void)
     frame_pick = 0;
     frame_on = 0;
     frame_folder = -1;
+    frame_path[0] = 0;
     frame_shows_folder = -1;
+    frame_shows_hold = 0;
 }
 
 /* PAD-619: challenge n's pick in this game - 1 / 0, -1 unknown: its flag, or the game-play mode's index */
@@ -20690,7 +20758,8 @@ static void on_switch_edge(pm_reg *r)
     if (coop_live) coop_edge(id, level, flags, pol);       /* PAD-1031: a co-op character's pick, its save */
     if (msel_live) msel_edge(id, level, flags, pol);       /* PAD-2004: MODE SELECT's pick on the BALL line */
     if (n_btn || n_in) btn_edge(id, level, pol);           /* PAD-1403: a button shot's press or release; PAD-1656 */
-    if (coop_live || edge_hid_n || btn_hide_n || sg_hide || acode.hide)  /* PAD-1051: a press the game is not to see */
+    if (coop_live || edge_hid_n || btn_hide_n || sg_hide || acode.hide || frame_eat_id)  /* PAD-1051: a press the game
+                                                                                          * is not to see */
         edge_hide_edge(id, base, desc, (volatile unsigned char *)(unsigned long)(st + (unsigned)edge.level_at),
                        (pol & 4u) ? 1u : 0u, (level & 1u) == ((pol & 4u) ? 1u : 0u));
     playing = pm_in_game();                  /* attract, a tilt: no player up for a mode to score */
@@ -20804,7 +20873,8 @@ static void on_switch_edge64(pm_reg *r, pm_reg *x)
     if (coop_live) coop_edge(id, level, flags, pol);       /* PAD-1031: a co-op character's pick, its save */
     if (msel_live) msel_edge(id, level, flags, pol);       /* PAD-2004: MODE SELECT's pick on the BALL line */
     if (n_btn || n_in) btn_edge(id, level, pol);           /* PAD-1403: a button shot's press or release; PAD-1656 */
-    if (coop_live || edge_hid_n || btn_hide_n || sg_hide || acode.hide)  /* PAD-1673: Spike 2's hider, 64-bit */
+    if (coop_live || edge_hid_n || btn_hide_n || sg_hide || acode.hide || frame_eat_id)  /* PAD-1673: Spike 2's hider,
+                                                                                          * 64-bit */
         edge_hide_edge(id, 0, desc, (volatile unsigned char *)(rec + (pm_addr)edge64.level_at), (pol & 4u) ? 1u : 0u,
                        level == ((pol & 4u) ? 1u : 0u));
     playing = pm_in_game();                  /* attract, a tilt: no player up for a mode to score */
@@ -24615,21 +24685,35 @@ static int challenge_frame_edge(unsigned id, int press)
         if (id && id == frame_eat_id) frame_eat_id = 0;
         return 0;
     }
-    if (!id || (id != coop_action && id != ci.start_sw) || !challenge_frame_hint_folder()) return 0;
+    if (!id || (id != frame_act_id() && id != frame_start_id()) || !challenge_frame_hint_kind()) return 0;
     frame_eat_id = id;
-    if (id != coop_action) {
+    if (challenge_frame_hint_kind() == 2) {                   /* Simon (2026-12-13): a placeholder - nothing */
+        say("challenge menu: %s on a placeholder of MODE CHALLENGE - kept from the game, nothing begins",
+            id == frame_act_id() ? "Action" : "Start");
+        if (id == frame_start_id()) frame_hold_ms = pm_ms() | 1ul;
+        return 1;
+    }
+    if (id != frame_act_id()) {
         say("challenge menu: Start on the folder %s of MODE CHALLENGE - kept from the game, nothing begins (Action "
             "opens it)", frame_folder_name);
         return 1;
     }
-    frame_folder = frame_shows_folder;
+    {                                                         /* Simon (2026-12-13): into the folder, a level down */
+        unsigned at = 0;
+        while (frame_path[at]) at++;
+        if (at && at + 1 < sizeof frame_path) frame_path[at++] = '/';
+        str_copy(frame_path + at, sizeof frame_path - at, frame_folder_name, 40);
+    }
+    frame_folder = 0;
     frame_shows_folder = -1;
     frame_sub = 0;
     frame_resay = 1;
-    say("challenge menu: Action on a folder of MODE CHALLENGE - opened, kept from the game: the flippers step through "
-        "its modes, Start begins one");
+    say("challenge menu: Action on the folder %s of MODE CHALLENGE - opened, kept from the game: the flippers step "
+        "through it, Start begins a mode", frame_path);
     return 1;
 }
+
+static unsigned frame_start_id(void) { return ci.start_sw ? ci.start_sw : frame_msel_start; }
 
 static void sty_menu_edge(unsigned id, int press)
 {
@@ -24728,8 +24812,9 @@ static void sty_menu_hint(int chooser)
 {
     if (sty_hint_idx == -2) sty_hint_idx = sty_hint_find();
     if (sty_hint_idx < 0) return;
-    if (!chooser && challenge_frame_hint_folder()) {         /* PAD-1715: a folder of MODE CHALLENGE shown */
-        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, challenge_frame_hint_words())) sty_hint_on = 1;
+    if (!chooser && challenge_frame_hint_kind()) {           /* PAD-1715: a folder of MODE CHALLENGE shown */
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, challenge_frame_hint_kind() == 2
+                           ? challenge_frame_hint_hold_words() : challenge_frame_hint_words())) sty_hint_on = 1;
         return;
     }
     if (!chooser) {
@@ -28575,6 +28660,7 @@ static unsigned coop_lobby_due(unsigned armed, unsigned size, unsigned done, int
 static unsigned coop_start_game_wrap(unsigned r0, unsigned r1, unsigned r2, unsigned r3, unsigned s0)
 {
     unsigned ret;
+    if (challenge_frame_held()) return 0;                     /* Simon (2026-12-13): Start on a placeholder */
     challenge_frame_stale();                                  /* PAD-1715: no pick left behind */
     if (sty_menu_held()) return 0;                            /* PAD-1449 round 4: the menu's Action is the step's */
     sty_menu_begin();                                         /* PAD-1449 round 4: the menu's pick, no wait */
@@ -39320,7 +39406,8 @@ static const char *const MSEL_CFGS[] = { "/games/pad/padmode/modeselect.cfg", "/
 #else
 static const char *const MSEL_CFGS[] = { "/usr/local/padmode/modeselect.cfg", "/dump/modeselect.cfg" };
 #endif
-static struct { int armed, only, n, ball; pm_addr at; unsigned left, right, action; } msel;
+static struct { int armed, only, n, ball; pm_addr at; unsigned left, right, action, start; } msel;
+static char msel_folder[FRAME_PATH_MAX] = "GAME MODES";   /* Simon (2026-12-13): `modes_folder` - the modes' folder */
 /* PAD-2004 round 7: PRACTICE BALL SAVE's word and the game's BALL SAVE TIME id (prc_save_tick, below) */
 static struct { pm_addr row; unsigned adj; int lane_was, given; } psv;
 static pm_addr prc_reset_fn;                /* PAD-2004 round 6: `reset`, the game's own reset (no match, no game over) */
@@ -39404,6 +39491,7 @@ static int ftq_line(const char *p);
 static void msel_picked(int k)
 {
     unsigned i = (unsigned)own_challenge[k].stock - 1u;
+    if (own_challenge[k].stock == FRAME_HOLD_STOCK) return;   /* a placeholder */
     if (own_challenge[k].stock < 0) { ftq_picked(k); return; }
     if (i >= (unsigned)msel.n) return;
     if (!startm_hook()) return;
@@ -39426,6 +39514,30 @@ static int msel_line(const char *p, char *route, unsigned rcap, unsigned *n, con
     *n = (unsigned)v;
     *name = p;
     return *p != 0;
+}
+
+/* Simon (2026-12-13, "mainly placeholders for now"): `hold <folder path>|<name>` - a step of the start menu that is
+ * listed under PRACTICE and does nothing yet (Start on it is kept from the game) */
+static void msel_hold(const char *p)
+{
+    char path[FRAME_PATH_MAX], name[40];
+    unsigned i = 0, j = 0;
+    int k;
+    while (*p && *p != '|' && i + 1 < sizeof path) path[i++] = *p++;
+    path[i] = 0;
+    if (*p != '|') return;
+    p++;
+    while (*p && *p != '\r' && *p != '\n' && j + 1 < sizeof name) name[j++] = *p++;
+    name[j] = 0;
+    if (!j) return;
+    for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
+    if (k >= N_OWN_CHALLENGE) return;
+    own_challenge[k].fn = msel_take;
+    own_challenge[k].by = 0;
+    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, name, sizeof name);
+    own_challenge[k].launch = 0;
+    str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
+    own_challenge[k].stock = FRAME_HOLD_STOCK;
 }
 
 static void prc_arm(void);              /* PAD-2004 round 2, below */
@@ -39469,6 +39581,14 @@ static void msel_arm(void)
                 if (!ok) psv.adj = 0;
             } else if (str_starts(p, "gfx ")) {
                 str_copy(prc_gfx_file, sizeof prc_gfx_file, p + 4, sizeof prc_gfx_file);
+            } else if (str_starts(p, "start ")) {           /* Simon (2026-12-13): Start, for the folders */
+                p += 6;
+                msel.start = (unsigned)number(&p, &ok);
+                if (!ok) msel.start = 0;
+            } else if (str_starts(p, "modes_folder ")) {
+                str_copy(msel_folder, sizeof msel_folder, p + 13, sizeof msel_folder);
+            } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
+                msel_hold(p + 5);
             } else if (str_starts(p, "left ") || str_starts(p, "right ") || str_starts(p, "action ")) {
                 unsigned *to = p[0] == 'l' ? &msel.left : p[0] == 'r' ? &msel.right : &msel.action;
                 p += p[0] == 'a' ? 7 : p[0] == 'r' ? 6 : 5;
@@ -39493,7 +39613,7 @@ static void msel_arm(void)
                     own_challenge[j].by = 0;
                     challenge_words(own_challenge[j].name, name);
                     own_challenge[j].launch = 0;
-                    str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder, "GAME MODES", 11);
+                    str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder, msel_folder, sizeof msel_folder);
                     own_challenge[j].stock = msel.n + 1;
                     slots++;
                 }
@@ -39501,6 +39621,8 @@ static void msel_arm(void)
             }
             start = i + 1;
         }
+    frame_msel_action = msel.action;                  /* Simon (2026-12-13): the start menu's folders */
+    frame_msel_start = msel.start;
     if (msel.at && !maps_has(msel.at, sizeof(unsigned), MAP_R)) {
         say("practice mode: the MODE SELECT row's word 0x%08" PMA " is not mapped - no row (the modes show)", msel.at);
         msel.at = 0;
@@ -39586,6 +39708,8 @@ static void msel_pick_close(const char *how)
 static void msel_edge(unsigned id, unsigned level, unsigned flags, unsigned polarity)
 {
     unsigned closed = (flags & 0xc00u) == 0x400u ? 0u : (flags & 0xc00u) == 0x800u ? 1u : (polarity & 4u) ? 1u : 0u;
+    /* Simon (2026-12-13): the start menu's folders where co-op is off (co-op's own edge does it where it is on) */
+    if (!coop_live && challenge_frame_edge(id, (level & 1u) == closed)) return;
     if (!mpk.open || (level & 1u) != closed) return;
     if (id == msel.left) mpk.walk--;
     else if (id == msel.right) mpk.walk++;
@@ -40348,7 +40472,7 @@ static struct {
         shown_s, calls, warm, flashes;
     unsigned overs, launch_ms, hold_ms;
     unsigned long began, end_at, saved_until, held_since, last_call;
-    char gfx[64], name[40], lit[512];
+    char gfx[64], name[40], lit[512], folder[64];   /* folder: Simon (2026-12-13), `ftq_folder` */
     int pic[FTQ_MAX_FRAMES];
 } ftq;
 
@@ -40650,6 +40774,7 @@ static int ftq_line(const char *p)
     int ok, j;
     if (!str_starts(p, "ftq_")) return 0;
     if (str_starts(p, "ftq_gfx ")) str_copy(ftq.gfx, sizeof ftq.gfx, p + 8, sizeof ftq.gfx);
+    else if (str_starts(p, "ftq_folder ")) str_copy(ftq.folder, sizeof ftq.folder, p + 11, sizeof ftq.folder);
     else if (str_starts(p, "ftq_name ")) str_copy(ftq.name, sizeof ftq.name, p + 9, sizeof ftq.name);
     else if (str_starts(p, "ftq_lit ")) str_copy(ftq.lit, sizeof ftq.lit, p + 8, sizeof ftq.lit);
     else if (str_starts(p, "ftq_launch ")) { p += 11; ftq.launch_ms = (unsigned)number(&p, &ok); if (!ok) ftq.launch_ms = 30000; }
@@ -40671,7 +40796,8 @@ static int ftq_line(const char *p)
         own_challenge[j].by = 0;
         pm_snprintf(own_challenge[j].name, sizeof own_challenge[j].name, "%u MINUTE%s", m, m == 1u ? "" : "S");
         own_challenge[j].launch = 0;
-        str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder, "FLIPPER TECHNIQUES", 19);
+        str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder,
+                 ftq.folder[0] ? ftq.folder : "FLIPPER TECHNIQUES", sizeof ftq.folder);
         own_challenge[j].stock = -(int)m;
         ftq.armed = 1;
     }
@@ -40693,14 +40819,14 @@ static void ftq_after_arm(void)
     int k, n = 0;
     if (!ftq.armed) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && own_challenge[k].stock < 0) {
+        if (own_challenge[k].fn && own_challenge[k].stock < 0 && own_challenge[k].stock != FRAME_HOLD_STOCK) {
             ftq_entry_words(own_challenge[k].name, sizeof own_challenge[k].name, (unsigned)-own_challenge[k].stock,
-                            coop_action != 0);
+                            frame_act_id() != 0);
             n++;
         }
-    say("flipper techniques: armed - %d game length(s) under PRACTICE %s; %s, %d frame(s) of %d ms; lit: %s", n,
-        coop_action ? "in the FLIPPER TECHNIQUES folder (Action opens it)"
-        : "as steps of their own (no co-op on this card: no folders)", ftq.gfx[0] ? ftq.gfx : "no clip", ftq.frames,
+    say("flipper techniques: armed - %d game length(s) under PRACTICE %s%s; %s, %d frame(s) of %d ms; lit: %s", n,
+        frame_act_id() ? "in the folder " : "as steps of their own (no Action button known: no folders)",
+        frame_act_id() ? (ftq.folder[0] ? ftq.folder : "FLIPPER TECHNIQUES") : "", ftq.gfx[0] ? ftq.gfx : "no clip", ftq.frames,
         ftq.frame_ms, ftq.lit[0] ? ftq.lit : "none");
 }
 #else

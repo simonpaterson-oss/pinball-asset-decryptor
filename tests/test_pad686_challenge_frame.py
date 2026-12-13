@@ -95,8 +95,8 @@ def test_the_name_changes_on_the_frame_the_cursor_moves():
     assert re.search(r"if \(frame_moving && msg > 0\)\s*pm_message_set\(\(unsigned\)msg, top\[frame_sub\] < 0", off)
     # the hint line under it (USE FLIPPERS TO CHANGE / ACTION TO OPEN on a folder) follows in the same frame
     assert "frame_moving = arriving && frame_sub >= 0 && frame_sub < mt;" in off and "frame_moving = leaving ? -1 : 0;" in on
-    hint = _lift(_rt(), "static int challenge_frame_hint_folder(")
-    assert "(frame_on ? frame_moving >= 0 : frame_moving > 0) && frame_shows_folder >= 0" in hint
+    hint = _lift(_rt(), "static int challenge_frame_hint_kind(")
+    assert "(frame_on ? frame_moving >= 0 : frame_moving > 0)" in hint and "frame_shows_folder >= 0 ? 1" in hint
 
 
 def test_the_frame_hook_appends_the_entry_and_names_the_mode():
@@ -108,7 +108,7 @@ def test_the_frame_hook_appends_the_entry_and_names_the_mode():
     assert "at = frame_append_at(list, cnt, copy)" in frame and "frame_own(list, ours_at)" in frame
     assert "pm_message_set((unsigned)msg, name)" in frame          # the mode or (PAD-1715) the folder shown
     assert "pm_message_restore((unsigned)msg)" in frame             # off the entry: the game's own name again
-    assert "own_pending = item < 0 ? -1 : own[item];" in frame and "own_pending = -1" in frame
+    assert "own_pending = item < 0 || frame_shows_hold ? -1 : own[item];" in frame and "own_pending = -1" in frame
     # on the entry the King of the Monsters challenge's own flag is cleared (set, the game starts its battle with the
     # game and the picked mode is refused); back onto the game's own entry it is set again
     assert "game_flag_clear((unsigned)flag)" in frame and "game_flag_set((unsigned)flag)" in frame
@@ -164,7 +164,7 @@ def test_the_hint_line_holds_while_mode_challenge_steps():
     src = _rt()
     keeps = _lift(src, "static int challenge_frame_keeps(")
     assert "cursor != frame_ours_g" in keeps and "challenge_frame_step(frame_m_g, frame_sub, lp, rp, &eat)" in keeps
-    assert "return eat != 0 || frame_folder >= 0;" in keeps
+    assert "return eat != 0 || frame_path[0];" in keeps
     team = _lift(src, "static void team_menu_frame(")
     assert "challenge_frame_keeps((unsigned)r[creg]" in team
     assert team.index("challenge_frame_keeps(") < team.index("comp_frame_cursor((unsigned)r[creg]")

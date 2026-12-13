@@ -130,9 +130,10 @@ def test_the_runtime_reads_the_lines():
     (stock -minutes), which msel_picked hands to ftq_picked."""
     rt = _runtime()
     assert "} else if (ftq_line(p)) {" in rt
-    assert 'str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder, "FLIPPER TECHNIQUES", 19);' in rt
+    assert 'ftq.folder[0] ? ftq.folder : "FLIPPER TECHNIQUES"' in rt              # ftq_folder, else its own
     assert "own_challenge[j].stock = -(int)m;" in rt
     assert "if (own_challenge[k].stock < 0) { ftq_picked(k); return; }" in rt
+    assert "if (own_challenge[k].stock == FRAME_HOLD_STOCK) return;   /* a placeholder */" in rt
     for key in ("ftq_gfx ", "ftq_name ", "ftq_lit ", "ftq_launch ", "ftq_hold ", "ftq_frames ", "ftq_time "):
         assert 'str_starts(p, "%s")' % key in rt, key
     # its hooks: the tick, a shot's flash, the ball's end and the player change
