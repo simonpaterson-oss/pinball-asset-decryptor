@@ -9,7 +9,7 @@
 // folder drawn as a scrolling list with a BACK row; both flipper buttons held 1 second go back a level) - and the List's
 // settings; Start always starts a game ("Start always starts a normal game").
 import { html, useState, useEffect, useRef, Button, Card, Icon, Seg, call, cx } from "../core/ui.js";
-import { PAGE_COLOURS, FolderIcon, MapName, jumpTo, nameWidth } from "./svcmenu.js";
+import { PAGE_COLOURS, FolderIcon, MapName, jumpTo, nameWidth, useFit } from "./svcmenu.js";
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
 const COL = 44, ROW = 38, NODE_W = 270, NODE_H = 30, ROOT_W = 220;   // a level is indented COL under its folder
@@ -570,7 +570,10 @@ export function PracticeMap({ m }) {
   };
   putList(tree, null, null);
   const H = Math.max(y, 90);
-  const W = tileX + MAP.tW + 4;
+  // each entry's box as wide as the longest name in the column needs (as on the Service menu map)
+  const tW = widest(tiles.map((t) => t.own || (t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
+  const W = tileX + tW + 4;
+  const [fitRef, fit] = useFit(W);
   const rootY = Math.max(0, Math.min(H / 2 - 40, 205));     // near the top, as Machine Settings is on the Service menu tab
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
   const outOf = (parent) => (parent ? [colX[depthOf(parent)] + colW[depthOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2] : [MAP.rootW, rootY + 40]);
@@ -689,7 +692,7 @@ export function PracticeMap({ m }) {
       if (!best || d < best.d) best = { to: node, how: y < by + bh / 2 ? "before" : "after", d, inBox: d === 0 };
     };
     for (const q of nodes) look(q.node, colX[depthOf(q.node)], q.y, colW[depthOf(q.node)], MAP.pageH);
-    for (const t of tiles) if (t.node) look(t.node, tileX, t.y, MAP.tW, MAP.tileH);
+    for (const t of tiles) if (t.node) look(t.node, tileX, t.y, tW, MAP.tileH);
     return best && !best.inBox ? best : null;
   };
   const spaceAt = (x, y) => {
@@ -724,7 +727,7 @@ export function PracticeMap({ m }) {
       : over.how === "inside" ? `Inside ${name}`
       : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", at the top level of PRACTICE" : ""}`);
     const end = to !== "root" && !nodeAt.get(to);         // an entry's label ends at the box's right edge
-    return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + MAP.tW : x) + "px", top: Math.max(0, y) + "px" }}>
+    return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + tW : x) + "px", top: Math.max(0, y) + "px" }}>
       ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
   };
   const grab = (what) => ({
@@ -762,14 +765,14 @@ export function PracticeMap({ m }) {
         rename it.</p>
       <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
       <div class="mm-wrap">
-        <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
+        <div class="mm-scroll" ref=${fitRef}><div class="mm-fit" style=${{ width: W * fit + "px", height: H * fit + "px" }}><div class="mm" style=${{ width: W + "px", height: H + "px", transform: fit < 1 ? `scale(${fit})` : "", transformOrigin: "0 0" }}
             onDragLeave=${(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
             onDragOver=${(e) => {
               if (!drag) return;
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
-              const near = nearBox(e.clientX - r.left, e.clientY - r.top);
-              const to = near ? near.to : spaceAt(e.clientX - r.left, e.clientY - r.top);
+              const near = nearBox((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
+              const to = near ? near.to : spaceAt((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
               const how = near ? near.how : "inside";
               const bad = !!whyNot(to, how);
               if (!over || over.to !== to || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
@@ -778,8 +781,8 @@ export function PracticeMap({ m }) {
               e.preventDefault();
               if (drag) {
                 const r = e.currentTarget.getBoundingClientRect();
-                const near = nearBox(e.clientX - r.left, e.clientY - r.top);
-                if (near) drop(near.to, near.how); else drop(spaceAt(e.clientX - r.left, e.clientY - r.top), "inside");
+                const near = nearBox((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
+                if (near) drop(near.to, near.how); else drop(spaceAt((e.clientX - r.left) / fit, (e.clientY - r.top) / fit), "inside");
               }
               setDrag(null); setOver(null);
             }}>
@@ -814,7 +817,7 @@ export function PracticeMap({ m }) {
             </div>`;
           })}
           ${tiles.map((t) => {
-            const style = { left: tileX + "px", top: t.y + "px", width: MAP.tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
+            const style = { left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
             if (t.own) return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "default" }} title="The game's own entry. PAD leaves it as it is.">
               <${Icon} name="lock" /><span class="mm-name">${t.own}</span></div>`;
             if (t.gen) {
@@ -839,7 +842,7 @@ export function PracticeMap({ m }) {
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Remove this entry.">×</button>
             </div>`;
           })}
-        </div></div>
+        </div></div></div>
         <div class="mm-side">
           <div class="mm-pool mm-usage">
             <div class="mm-pool-hd"><b>Folders</b> <span class="small muted">${folders.length} on the map</span></div>

@@ -3,7 +3,7 @@
 // in our app". The pages come from webui/tabs/svcmenu.py (plugins/stern/service_menu.py, planned exactly as a Write
 // plans); here they are drawn the way the machine draws them (Godzilla 1.16, emulator), a row is picked as the
 // operator picks one, and stepping MORE SETTINGS turns the row under it into the setting picked, as on the machine.
-import { html, useState, useEffect, PageHead, Card, Button, Check, Note, Empty, Seg, Spinner, Modal, Icon, call, cx, mediaUrl } from "../core/ui.js";
+import { html, useState, useEffect, useRef, PageHead, Card, Button, Check, Note, Empty, Seg, Spinner, Modal, Icon, call, cx, mediaUrl } from "../core/ui.js";
 import { useNs } from "../core/store.js";
 import { goTo } from "../core/goto.js";
 
@@ -424,6 +424,25 @@ export function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
 // Simon (2026-12-02): "We currently don't have much of a way to signal to the user that there is 'How it will look on
 // the table' off the screen.. Perhaps we should have a button which auto scrolls down, and one to return so that the
 // user learns where it is" - a jump to the map or the machine screen, the place landed on lit for a moment
+// Simon (2026-12-14: "fix the settings column hiding under the side panels"): a map wider than the room beside its
+// side panels is drawn smaller to fit (down to 50%), so its right-hand column is never cut off; past that it scrolls.
+// The map's own sums stay in full-size pixels: a pointer's place on it is divided by the scale.
+export const FIT_LEAST = 0.5;
+export function useFit(W) {
+  const ref = useRef(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => setRoom(el.clientWidth));
+    ro.observe(el);
+    setRoom(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const s = room && W > room ? Math.max(FIT_LEAST, (room - 4) / W) : 1;
+  return [ref, s];
+}
+
 export function jumpTo(sel) {
   const el = document.querySelector(sel);
   if (!el) return;
@@ -737,6 +756,7 @@ function MenuMap({ lay, onOpen }) {
   }
   const H = y;
   const W = tileX + M.tW + 4;
+  const [fitRef, fit] = useFit(W);
   const nodeX = (p) => colX[depthOf(p)];
   const nodeW = (p) => colW[depthOf(p)];
   const outOf = (to) => {
@@ -1013,12 +1033,12 @@ function MenuMap({ lay, onOpen }) {
     <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
     ${Object.keys(lay.left_off || {}).length ? html`<p class="small mm-left-off">Left off the card: ${Object.keys(lay.left_off).map((k) => (lay.labels || {})[k] || k).join(", ")}. The folders under Special Settings are full. Switch some settings off to make room.</p>` : null}
     <div class="mm-wrap">
-    <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
+    <div class="mm-scroll" ref=${fitRef}><div class="mm-fit" style=${{ width: W * fit + "px", height: H * fit + "px" }}><div class="mm" style=${{ width: W + "px", height: H + "px", transform: fit < 1 ? `scale(${fit})` : "", transformOrigin: "0 0" }}
         onDragLeave=${(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
         onDragOver=${(e) => {
           if (!drag) return;
           const r = e.currentTarget.getBoundingClientRect();
-          const near = nearBox(e.clientX - r.left, e.clientY - r.top);
+          const near = nearBox((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
           if (near && near.kind === "into") {                 // a setting by a folder's border: into it
             e.preventDefault();
             const bad = !!whySet(near.to, drag.key);
@@ -1034,14 +1054,14 @@ function MenuMap({ lay, onOpen }) {
           if (drag.kind === "set") { if (over) setOver(null); return; }
           e.preventDefault();
           // the folder it will go beside shows its green line while the pointer is over empty space (spaceAt)
-          const { to, how } = near || spaceAt(e.clientX - r.left, e.clientY - r.top);
+          const { to, how } = near || spaceAt((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
           const bad = !!whyNot(to, how);
           if (!over || over.to !== to || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
         }}
         onDrop=${(e) => {
           if (!drag) return;
           const r = e.currentTarget.getBoundingClientRect();
-          const near = nearBox(e.clientX - r.left, e.clientY - r.top);
+          const near = nearBox((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
           if (near && near.kind === "into") {
             e.preventDefault();
             const why = whySet(near.to, drag.key);
@@ -1061,7 +1081,7 @@ function MenuMap({ lay, onOpen }) {
           // goes where spaceAt says
           if (drag.kind === "set") return;
           e.preventDefault();
-          const { to, how } = near || spaceAt(e.clientX - r.left, e.clientY - r.top);
+          const { to, how } = near || spaceAt((e.clientX - r.left) / fit, (e.clientY - r.top) / fit);
           const why = whyFolder(drag.kind === "new" ? {} : { id: drag.id }, to, how);
           if (why) warn(to, why);
           else moveFolder(drag.kind === "new" ? {} : { id: drag.id }, to, how);
@@ -1116,7 +1136,7 @@ function MenuMap({ lay, onOpen }) {
       </div>`)}
       ${tiles.map((t) => tileEl(t.k, t.to, { left: tileX + "px", top: t.y + "px", width: M.tW + "px" },
         t.to.startsWith("root:") ? ROOT_COLOUR : colourOf(t.to.slice(3))))}
-    </div></div>
+    </div></div></div>
     ${ask ? html`<${Modal} title="Put Edition in the menu?" onClose=${() => setAsk(null)}
         footer=${html`<${Button} kind="ghost" onClick=${() => setAsk(null)}>Cancel<//>
           <${Button} kind="primary" onClick=${() => { const a = ask; setAsk(null); place("edition", a.to, a.before, true); }}>
