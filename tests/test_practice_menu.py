@@ -193,7 +193,7 @@ def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering()
     assert "#define FLIST_ROWS 10" in src and PMn.LIST_ROWS == 10   # Simon (2026-12-14): "fit 10 items in the list"
     assert "static unsigned long fhold_need = 1000ul;" in src      # Simon: "Hold both flippers for say 1 second"
     # no font set on the card: the folders step through as before
-    assert "int listing = flist_on && frame_path[0] && !leaving && flist_font();" in src
+    assert "int listing = frame_lists() && frame_path[0] && !leaving && flist_font();" in src
 
 
 def test_the_lists_words_are_the_pages():
@@ -247,7 +247,7 @@ def test_the_runtime_goes_round_and_backs_out_in_every_style():
     frame = src[src.index("static void challenge_menu_frame(pm_reg *r)"):src.index("/* the hint line under the menu")]
     assert "else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);" in frame
     assert "frame_released = 1;" in frame                     # BACK at the top: the start menu's entries again
-    assert "static int frame_backs(void) { return flist_on || fback_on; }" in src
+    assert "return st ? st >= 2 : (flist_on || fback_on);" in src
     i = src.index("static int challenge_frame_edge(unsigned id, int press)")
     edge = src[i:src.index("\n}\n", i)]
     assert "if (id && (id == flist_l || id == flist_r)) {" in edge   # both held: every style, not the List only

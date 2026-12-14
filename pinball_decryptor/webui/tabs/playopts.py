@@ -223,7 +223,7 @@ class PlayOptionsTab(TabService):
                     "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS), "widths": list(PMn.WIDTHS),
                     "rows_range": [PMn.ROWS_MIN, PMn.rows_fit(opts["text"])], "texts": list(PMn.TEXTS),
                     "colors": [list(c) for c in PMn.COLORS],
-                    "hold_none_why": PMn.why_not(opts, "hold", "none"),
+                    "hold_none_why": PMn.why_not(opts, "hold", "none", shown),
                     "step_why": PMn.why_not(opts, "style", "step"),
                     "modes": PMn.game_modes(project),
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),
@@ -254,7 +254,7 @@ class PlayOptionsTab(TabService):
             return False
         changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors", "width", "rows",
                                                 "text", "words") if k in changes}
-        if any(PMn.why_not(PMn.options(project), k, v) for k, v in changes.items() if k in ("style", "hold")):
+        if any(PMn.why_not(PMn.options(project), k, v, PMn.load(project)) for k, v in changes.items() if k in ("style", "hold")):
             self.publish()
             return False
         PMn.save_options(project, **changes)

@@ -212,3 +212,10 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* Simon (2026-12-14): PRACTICE as a box of its own on the map; a game entry's line under it beside its name */
 .pm-board .pm-prac { cursor: pointer; border-width: 3px; }
 .pm-board .pm-own-sub { margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Simon (2026-12-14): the game's own entries beside the start menu; a folder's own style on its box */
+.pm-board .pm-own { cursor: pointer; border-style: dashed; }
+.pm-board .pm-style-chip { margin-left: auto; max-width: 112px; font-size: 11px; }
+.pm-board .mm-page .pm-style-chip + .mm-count { margin-left: 6px; }
+.pm-board .pm-style-chip { max-width: 92px; }
+.pm-board .pm-own .mm-name { flex: none; }
+.pm-board .pm-own .pm-own-sub { flex: 1 1 auto; min-width: 0; text-align: right; }

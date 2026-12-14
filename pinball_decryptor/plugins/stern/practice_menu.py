@@ -152,6 +152,10 @@ def clean(tree):
         if not name:
             continue
         made = _n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help")))
+        # Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system"): a folder's
+        # own menu style (none: the menu's style)
+        if kind in ("folder", "flipper", "modes") and node.get("style") in STYLES:
+            made["style"] = node["style"]
         # Simon (2026-12-14: "We need to have a way of displaying ALL of those items because the user needs to be able
         # to edit"): a folder PAD fills keeps the owner's names for the game's modes (the machine's line carries the
         # name; Flipper Techniques' lengths are named by the runtime) and a help line for any of its entries, both by
@@ -218,14 +222,24 @@ def clean_options(raw):
     return out
 
 
-def why_not(opts, key, value):
-    """The page's reason a choice would leave the menu with no way back, or "" when it is fine."""
+def why_not(opts, key, value, tree=None):
+    """The page's reason a choice would leave the menu with no way back, or "" when it is fine. *tree*: the layout,
+    whose folders' own styles count too (a folder set to Step through needs the hold)."""
     o = dict(clean_options(opts))
     o[key] = value
     if o["style"] == "step" and o["hold"] == "none":
         return ("Step through has no BACK step, so it needs a flipper hold to go back. Pick Step through with BACK or "
                 "List to turn the hold off.")
+    if o["hold"] == "none" and tree and any(n.get("style") == "step" for _p, n in _walk(clean(tree))):
+        return ("A folder is set to Step through, which has no BACK step, so it needs a flipper hold to go back. "
+                "Change that folder's style first.")
     return ""
+
+
+def folder_styles(tree, opts=None):
+    """``[(card path, style)]`` for the folders with a style of their own, as the card names them
+    (:func:`card_tree`)."""
+    return [(_path(p, n), n["style"]) for p, n in _walk(card_tree(clean(tree), opts)) if n.get("style")]
 
 
 def options(project):
@@ -344,6 +358,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     for k in COLOR_KEYS:                                # ... and colours
         if k in opts["colors"]:
             out.append("color %s %s" % (k, opts["colors"][k][1:]))
+    for full, st in [(_path(p, n), n["style"]) for p, n in _walk(tree) if n.get("style")]:   # each folder's own style
+        if len(full) <= PATH_MAX:
+            out.append("fstyle %s|%s" % (full, st))
     if opts["style"] == "back":
         out.append("style back")
     if opts["style"] == "list":

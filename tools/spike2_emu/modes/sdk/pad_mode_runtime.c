@@ -18501,7 +18501,42 @@ static const char *flist_help_of(const char *folder, const char *name)
     return 0;
 }
 static int frame_released;                      /* the entry's top was backed out of: the start menu has the flippers */
-static int frame_backs(void) { return flist_on || fback_on; }
+/* Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
+ * just better if you only have a couple of options to be able to navigate without going to a list"): modeselect.cfg
+ * `fstyle <folder path>|step|back|list` - that folder's own style; a folder with none (and the top) follows `style` */
+#define FSTYLES 64
+static struct { char path[64]; char style; } fstyles[FSTYLES];     /* style: 1 step, 2 back, 3 list */
+static int fstyles_n;
+static int fstyle_here(void)                    /* the open folder's own style, 0 none */
+{
+    int k;
+    if (!frame_path[0]) return 0;
+    for (k = 0; k < fstyles_n; k++)
+        if (str_eq(fstyles[k].path, frame_path)) return fstyles[k].style;
+    return 0;
+}
+static void fstyle_line(const char *p)          /* fstyle <path>|<style> */
+{
+    unsigned l = 0;
+    const char *st;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || fstyles_n >= FSTYLES || l >= sizeof fstyles[0].path) return;
+    st = p + l + 1;
+    str_copy(fstyles[fstyles_n].path, sizeof fstyles[0].path, p, l + 1);
+    fstyles[fstyles_n].path[l] = 0;
+    fstyles[fstyles_n].style = (char)(str_eq(st, "list") ? 3 : str_eq(st, "back") ? 2 : str_eq(st, "step") ? 1 : 0);
+    if (fstyles[fstyles_n].style) fstyles_n++;
+}
+static int frame_backs(void)
+{
+    int st = fstyle_here();
+    return st ? st >= 2 : (flist_on || fback_on);
+}
+static int frame_lists(void)                    /* the open folder is drawn as the List */
+{
+    int st = fstyle_here();
+    return st ? st == 3 : flist_on;
+}
 static unsigned long flist_both_ms;             /* both flippers down since */
 /* Simon (2026-12-14: "let the modder choose the controls ... return methods, how long to hold the flippers for to go
  * back, both flipper held, one held - make sure they can't conflict"): modeselect.cfg `back_hold both|left|right|none`
@@ -18870,7 +18905,7 @@ static void challenge_menu_frame(pm_reg *r)
         }
     }
     if (on) {
-        int listing = flist_on && frame_path[0] && !leaving && flist_font();   /* Simon (2026-12-13): the List */
+        int listing = frame_lists() && frame_path[0] && !leaving && flist_font();   /* Simon (2026-12-13): the List */
         int back_row;
         if (frame_sub < 0 || frame_sub >= m + (frame_backs() ? 1 : 0)) frame_sub = 0;
         back_row = frame_backs() && frame_sub == m;          /* the BACK step / row, last of every level */
@@ -39958,6 +39993,8 @@ static void msel_arm(void)
                 if (ok && v >= 3 && v <= FLIST_ROWS_MAX) flist_rows = (int)v;
             } else if (str_starts(p, "color ")) {             /* Simon (2026-12-14): the List's colours */
                 flist_color_line(p + 6);
+            } else if (str_starts(p, "fstyle ")) {           /* Simon (2026-12-14): a folder's own style */
+                fstyle_line(p + 7);
             } else if (str_eq(p, "style back")) {            /* Simon (2026-12-14): Step through with BACK */
                 fback_on = 1;
             } else if (str_eq(p, "list_top one")) {          /* the folders in one PRACTICE folder of their own */

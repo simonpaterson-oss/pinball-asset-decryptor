@@ -125,13 +125,15 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   if (!root.current || root.current.items !== tree) root.current = { name: m.root || "PRACTICE MENU", kind: "folder", items: tree, root: true };
   const topTree = asList && opts.top === "one" ? [root.current] : tree;
   const backRow = { name: scr.back || "BACK", kind: "back" };
+  // Simon (2026-12-14): a folder's own style, else the menu's (pad_mode_runtime.c fstyle_here)
+  const styleAt = (folders) => (folders.length && folders[folders.length - 1].style) || opts.style;
   const levelOf = (folders) => {
     if (!folders.length) return [...own, ...topTree.filter((n) => listed(n, m)), ...(backs ? [backRow] : [])];
     const f = folders[folders.length - 1];
     const kids = kidsOf(f, m).filter((n) => !n.kind || n.kind === "time" || n.kind === "mode" || listed(n, m));
-    return backs ? [...kids, backRow] : kids;           // Step through with BACK and the List: every level ends with BACK
+    return styleAt(folders) !== "step" ? [...kids, backRow] : kids;   // Step through with BACK and the List: BACK last
   };
-  const inList = asList && nav.folders.length > 0;
+  const inList = nav.folders.length > 0 && styleAt(nav.folders) === "list";
   const list = levelOf(nav.folders);
   const i = Math.min(nav.i, Math.max(0, list.length - 1));
   const cur = list[i];
@@ -399,13 +401,31 @@ const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
 const POOL_COLOUR = "#e05555";
 const OFF_COLOUR = "#7a7f88";
-const FOLDER_CHROME = 112, TILE_CHROME = 110;
+const FOLDER_CHROME = 200, TILE_CHROME = 110;     // a folder box: icon, count, ×, and its style chip
 const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
 let hoverTimer = null;
 const PAD_FOLDERS = [
   { kind: "modes", name: "GAME MODES", tip: "PAD lists the game's own modes in this folder." },
   { kind: "flipper", name: "FLIPPER TECHNIQUES", tip: "PAD lists Flipper Techniques' lengths in this folder." },
 ];
+
+// Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
+// just better if you only have a couple of options to be able to navigate without going to a list"): a folder's own
+// style, picked on its box; PRACTICE's chip is the menu's style, which every folder without one of its own follows
+const STYLE_SHORT = { step: "Step", back: "Step+BACK", list: "List" };
+function StyleChip({ value, top, m, onPick }) {
+  const menu = (m.options || {}).style || "step";
+  const noStep = (m.options || {}).hold === "none";     // no hold and no BACK step: no way back
+  return html`<select class="mm-val pm-style-chip" value=${value} onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
+      title=${top ? "The menu's style: how a folder opens unless it has a style of its own."
+        : "How this folder opens on the machine. Step: one entry at a time on the game's own screen. Step + BACK: the same, with a BACK step at the end. List: a list over the start menu."}
+      onChange=${(e) => onPick(e.currentTarget.value)}>
+    ${top ? null : html`<option value="" title=${`The menu's style: ${STYLE_SHORT[menu]}`}>Menu</option>`}
+    <option value="step" disabled=${noStep} title=${noStep ? "Step through needs the flipper hold to go back, which is off." : ""}>Step</option>
+    <option value="back">Step+BACK</option>
+    <option value="list">List</option>
+  </select>`;
+}
 
 // the picked box's help line under the screen (the machine shows it under the List's rows; in the other styles it is
 // kept for when the List is chosen), changed in place as on the Service menu tab's screen
@@ -598,7 +618,9 @@ export function PracticeMap({ m }) {
   const words = (m.options || {}).words || {};
   const group = scr.group || "PRACTICE";
   const deepest = Math.max(1, ...folders.map(depthOf));
-  const colW = [0, widest([group], MAP.sW, 70)], colX = [0, MAP.fX];
+  const gtx = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
+  const colW = [0, Math.max(widest([group], MAP.sW, 200),
+    widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, MAP.fX];
   for (let d = 1; d <= deepest; d++) {
     colW[d + 1] = widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME);
     colX[d + 1] = colX[d] + colW[d] + COL_GAP;
@@ -607,7 +629,9 @@ export function PracticeMap({ m }) {
   const tileX = colX[deepest + 1] + colW[deepest + 1] + COL_GAP;
   const tiles = [], nodes = [], lines = [];
   let y = 0;
-  own.forEach((n) => { tiles.push({ id: "own:" + n, own: n, y, parent: "start" }); y += MAP.row; });
+  // Simon (2026-12-14: "Why are we not showing the built in ones?"): the game's own entries are boxes beside the
+  // start menu, in the same column as PRACTICE, locked
+  const ownNodes = own.map((n) => { const q = { own: n, y }; y += MAP.pageH + 10; return q; });
   if (own.length) y += MAP.groupGap;
   const pracTop = y;
   const putList = (list, parent, colour) => {
@@ -630,15 +654,16 @@ export function PracticeMap({ m }) {
   const pracY = Math.min(pracTop + (y - pracTop - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, pracTop + 140);
   const H = Math.max(y, 90);
   // each entry's box as wide as the longest name in the column needs (as on the Service menu map)
-  const tW = widest(tiles.map((t) => (t.own ? `${t.own}  ${(scr.own_sub || {})[t.own] || ""}` : t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
+  const tW = widest(tiles.map((t) => (t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
-  const rootY = Math.max(0, Math.min(H / 2 - 40, pracY - 30));   // beside its own entries and PRACTICE
+  const rootY = Math.max(0, ((ownNodes.length ? ownNodes[0].y : pracY) + pracY + MAP.pageH) / 2 - 40);   // between its entries
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
   const outOf = (parent) => (parent === "start" ? [MAP.rootW, rootY + 40]
     : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
     : [colX[1] + colW[1], pracY + MAP.pageH / 2]);                       // the top level hangs from PRACTICE
   lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
+  for (const q of ownNodes) lines.push({ key: "wown" + q.own, from: [MAP.rootW, rootY + 40], x: colX[1], y: q.y + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
   for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[colOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
   for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent && t.parent !== "start" ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
   // the hovered box's line and the lines up to the start menu, and for a folder the lines to all it holds
@@ -870,8 +895,19 @@ export function PracticeMap({ m }) {
             <${MapName} value=${group} placeholder=${group} max=${16} editing=${edit === "prac"}
               onEdit=${(on) => setEdit(on ? "prac" : null)}
               onSave=${(v) => call("attractmenu.set_practice_options", { words: { ...words, group: v } })} />
+            <${StyleChip} value=${(m.options || {}).style || "step"} top=${true} m=${m}
+              onPick=${(v) => call("attractmenu.set_practice_options", { style: v })} />
             <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span>
           </div>
+          ${ownNodes.map((q) => {
+            const sub = (scr.own_sub || {})[q.own];
+            return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own" style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+                title=${`The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Its place on the menu is the game's, so it can't be moved. Its words can be changed on the screen below.`}
+                onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}>
+              <${Icon} name="lock" /><span class="mm-name">${gtx(q.own)}</span>
+              ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
+            </div>`;
+          })}
           ${nodes.map((q) => {
             const n = q.node, d = depthOf(n), col = colOf(n), bad = problems[fullOf(n)];
             const count = kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length;
@@ -882,6 +918,7 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <${FolderIcon} />
               ${nameEl(n)}
+              <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
                 title="Move it to Not used, with everything in it: it is left off the card until you put it back.">×</button>
@@ -889,14 +926,6 @@ export function PracticeMap({ m }) {
           })}
           ${tiles.map((t) => {
             const style = { left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
-            if (t.own) {
-              const gt = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
-              const sub = (scr.own_sub || {})[t.own];
-              return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "pointer" }}
-                  title=${`The game's own entry${sub ? ` (${gt(sub)} under it)` : ""}. Its place on the menu is the game's. Its words can be changed on the screen below.`}
-                  onClick=${() => { setNav({ folders: [], i: own.indexOf(t.own) }); setSel(null); jumpTo(".pm-hero"); }}>
-                <${Icon} name="lock" /><span class="mm-name">${gt(t.own)}</span>${sub ? html`<span class="small muted pm-own-sub">${gt(sub)}</span>` : null}</div>`;
-            }
             if (t.gen) {
               const g = t.gen;
               return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging")} style=${style}

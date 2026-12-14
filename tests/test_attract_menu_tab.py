@@ -161,3 +161,22 @@ def test_practice_is_a_box_of_its_own_on_the_map():
     assert "pm-prac" in js and 'words: { ...words, group: v }' in js
     assert "PRACTICE</span>" not in js                          # no longer a word in front of each folder
     assert "pm-own-sub" in js
+
+
+def test_each_folder_has_its_own_style():
+    """Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system"): a folder's own
+    style goes on the card as an fstyle line by its card path, which the runtime reads for that folder alone"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    tree = P.clean([{"name": "A", "kind": "folder", "style": "step", "items": [
+        {"name": "B", "kind": "folder", "style": "list", "items": [{"name": "X", "kind": "hold"}]}]},
+        {"name": "GAME MODES", "kind": "modes", "style": "nonsense"}])
+    assert tree[0]["style"] == "step" and "style" not in tree[1]
+    lines = P.arrange("gfx x\n", tree, opts=P.clean_options({"style": "list"})).splitlines()
+    assert "fstyle A|step" in lines and "fstyle A/B|list" in lines
+    one = P.arrange("gfx x\n", tree, opts=P.clean_options({"style": "list", "top": "one"})).splitlines()
+    assert "fstyle PRACTICE MENU/A|step" in one                 # as the card names the folder
+    assert P.why_not(P.clean_options({"style": "list"}), "hold", "none", tree)   # a Step folder needs the hold
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert 'str_starts(p, "fstyle ")' in src and "int listing = frame_lists()" in src
+    assert "return st ? st >= 2 : (flist_on || fback_on);" in src
