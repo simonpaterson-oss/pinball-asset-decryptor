@@ -143,8 +143,10 @@ def _rt():
 
 def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
     project = str(tmp_path)
-    assert PMn.options(project) == {"style": "step", "top": "steps"}
-    assert PMn.save_options(project, style="list", ends="back") == {"style": "list", "top": "steps"}   # no ends any more
+    def two(o):
+        return {k: o[k] for k in ("style", "top")}
+    assert two(PMn.options(project)) == {"style": "step", "top": "steps"}
+    assert two(PMn.save_options(project, style="list", ends="back")) == {"style": "list", "top": "steps"}   # no ends
     assert PMn.load(project) == PMn.clean(PMn.PLAIN)          # the settings kept beside the plain menu's layout
     PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
     assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(PMn.EXAMPLE)
@@ -188,8 +190,8 @@ def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering()
     src = _rt()
     for word in ('str_eq(p, "style list")', 'str_eq(p, "style back")', 'str_eq(p, "list_top one")'):
         assert word in src
-    assert "#define FLIST_ROWS 7" in src and PMn.LIST_ROWS == 7
-    assert "#define FLIST_BACK_MS 1000ul" in src                   # Simon: "Hold both flippers for say 1 second"
+    assert "#define FLIST_ROWS 10" in src and PMn.LIST_ROWS == 10   # Simon (2026-12-14): "fit 10 items in the list"
+    assert "static unsigned long fhold_need = 1000ul;" in src      # Simon: "Hold both flippers for say 1 second"
     # no font set on the card: the folders step through as before
     assert "int listing = flist_on && frame_path[0] && !leaving && flist_font();" in src
 
@@ -197,13 +199,15 @@ def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering()
 def test_the_lists_words_are_the_pages():
     src = _rt()
     i = src.index("static const char *flist_help(int kind)")
-    body = src[i:src.index("}", i)]
-    help_ = PMn.screen("")["help"]
-    for kind in ("entry", "folder", "hold", "back"):
-        assert '"%s"' % help_[kind] in body
-    assert help_["folder"] == "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK"
+    body = src[i:src.index("\n}\n", i)]
+    for opts in ({}, {"hold": "left"}, {"hold": "right"}, {"style": "list", "hold": "none"}):
+        help_ = PMn.list_help(opts)
+        hold = help_["entry"][len("FLIPPERS: UP / DOWN   START: PLAY"):]
+        assert ('"%s"' % hold) in body or hold == ""
+        for kind in ("entry", "folder", "hold", "back"):
+            assert ('"%s"' % help_[kind][:len(help_[kind]) - len(hold)]) in body
+    assert PMn.list_help({})["folder"] == "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK"
     assert 'nm[m] = "BACK";' in src and PMn.screen("")["back"] == "BACK"
-
 
 def test_start_always_starts_a_game():
     src = _rt()
@@ -223,7 +227,8 @@ def test_the_page_saves_the_style(tmp_path, monkeypatch):
     monkeypatch.setattr(tab, "_project", lambda: str(tmp_path), raising=False)
     monkeypatch.setattr(tab, "publish", lambda: None, raising=False)
     assert tab.set_practice_options({"style": "list", "top": "one", "junk": 1})
-    assert PMn.options(str(tmp_path)) == {"style": "list", "top": "one"}
+    got = PMn.options(str(tmp_path))
+    assert (got["style"], got["top"]) == ("list", "one")
     assert tab._practice(str(tmp_path))["options"]["style"] == "list"
 
 
@@ -300,3 +305,34 @@ def test_help_lines_are_kept_and_written():
     src = _rt()
     assert 'str_starts(p, "help ")' in src and "flist_help_of(" in src
     assert "if (any_help) {" in src                                # the box is there for the whole list, or not at all
+
+
+
+def test_the_controls_never_leave_the_menu_without_a_way_back(tmp_path):
+    """Simon (2026-12-14): "let the modder choose the controls ... make sure they can't conflict"."""
+    o = PMn.clean_options({"style": "step", "hold": "none"})
+    assert o["hold"] == "both"                                    # Step through has no BACK step: the hold stays
+    assert PMn.why_not({"style": "step"}, "hold", "none")
+    assert PMn.why_not({"style": "list", "hold": "none"}, "style", "step")
+    assert not PMn.why_not({"style": "list"}, "hold", "none")
+    assert PMn.clean_options({"hold_ms": 777})["hold_ms"] == 1000
+    got = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts={"style": "back", "hold": "left", "hold_ms": 2000,
+                                                             "action": "none", "colors": {"pick": "#123456"}})
+    for line in ("back_hold left", "back_ms 2000", "action_entry none", "color pick 123456", "style back"):
+        assert line in got.splitlines()
+    assert "color " not in PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36)   # PAD's own colours write nothing
+    from pinball_decryptor.webui.tabs import playopts as PO
+    tab = PO.PlayOptionsTab.__new__(PO.PlayOptionsTab)
+    tab._project = lambda: str(tmp_path)
+    tab.publish = lambda: None
+    assert tab.set_practice_options({"style": "step"})
+    assert not tab.set_practice_options({"hold": "none"})         # refused: no way back
+    assert PMn.options(str(tmp_path))["hold"] == "both"
+    src = _rt()
+    for word in ('str_starts(p, "back_hold ")', 'str_starts(p, "back_ms ")', 'str_eq(p, "action_entry none")',
+                 'str_starts(p, "color ")'):
+        assert word in src
+    names = src[src.index("flist_color_names[FC_N] = {"):]
+    for k, d, _w in PMn.COLORS:                                   # the page's colours are the runtime's
+        assert '"%s"' % k in names[:300]
+        assert ("0x%su" % d[1:]) in src

@@ -161,7 +161,11 @@ class PlayOptionsTab(TabService):
             opts = PMn.options(project)
             return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
                     "options": opts, "root": PMn.ROOT_NAME,
-                    "problems": PMn.problems(shown, opts), "screen": PMn.screen(project),
+                    "problems": PMn.problems(shown, opts), "screen": PMn.screen(project, opts),
+                    "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS),
+                    "colors": [list(c) for c in PMn.COLORS],
+                    "hold_none_why": PMn.why_not(opts, "hold", "none"),
+                    "step_why": PMn.why_not(opts, "style", "step"),
                     "modes": PMn.game_modes(project),
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),
                     "practice": FT_PRACTICE_KEY in SM.on_keys(project),
@@ -183,12 +187,17 @@ class PlayOptionsTab(TabService):
 
     @rpc
     def set_practice_options(self, changes):
-        """Simon (2026-12-13): the menu style (Step through / Step through with BACK / List) and the List's top level."""
+        """Simon (2026-12-13): the menu style (Step through / Step through with BACK / List), the List's top level, and
+        (2026-12-14) the controls and the List's colours. A change that would leave no way back is refused."""
         from ...plugins.stern import practice_menu as PMn
         project = self._project()
         if not project or not isinstance(changes, dict):
             return False
-        PMn.save_options(project, **{k: changes[k] for k in ("style", "top") if k in changes})
+        changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors") if k in changes}
+        if any(PMn.why_not(PMn.options(project), k, v) for k, v in changes.items() if k in ("style", "hold")):
+            self.publish()
+            return False
+        PMn.save_options(project, **changes)
         self.publish()
         return True
 

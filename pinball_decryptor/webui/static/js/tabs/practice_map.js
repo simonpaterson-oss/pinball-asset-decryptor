@@ -141,7 +141,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
   // the List as runtime draws it (pad_mode_runtime.c flist_show): PRACTICE / folders, 5 rows around the pick
   let listView = null;
   if (inList) {
-    const rows = Math.min(list.length, scr.rows || 7);
+    const rows = Math.min(list.length, scr.rows || 10);
     let first = i - Math.floor(rows / 2);
     if (first > list.length - rows) first = list.length - rows;
     if (first < 0) first = 0;
@@ -156,7 +156,9 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const icon = (kd) => (kd === "folder" ? html`<${Icon} name="folder" />` : kd === "entry" ? html`<${Icon} name="play" />`
       : kd === "back" ? html`<${Icon} name="undo" />` : html`<span class="pm-l-ring"></span>`);
     const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
-    listView = html`<div class="pm-list"><div class="pm-panel">
+    const cols = scr.colors || {};
+    const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
+    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel">
       <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
@@ -190,33 +192,65 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
       <${Button} size="sm" onClick=${start} title="The Start button: starts what is shown. On a folder, BACK or an entry that is not set up yet, it starts a normal game.">Start<//>
       <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "The right flipper button: the row below." : "The right flipper button: the next entry."}>Right flipper<//>
     </div>
-    <div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur || cur.kind === "own"}
+    ${opts.hold !== "none" ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur || cur.kind === "own"}
       title=${!cur || cur.kind === "own" ? "Works on PRACTICE only." : nav.folders.length
-        ? "Both flipper buttons held for 1 second: back up a level."
-        : "Both flipper buttons held for 1 second: the flipper buttons move between the start menu's entries again."}>Hold both flippers<//></div>
+        ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
+        : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move between the start menu's entries again.`}>${
+        { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
     <div class="pm-said small">${said || " "}</div>
     <p class="hint">${scr.source === "pad" ? "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words." : "Read from the machine."}</p>
   </div>`;
 }
 
-// the menu's style and the List's setting. Simon (2026-12-14): three styles, the ends always go round
+// the menu's style, the List's setting, and (Simon, 2026-12-14) the controls and the List's colours
 function StyleBar({ m }) {
-  const opts = m.options || { style: "step", top: "steps" };
+  const opts = m.options || { style: "step", top: "steps", hold: "both", hold_ms: 1000, action: "play", colors: {} };
   const set = (k, v) => call("playopts.set_practice_options", { [k]: v });
   const off = opts.style !== "list";
   const why = "Only for the List style.";
+  const holdWords = { both: "Both flippers", left: "Left flipper", right: "Right flipper", none: "No hold" };
+  const holdTips = {
+    both: "Hold both flipper buttons to go back a level.",
+    left: "Hold the left flipper button to go back a level. Its first step is undone.",
+    right: "Hold the right flipper button to go back a level. Its first step is undone.",
+    none: m.hold_none_why || "No hold: only the BACK step or row goes back.",
+  };
+  const cols = opts.colors || {};
+  const setColour = (k, v) => set("colors", { ...cols, [k]: v });
   return html`<div class="pm-style">
     <div class="pm-style-row"><span class="pm-style-k">Menu style</span>
       <${Seg} value=${opts.style} onChange=${(v) => set("style", v)} options=${[
-        { value: "step", label: "Step through", title: "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder and go round at its ends. Action opens a folder. Holding both flipper buttons for 1 second goes back a level." },
-        { value: "back", label: "Step through with BACK", title: "The same, with a BACK step at the end of every folder. Action on BACK goes back a level, and so does holding both flipper buttons for 1 second." },
-        { value: "list", label: "List", title: "An open folder shows as a list of 5 rows over the dimmed start menu. The last row is BACK. Holding both flipper buttons for 1 second also goes back a level." },
+        { value: "step", label: "Step through", disabled: !!m.step_why, title: m.step_why || "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder and go round at its ends. Action opens a folder. A flipper hold goes back a level." },
+        { value: "back", label: "Step through with BACK", title: "The same, with a BACK step at the end of every folder. Action on BACK goes back a level." },
+        { value: "list", label: "List", title: "An open folder shows as a list of up to 10 rows over the dimmed start menu. The last row is BACK." },
       ]} /></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Folders on the start menu</span>
       <${Seg} value=${opts.top} disabled=${off} onChange=${(v) => set("top", v)} options=${[
         { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step beside STANDARD, COMPETITION and CHALLENGE. Action opens it as a list." },
         { value: "one", label: "One PRACTICE step", title: off ? why : "One PRACTICE step beside STANDARD. Action on it opens a list of the folders." },
       ]} /></div>
+    <div class="pm-style-row pm-style-off" title="The game always hears the Start button, so PAD can't give it another job."><span class="pm-style-k">Start button</span>
+      <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
+    <div class="pm-style-row"><span class="pm-style-k">Action on an entry</span>
+      <${Seg} value=${opts.action} onChange=${(v) => set("action", v)} options=${[
+        { value: "play", label: "Plays it", title: "Action plays the entry, as Start does." },
+        { value: "none", label: "Does nothing", title: "Only Start plays an entry. Action opens folders and goes back on BACK." },
+      ]} /></div>
+    <div class="pm-style-row"><span class="pm-style-k">Go back by holding</span>
+      <${Seg} value=${opts.hold} onChange=${(v) => set("hold", v)}
+        options=${(m.holds || ["both", "left", "right", "none"]).map((h) => ({ value: h, label: holdWords[h],
+          disabled: h === "none" && !!m.hold_none_why, title: holdTips[h] }))} />
+      <select class="pm-sel" value=${String(opts.hold_ms)} disabled=${opts.hold === "none"}
+        title="How long the flipper button or buttons are held to go back."
+        onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
+        ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
+      </select></div>
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colours</span>
+      <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>
+        <input type="color" disabled=${off} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
+        <span class="small">${words}</span></label>`)}
+        <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
+          title="Back to PAD's colours.">Reset<//></div></div>
   </div>`;
 }
 

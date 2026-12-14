@@ -46,8 +46,23 @@ KINDS = ("folder", "hold", "flipper", "modes")
 #: through with BACK (``back``) beside them; no setting for the ends any more (they always go round)
 STYLES = ("step", "back", "list")
 TOPS = ("steps", "one")
+#: Simon (2026-12-14: "let the modder choose the controls. Expose start and action buttons, return methods, how long to
+#: hold the flippers for to go back, both flipper held, one held - make sure they can't conflict"): which hold goes
+#: back (both flippers, one of them, or none), how long, and whether Action on an entry plays it (Start always plays:
+#: the game hears Start in a way PAD can't keep from it - emulator, 2026-12-14). A menu always keeps a way back: Step
+#: through has no BACK step, so it can't drop the hold (:func:`clean_options` puts both flippers back)
+HOLDS = ("both", "left", "right", "none")
+HOLD_MS = (500, 1000, 1500, 2000, 2500, 3000)
+ACTION_ENTRY = ("play", "none")
+#: Simon (2026-12-14: "enable the modder to be able to choose colours for this in PAD"): the List's colours, the
+#: runtime's names (pad_mode_runtime.c flist_color_names) and defaults, with the page's words
+COLORS = (("panel", "#10141e", "Panel"), ("strip", "#1c2233", "Heading and footer"),
+          ("accent", "#ffc828", "Heading, folders and arrows"), ("text", "#d8dce8", "Row text"),
+          ("pick", "#1c46c8", "Picked row"), ("back", "#ff9a3c", "BACK row"), ("backpick", "#b4321e", "BACK row picked"),
+          ("hold", "#6c7284", "Not set up yet"), ("helpbox", "#182030", "Help box"))
+COLOR_KEYS = tuple(k for k, _d, _w in COLORS)
 #: the List's rows and the folder ``top`` ``one`` puts every folder in (its name is never shown on the list)
-LIST_ROWS = 7
+LIST_ROWS = 10
 ROOT_NAME = "PRACTICE MENU"
 
 
@@ -116,10 +131,34 @@ def load(project):
 
 
 def clean_options(raw):
-    """``{"style", "top"}`` from *raw*, each a known value (else its default)."""
+    """``{"style", "top", "hold", "hold_ms", "action", "colors"}`` from *raw*, each a known value (else its default). A
+    Step through menu with no hold would have no way back: its hold goes back to both flippers."""
+    import re
     raw = raw if isinstance(raw, dict) else {}
-    return {"style": raw.get("style") if raw.get("style") in STYLES else STYLES[0],
-            "top": raw.get("top") if raw.get("top") in TOPS else TOPS[0]}
+    out = {"style": raw.get("style") if raw.get("style") in STYLES else STYLES[0],
+           "top": raw.get("top") if raw.get("top") in TOPS else TOPS[0],
+           "hold": raw.get("hold") if raw.get("hold") in HOLDS else HOLDS[0],
+           "hold_ms": raw.get("hold_ms") if raw.get("hold_ms") in HOLD_MS else 1000,
+           "action": raw.get("action") if raw.get("action") in ACTION_ENTRY else ACTION_ENTRY[0],
+           "colors": {}}
+    cols = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
+    for k, default, _w in COLORS:
+        v = str(cols.get(k, "")).lower()
+        if re.fullmatch(r"#[0-9a-f]{6}", v) and v != default:
+            out["colors"][k] = v
+    if out["style"] == "step" and out["hold"] == "none":
+        out["hold"] = "both"                            # no BACK step and no hold: no way back
+    return out
+
+
+def why_not(opts, key, value):
+    """The page's reason a choice would leave the menu with no way back, or "" when it is fine."""
+    o = dict(clean_options(opts))
+    o[key] = value
+    if o["style"] == "step" and o["hold"] == "none":
+        return ("Step through has no BACK step, so it needs a flipper hold to go back. Pick Step through with BACK or "
+                "List to turn the hold off.")
+    return ""
 
 
 def options(project):
@@ -154,7 +193,7 @@ def save_options(project, **changes):
     from ...core import staged_changes
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
-    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top")}))
+    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     staged_changes.save(project, data)
@@ -192,13 +231,22 @@ def arrange(text, tree, start=None, log=None, opts=None):
     tree = card_tree(tree, opts)
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
-                  "list_ends ", "list_top ", "help ")
+                  "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
     out = list(head)
     if start:
         out.append("start %d" % int(start))
+    if opts["hold"] != "both":                          # Simon (2026-12-14): the modder's controls
+        out.append("back_hold %s" % opts["hold"])
+    if opts["hold_ms"] != 1000:
+        out.append("back_ms %d" % opts["hold_ms"])
+    if opts["action"] == "none":
+        out.append("action_entry none")
+    for k in COLOR_KEYS:                                # ... and colours
+        if k in opts["colors"]:
+            out.append("color %s %s" % (k, opts["colors"][k][1:]))
     if opts["style"] == "back":
         out.append("style back")
     if opts["style"] == "list":
@@ -285,10 +333,22 @@ SPIKE2_SCREEN = {
 }
 
 
-def screen(project=None):
-    """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own)."""
-    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=dict(SPIKE2_SCREEN["help"]))
+def list_help(opts=None):
+    """The List's button help for each kind of row, as pad_mode_runtime.c flist_help writes it for *opts*' hold."""
+    hold = {"both": "   HOLD BOTH FLIPPERS: BACK", "left": "   HOLD LEFT FLIPPER: BACK",
+            "right": "   HOLD RIGHT FLIPPER: BACK", "none": ""}[clean_options(opts)["hold"]]
+    return {"entry": "FLIPPERS: UP / DOWN   START: PLAY" + hold,
+            "folder": "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY" + hold,
+            "hold": "FLIPPERS: UP / DOWN   NOT SET UP YET" + hold,
+            "back": "FLIPPERS: UP / DOWN   ACTION: BACK" + hold}
 
+
+def screen(project=None, opts=None):
+    """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own), its
+    List's help and colours as *opts* set them."""
+    o = clean_options(opts)
+    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o),
+                colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})
 
 def game_modes(project):
     """The names of the game's own modes the card's GAME MODES folder lists, from the project's port ([] when PAD has
