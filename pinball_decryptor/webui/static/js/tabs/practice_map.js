@@ -723,7 +723,8 @@ export function PracticeMap({ m }) {
     const text = why || (to === "root" ? "At the end of PRACTICE"
       : over.how === "inside" ? `Inside ${name}`
       : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", at the top level of PRACTICE" : ""}`);
-    return html`<div class=${cx("pm-drop-tag", why && "bad", over.how)} style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>
+    const end = to !== "root" && !nodeAt.get(to);         // an entry's label ends at the box's right edge
+    return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + MAP.tW : x) + "px", top: Math.max(0, y) + "px" }}>
       ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
   };
   const grab = (what) => ({
