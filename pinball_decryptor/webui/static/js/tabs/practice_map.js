@@ -135,7 +135,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const i = Math.min(nav.i, Math.max(0, list.length - 1));
   const cur = list[i];
   const folder = nav.folders.length ? nav.folders[nav.folders.length - 1] : null;
-  useEffect(() => { setEditing(null); }, [cur, nav.folders.length]);
+  const curKey = `${nav.folders.map((f) => f.name).join("/")}|${i}|${cur ? cur.kind + ":" + cur.name : ""}`;   // the step, by name
+  useEffect(() => { setEditing(null); }, [curKey]);
   const up = () => {                                    // one level up, the folder just left picked
     const outer = nav.folders.slice(0, -1);
     return setNav({ folders: outer, i: Math.max(0, levelOf(outer).indexOf(nav.folders[nav.folders.length - 1])) });
@@ -174,20 +175,62 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
       : "Starts a normal game. Start always starts a game.");
   };
-  useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur, folder); }, [cur]);
+  useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur, folder); }, [curKey]);
   const key = (e) => {
     if (e.target.closest && e.target.closest("input, textarea")) return;
     const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), ArrowUp: action, Enter: start, ArrowDown: bothHeld }[e.key];
     if (k) { e.preventDefault(); k(); }
   };
-  const top = !cur ? "" : cur.kind === "own" ? cur.name : scr.group;
-  const second = !cur ? "" : cur.kind === "own" ? (scr.own_sub || {})[cur.name] || "" : cur.name;
-  const hint = !cur ? "" : `${scr.change} / ${opens ? scr.open : cur.kind === "hold" ? scr.hold
-    : cur.kind === "back" ? scr.goback || "ACTION TO GO BACK" : scr.pick}`;
-  const count = String(m.countdown || 10);
-  const shot = useShot(inList ? { dim: true, count } : { entry: top, sub: second, hint, count });
+  // Simon (2026-12-14: "this is all editable in the service menu preview"): every line of the screen. The game's own
+  // lines are the Text tab's rows (attractmenu.set_game_text); PAD's words are the menu's options (`words`)
+  const GAME_HINT = "USE FLIPPERS TO CHANGE / START TO SELECT";
   const canName = edits && edits.canName(cur), canHelp = edits && edits.canHelp(cur);
   const lim = m.limits || {};
+  const gt = (line) => (m.game_text || {})[line];
+  const said_ = (line) => (gt(line) ? gt(line).now : line);
+  const hints = scr.hints || {};
+  const subOf = (n) => (scr.own_sub || {})[n] || "";
+  const title = said_(scr.title || "");
+  const top = !cur ? "" : cur.kind === "own" ? said_(cur.name) : scr.group;
+  const second = !cur ? "" : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" ? "hold" : cur.kind === "back" ? "back" : "game";
+  const hint = !cur ? "" : hintKind === "game" ? said_(GAME_HINT) : hints[hintKind] || "";
+  const count = String(m.countdown || 10);
+  const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
+  const words = (m.options || {}).words || {};
+  const wordMost = Object.fromEntries((scr.word_list || []).map(([k, _w, n]) => [k, n]));
+  const setWord = (k, v) => call("attractmenu.set_practice_options", { words: { ...words, [k]: v } });
+  const setGame = (line, v) => call("attractmenu.set_game_text", line, v);
+  const gameZone = (line, shown) => (gt(line)
+    ? { text: shown, max: gt(line).most, save: (v) => setGame(line, v),
+        tip: `The game's own words (the Text tab's "${line}"). A change shows wherever the game uses these words.` }
+    : { locked: "PAD can't find these words in this project's text." });
+  const wordZone = (k, shown, what) => ({ text: shown, max: wordMost[k] || 40, save: (v) => setWord(k, v),
+    tip: `${what}. PAD writes these words. Leave it empty for PAD's own.` });
+  const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "The entry's name." }
+    : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
+  const zones = !shot || inList ? [] : [
+    { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
+    { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "own" ? gameZone(cur.name, top)
+      : wordZone("group", top, "The word over PAD's entries on the start menu")) },
+    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
+      : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
+    { id: "hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" ? gameZone(GAME_HINT, hint)
+      : wordZone("hint_" + hintKind, hint, hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
+    { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
+    { id: "cr", top: 78, h: 9, left: 86, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
+    { id: "foot", top: 89, h: 11, locked: "The game's prices and credits, from the machine's own settings." },
+  ];
+  const [zoneEdit, setZoneEdit] = useState(null);
+  useEffect(() => { setZoneEdit(null); }, [curKey, inList]);
+  const zoneEls = zones.filter((z) => z.text !== undefined || z.locked !== undefined).map((z) => {
+    const style = { top: z.top + "%", height: z.h + "%", left: (z.left != null ? z.left : 6) + "%", width: (z.w != null ? z.w : 88) + "%" };
+    if (z.locked !== undefined) return html`<div key=${z.id} class="pm-zone sm-locked" style=${style} title=${z.locked || ""}></div>`;
+    if (zoneEdit === z.id) return html`<div key=${z.id} class="pm-zone pm-zone-on" style=${style}>
+      <${EditBox} text=${z.text} max=${z.max} onClose=${() => setZoneEdit(null)} onSave=${z.save} /></div>`;
+    return html`<div key=${z.id} class="pm-zone sm-editable" style=${style} title=${`${z.tip}\nClick to change it (up to ${z.max} characters).`}
+      onClick=${() => setZoneEdit(z.id)}><span class="sm-pencil">✎</span></div>`;
+  });
   const nameEdit = () => html`<${EditBox} text=${cur.name} max=${cur.kind === "mode" ? 39 : lim.name || 32}
     onClose=${() => setEditing(null)} onSave=${(v) => edits.rename(cur, folder, v)} />`;
   const helpEdit = () => html`<${EditBox} text=${cur.help || ""} max=${lim.help || 90} rows=${2} cls="pm-help-edit-in"
@@ -212,7 +255,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
     listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
-      <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
+      <div class="pm-l-head">${zoneEdit === "lhead" ? html`<span class="pm-l-path">${html`<${EditBox} text=${scr.group || "PRACTICE"} max=${wordMost.group || 16}
+          onClose=${() => setZoneEdit(null)} onSave=${(v) => setWord("group", v)} />`}</span>`
+        : html`<span class="pm-l-path sm-editable" title=${"The list's heading starts with PAD's word over its entries. Click to change that word."}
+            onClick=${() => setZoneEdit("lhead")}>${[scr.group || "PRACTICE", ...heads].join(" / ")}<span class="sm-pencil">✎</span></span>`}
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
       <div class="pm-l-body">
@@ -223,7 +269,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
           return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, on && "on")}
               onClick=${() => { setSaid(""); setNav({ folders: nav.folders, i: first + k }); }}>
             <span class="pm-l-ic">${icon(kd)}</span>
-            ${on && editing === "name" ? nameEdit()
+            ${on && n.kind === "back" ? (editing === "name" ? html`<${EditBox} text=${n.name} max=${wordMost.back || 16}
+                onClose=${() => setEditing(null)} onSave=${(v) => setWord("back", v)} />`
+              : html`<span class="pm-l-name sm-editable" title="The BACK row's name. Click to change it."
+                  onClick=${(e) => { e.stopPropagation(); setEditing("name"); }}>${n.name}<span class="sm-pencil">✎</span></span>`)
+            : on && editing === "name" ? nameEdit()
               : html`<span class=${cx("pm-l-name", on && canName && "sm-editable")} title=${on ? tipName : ""}
                   onClick=${(e) => { if (on && canName) { e.stopPropagation(); setEditing("name"); } }}>${n.name}${on && canName ? html`<span class="sm-pencil">✎</span>` : null}</span>`}
             ${c ? html`<span class="pm-l-n">${c}</span>` : null}</div>`;
@@ -234,17 +284,21 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${anyHelp ? (editing === "help" ? html`<div class="pm-l-text">${helpEdit()}</div>`
         : html`<div class=${cx("pm-l-text", canHelp && "sm-editable")} title=${canHelp ? "Click to write its help line" : ""}
             onClick=${() => canHelp && setEditing("help")}>${(cur && cur.help) || (canHelp ? html`<span class="pm-l-none">Click to add a help line</span>` : "")}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`) : null}
-      <div class="pm-l-help">${help[kindOf(cur)] || ""}</div>
+      ${zoneEdit === "lhelp" ? html`<div class="pm-l-help">${html`<${EditBox} text=${help[kindOf(cur)] || ""} max=${wordMost["help_" + kindOf(cur)] || 60}
+          onClose=${() => setZoneEdit(null)} onSave=${(v) => setWord("help_" + kindOf(cur), v)} />`}</div>`
+        : html`<div class="pm-l-help sm-editable" title=${"The buttons' help for this kind of row. Click to change it. Leave it empty for PAD's own."}
+            onClick=${() => setZoneEdit("lhelp")}>${help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
     <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds the flippers.">
       ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
+      ${zoneEls}
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
       <div class="pm-s-group">${inList || shot ? "" : top}</div>
-      ${!inList && editing === "name" ? html`<div class="pm-s-entry pm-s-editing">${nameEdit()}</div>`
+      ${shot ? null : !inList && editing === "name" ? html`<div class="pm-s-entry pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-entry", !inList && canName && "sm-editable")} title=${!inList ? tipName : ""}
-            onClick=${() => { if (!inList && canName) setEditing("name"); }}>${inList || shot ? "" : second}${!inList && canName ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
+            onClick=${() => { if (!inList && canName) setEditing("name"); }}>${inList ? "" : second}${!inList && canName ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
@@ -261,7 +315,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move between the start menu's entries again.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
     <div class="pm-said small">${said || " "}</div>
-    <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click a name or a help line to change it."
+    <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it: the game's own lines change on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;
 }

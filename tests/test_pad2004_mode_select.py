@@ -274,7 +274,7 @@ def test_round_2_the_start_menu_letters_practice():
     """The start menu's category over the game's own modes reads PRACTICE, a pack's challenges keep CHALLENGE."""
     frame = _lift(_rt(), "static void challenge_menu_frame(")
     caption = _lift(_rt(), "static void frame_caption(")
-    assert 'stock ? "PRACTICE"' in caption and "frame_caption(cmsg, " in frame
+    assert 'stock ? pw_word(PW_GROUP, "PRACTICE")' in caption and "frame_caption(cmsg, " in frame
     assert "cap > 0 ? message_text((unsigned)cap) : 0" in caption      # Godzilla names no CHALLENGE message of its own
     for name in ("godzilla_pro-1.16.port", "godzilla_le-1.16.port"):
         assert re.search(r"^value challenge_menu_frame_caption_msg 1921\b", _port(name), re.M)

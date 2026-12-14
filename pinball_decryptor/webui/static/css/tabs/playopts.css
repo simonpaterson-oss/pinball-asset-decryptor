@@ -186,3 +186,10 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-hero-row .pm-screen { width: 100%; height: auto; }
 .pm-hero-row .pm-screen-wrap { display: block; width: 100%; }
 .pm-hero-row .pm-screen-wrap > * + * { margin-top: 8px; }
+/* Simon (2026-12-14): every line of the screen changed in place, as on the Service menu tab's screen */
+.pm-zone { position: absolute; z-index: 2; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-end; }
+.pm-zone .sm-pencil { margin-right: .8cqw; font-size: 2.2cqw; }
+.pm-zone.pm-zone-on { justify-content: center; }
+.pm-zone .pm-edit-wrap { width: 100%; }
+.pm-zone .pm-edit-wrap .sm-input { text-align: center; font-size: 3cqw; }
+.pm-l-help.sm-editable, .pm-l-path.sm-editable { cursor: text; }

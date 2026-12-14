@@ -67,3 +67,55 @@ def test_the_screen_is_the_games_own_start_menu():
     url = SS.picture(project, "PRACTICE", "FLIPPER TRAINING", "USE FLIPPERS TO CHANGE / ACTION TO OPEN", "30")
     assert url and url.startswith("data:image/jpeg;base64,")
     assert SS.picture("", "X") is None
+
+
+def test_pads_own_words_go_on_the_card():
+    """Simon (2026-12-14: "this is all editable in the service menu preview"): PAD's own words on the start menu, the
+    owner's written as word lines the runtime reads (pw_words)"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    o = P.clean_options({"words": {"group": "training", "back": "BACK", "help_entry": "flip | it", "nope": "x"}})
+    assert o["words"] == {"group": "TRAINING", "help_entry": "FLIP   IT"}
+    lines = P.arrange("gfx x\n", P.clean(P.EXAMPLE), opts=o).splitlines()
+    assert "word group|TRAINING" in lines and "word help_entry|FLIP   IT" in lines
+    assert not [ln for ln in lines if ln.startswith("word back")]
+    assert P.list_help(o)["entry"] == "FLIP   IT"               # the owner's help line is the whole line
+    assert P.list_help(o)["folder"].endswith("HOLD BOTH FLIPPERS: BACK")
+    s = P.screen(None, o)
+    assert s["group"] == "TRAINING" and s["back"] == "BACK" and s["hints"]["open"].endswith("ACTION TO OPEN")
+
+
+def test_the_runtime_reads_the_word_lines():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    assert 'str_starts(p, "word ")' in src and "pw_line(p + 5)" in src
+    for k, pad, _n in P.WORDS:
+        assert '"%s"' % k in src                                    # pw_keys
+        assert pad in src                                           # PAD's own words stay the default
+    assert 'pw_word(PW_GROUP, "PRACTICE")' in src
+
+
+def test_a_game_line_changed_on_the_screen_is_the_text_tabs(tmp_path):
+    from pinball_decryptor.core import text_manifest
+    from pinball_decryptor.webui.tabs import attractmenu as AMt
+    text_manifest.save(str(tmp_path), [
+        {"path": "/godzilla_le/game", "original": "STANDARD", "replacement": "", "budget": 96, "grow": True},
+        {"path": "/a/scene.radium", "original": "STANDARD", "replacement": ""},
+        {"path": "/godzilla_le/game", "original": "NORMAL PLAY", "replacement": "", "budget": 96, "grow": True}])
+
+    class Win:
+        def service(self, ns):
+            return None
+
+    tab = AMt.AttractMenuTab.__new__(AMt.AttractMenuTab)
+    tab.window = Win()
+    tab._project = lambda: str(tmp_path)
+    tab.publish = lambda: None
+    tab.toast = lambda *a, **k: None
+    assert tab._game_text(str(tmp_path))["STANDARD"] == {"now": "STANDARD", "most": 96}
+    assert tab.set_game_text("STANDARD", "normal") is True
+    assert text_manifest.changed(str(tmp_path)) == {"/godzilla_le/game": [("STANDARD", "NORMAL")],
+                                                    "/a/scene.radium": [("STANDARD", "NORMAL")]}
+    assert tab.set_game_text("STANDARD", "X" * 97) is False                  # past the Text tab's budget
+    assert tab.set_game_text("STANDARD", "") is True and not text_manifest.changed(str(tmp_path))
+    assert tab.set_game_text("NOT A LINE", "x") is False

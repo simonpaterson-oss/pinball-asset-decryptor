@@ -207,7 +207,7 @@ def test_the_lists_words_are_the_pages():
         for kind in ("entry", "folder", "hold", "back"):
             assert ('"%s"' % help_[kind][:len(help_[kind]) - len(hold)]) in body
     assert PMn.list_help({})["folder"] == "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY   HOLD BOTH FLIPPERS: BACK"
-    assert 'nm[m] = "BACK";' in src and PMn.screen("")["back"] == "BACK"
+    assert 'nm[m] = pw_word(PW_BACK, "BACK");' in src and PMn.screen("")["back"] == "BACK"
 
 def test_start_always_starts_a_game():
     src = _rt()

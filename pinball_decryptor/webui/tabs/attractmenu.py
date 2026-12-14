@@ -9,6 +9,8 @@ the menu style, the controls, the List's size, colours and help lines (plugins/s
 were on two Play options pages; their reading and saving stay the Play options service's (the project and the Modes
 service are its), this tab shows them and asks it to save."""
 
+import os
+
 from .base import TabService, rpc
 
 
@@ -21,7 +23,7 @@ class AttractMenuTab(TabService):
 
     def __init__(self, window):
         super().__init__(window)
-        self.set(project="", practice={}, startmenu={},
+        self.set(project="", practice={}, startmenu={}, game_text={},
                  none_why="Open or extract a Stern Spike 2 card project first (Extract tab): the menu is the project's.")
 
     def _po(self):
@@ -38,9 +40,10 @@ class AttractMenuTab(TabService):
         po = self._po()
         project = self._project()
         if po is None or not project:
-            self.set(project="", practice={}, startmenu={})
+            self.set(project="", practice={}, startmenu={}, game_text={})
             return
-        self.set(project=project, practice=po._practice(project), startmenu=po._start_menu(project))
+        self.set(project=project, practice=po._practice(project), startmenu=po._start_menu(project),
+                 game_text=self._game_text(project))
 
     def _after(self, ok):
         self.publish()
@@ -78,6 +81,69 @@ class AttractMenuTab(TabService):
         po = self._po()
         return self._after(bool(po is not None and po.set_practice_tree(tree)))
 
+    # ---- Simon (2026-12-14: "this is all editable in the service menu preview"): the game's own lines on its start
+    # menu (CHOOSE YOUR MODE OF PLAY, STANDARD, NORMAL PLAY, the hint ...) are the Text tab's rows: a change made on the
+    # screen is that tab's replacement, for every row with those words, as the Text tab's own Apply does
+    GAME_LINES = ("CHOOSE YOUR MODE OF PLAY", "STANDARD", "COMPETITION", "CHALLENGE", "NORMAL PLAY",
+                  "ALL RANDOMNESS REMOVED", "USE FLIPPERS TO CHANGE / START TO SELECT")
+
+    def _text_rows(self, project):
+        """The Text tab's rows for *project* (its own list when it has this project's open, so its next save keeps
+        ours), and that tab when it is the one holding them."""
+        from ...core import text_manifest
+        tt = self.window.service("text")
+        try:
+            if tt is not None and tt._text_rows and os.path.normcase(os.path.abspath(tt._text_scan_dir or "")) \
+                    == os.path.normcase(os.path.abspath(project)):
+                return tt._text_rows, tt
+        except Exception:                                   # noqa: BLE001 - its list unreadable: the file's
+            pass
+        return text_manifest.load(project), None
+
+    def _game_text(self, project):
+        """``{original: {"now": the words shown, "most": the most characters}}`` for :data:`GAME_LINES` the Text tab has
+        rows for."""
+        from .. import text_rules as R
+        rows, _tt = self._text_rows(project)
+        out = {}
+        for line in self.GAME_LINES:
+            mine = [r for r in rows if r.get("original") == line and not R.row_part(r)]
+            if not mine:
+                continue
+            rep = next((r.get("replacement") for r in mine if r.get("replacement")), "")
+            out[line] = {"now": rep or line, "most": max(1, min(R.row_budget(r) for r in mine))}
+        return out
+
+    @rpc
+    def set_game_text(self, original, new):
+        """One of the game's own start-menu lines changed on the screen: the Text tab's replacement for every row with
+        those words (blank or the same words: back to the game's)."""
+        import os as _os
+        from .. import text_rules as R
+        from ...core import text_manifest
+        project = self._project()
+        if not project or original not in self.GAME_LINES:
+            return False
+        new = " ".join(str(new or "").split()).upper()
+        eff = "" if not new or new == original else new
+        rows, tt = self._text_rows(project)
+        mine = [r for r in rows if r.get("original") == original and not R.row_part(r)]
+        if not mine:
+            self.toast("The Text tab has no row for \"%s\" in this project." % original, "error")
+            return False
+        too = [r for r in mine if eff and R.row_len(r, eff) > R.row_budget(r)]
+        if too:
+            self.toast(R.too_long_message(too[0], eff), "error")
+            return False
+        if tt is not None:
+            tt._set_replacements([(r, eff) for r in mine])
+        else:
+            for r in mine:
+                r["replacement"] = eff
+            text_manifest.save(project, rows)
+        self.publish()
+        return True
+
     # ---- Simon (2026-12-14: "The preview doesn't really look like it does on the table"): the game's own start menu,
     # drawn by PAD with the words the machine shows at this step (plugins/stern/start_screen.py)
     @rpc
@@ -90,7 +156,7 @@ class AttractMenuTab(TabService):
         from ...plugins.stern import start_screen as SS
         return SS.picture(project, entry=str(words.get("entry") or ""), sub=str(words.get("sub") or ""),
                           hint=str(words.get("hint") or ""), count=str(words.get("count") or ""),
-                          dim=bool(words.get("dim")))
+                          dim=bool(words.get("dim")), title=str(words.get("title") or ""))
 
     # ---- Simon (2026-12-14: "we MUST be as consistent as possible across as many areas as possible"): the Service menu
     # tab's Save layout / Load layout / Clear, for this menu

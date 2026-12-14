@@ -91,12 +91,12 @@ def _backdrop(project, key, size):
     return img
 
 
-def picture(project, entry="", sub="", hint="", count="", dim=False):
+def picture(project, entry="", sub="", hint="", count="", dim=False, title=""):
     """The start menu as the game draws it with these words, a JPEG data URL; None when PAD can't draw this game's.
     *dim*: the List style's screen, its own words blank and the picture dimmed behind the panel."""
     if not project:
         return None
-    words = (entry, sub, hint, count, bool(dim))
+    words = (entry, sub, hint, count, bool(dim), title)
     with _lock:
         if (project, words) in _shots:
             return _shots[(project, words)]
@@ -114,7 +114,9 @@ def picture(project, entry="", sub="", hint="", count="", dim=False):
         for d in LT.without_stand_ins(ev.draw_list(man, frame)):
             d = dict(d)
             t = d.get("text")
-            if t == ENTRY:
+            if t == TITLE and title:
+                d["text"] = title
+            elif t == ENTRY:
                 d["text"] = "" if dim else entry
             elif t == SUB:
                 d["text"] = "" if dim else sub

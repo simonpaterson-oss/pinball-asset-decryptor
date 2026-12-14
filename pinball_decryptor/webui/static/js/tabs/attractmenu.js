@@ -44,7 +44,7 @@ export default function AttractMenuTab() {
       ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}
       ${!m.practice ? html`<${Note} kind="warn">PRACTICE needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the menu.
         <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
-      ${m.tree ? html`<${PracticeMap} m=${{ ...m, countdown: (a.startmenu || {}).count || (a.startmenu || {}).game_count || 10 }} />` : null}
+      ${m.tree ? html`<${PracticeMap} m=${{ ...m, countdown: (a.startmenu || {}).count || (a.startmenu || {}).game_count || 10, game_text: a.game_text || {} }} />` : null}
     </div>`}
   </div>`;
 }

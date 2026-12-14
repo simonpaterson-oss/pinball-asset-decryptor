@@ -102,7 +102,7 @@ def test_the_frame_walks_the_folder_and_action_on_it_opens_it():
     # Simon (2026-12-14): the steps go round (a BACK step last in two styles); BACK climbs one level
     assert "else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);" in frame
     assert "frame_path[cut] = 0;" in frame                                     # BACK: one level up
-    assert "name = back_row ? \"BACK\" : item >= 0 ? own_challenge[own[item]].name" in frame   # (List: its BACK row)
+    assert "name = back_row ? pw_word(PW_BACK, \"BACK\") : item >= 0 ? own_challenge[own[item]].name" in frame   # (List: its BACK row)
     assert "own_pending = back_row || item < 0 || frame_shows_hold ? -1 : own[item];" in frame   # a folder picks no mode
     assert "frame_folder = -1;                                   /* PAD-1715: off the entry" in frame
     assert "|| frame_resay ||" in frame                                           # the first mode of a new-opened folder said

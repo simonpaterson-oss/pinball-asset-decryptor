@@ -81,6 +81,27 @@ COLORS = (("panel", "#10141e", "Panel"), ("strip", "#1c2233", "Heading and foote
 COLOR_KEYS = tuple(k for k, _d, _w in COLORS)
 #: the List's rows and the folder ``top`` ``one`` puts every folder in (its name is never shown on the list)
 LIST_ROWS = 10
+
+#: Simon (2026-12-14: "this is all editable in the service menu preview"): the start menu's words PAD writes, each
+#: ``(key, PAD's words, most characters)``, the owner's kept in the options' ``words`` and written as ``word
+#: <key>|<text>`` lines (pad_mode_runtime.c pw_words). A help line of the owner's is the whole line (PAD's adds the
+#: hold's words to its own).
+WORDS = (("group", "PRACTICE", 16), ("back", "BACK", 16),
+         ("hint_open", "USE FLIPPERS TO CHANGE / ACTION TO OPEN", 40),
+         ("hint_back", "USE FLIPPERS TO CHANGE / ACTION TO GO BACK", 42),
+         ("hint_hold", "USE FLIPPERS TO CHANGE / NOT SET UP YET", 40),
+         ("help_entry", "FLIPPERS: UP / DOWN   START: PLAY", 60),
+         ("help_folder", "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY", 60),
+         ("help_hold", "FLIPPERS: UP / DOWN   NOT SET UP YET", 60),
+         ("help_back", "FLIPPERS: UP / DOWN   ACTION: BACK", 60))
+WORD_KEYS = tuple(k for k, _w, _n in WORDS)
+
+
+def word_of(text, most):
+    """The owner's words for the screen: capitals, printable, one space between words kept as typed (the help lines
+    space their parts), no |, at most *most* characters."""
+    text = "".join(c if 32 <= ord(c) < 127 and c != "|" else " " for c in str(text or "")).upper()
+    return text.strip()[:most]
 ROOT_NAME = "PRACTICE MENU"
 
 
@@ -175,7 +196,12 @@ def clean_options(raw):
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
-           "colors": {}}
+           "colors": {}, "words": {}}
+    words = raw.get("words") if isinstance(raw.get("words"), dict) else {}
+    for k, pad, most in WORDS:
+        w = word_of(words.get(k), most)
+        if w and w != pad:
+            out["words"][k] = w
     out["rows"] = min(out["rows"], rows_fit(out["text"]))  # larger text: fewer rows fit
     cols = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
     for k, default, _w in COLORS:
@@ -230,7 +256,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text")}))
+                                                                                 "width", "rows", "text", "words")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     staged_changes.save(project, data)
@@ -288,6 +314,9 @@ def arrange(text, tree, start=None, log=None, opts=None):
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
+    for k in WORD_KEYS:                                 # Simon (2026-12-14): the owner's words for the menu
+        if k in opts["words"]:
+            out.append("word %s|%s" % (k, opts["words"][k]))
     for k in COLOR_KEYS:                                # ... and colours
         if k in opts["colors"]:
             out.append("color %s %s" % (k, opts["colors"][k][1:]))
@@ -416,19 +445,24 @@ SPIKE2_SCREEN = {
 
 def list_help(opts=None):
     """The List's button help for each kind of row, as pad_mode_runtime.c flist_help writes it for *opts*' hold."""
+    o = clean_options(opts)
     hold = {"both": "   HOLD BOTH FLIPPERS: BACK", "left": "   HOLD LEFT FLIPPER: BACK",
-            "right": "   HOLD RIGHT FLIPPER: BACK", "none": ""}[clean_options(opts)["hold"]]
-    return {"entry": "FLIPPERS: UP / DOWN   START: PLAY" + hold,
-            "folder": "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY" + hold,
-            "hold": "FLIPPERS: UP / DOWN   NOT SET UP YET" + hold,
-            "back": "FLIPPERS: UP / DOWN   ACTION: BACK" + hold}
+            "right": "   HOLD RIGHT FLIPPER: BACK", "none": ""}[o["hold"]]
+    pad = {k: w for k, w, _n in WORDS}
+    return {kind: o["words"].get("help_" + kind) or pad["help_" + kind] + hold
+            for kind in ("entry", "folder", "hold", "back")}
 
 
 def screen(project=None, opts=None):
     """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own), its
     List's help and colours as *opts* set them."""
     o = clean_options(opts)
+    pad = {k: w for k, w, _n in WORDS}
+    word = lambda k: o["words"].get(k) or pad[k]              # noqa: E731
     return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o), rows=o["rows"], width=o["width"],
+                group=word("group"), back=word("back"),
+                hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold")},
+                words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],
                 text=o["text"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})
 
