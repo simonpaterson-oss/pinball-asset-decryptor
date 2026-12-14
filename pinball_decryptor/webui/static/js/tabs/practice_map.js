@@ -591,17 +591,25 @@ export function PracticeMap({ m }) {
   // ---- where everything sits: the start menu's own entries, then PRACTICE in the machine's order, each folder centred
   // on what it holds; a column for each level of folders, the entries on the right
   const widest = (xs, min, chrome) => Math.max(min, ...xs.map((x) => nameWidth(x) + chrome));
+  // Simon (2026-12-14: "Practice is another variable named folder field. You need to expose all the menu even if it
+  // can't be edited"): PRACTICE is a box of its own (column 1, its name the owner's word for it), the folders hang from
+  // it (a folder at depth d sits in column d + 1), and the game's own entries hang from the start menu
+  const scr = m.screen || {};
+  const words = (m.options || {}).words || {};
+  const group = scr.group || "PRACTICE";
   const deepest = Math.max(1, ...folders.map(depthOf));
-  const colW = [0], colX = [0];
+  const colW = [0, widest([group], MAP.sW, 70)], colX = [0, MAP.fX];
   for (let d = 1; d <= deepest; d++) {
-    colW[d] = widest(folders.filter((f) => depthOf(f) === d).map((f) => (d === 1 ? "PRACTICE " : "") + f.name), d === 1 ? MAP.fW : MAP.sW, FOLDER_CHROME);
-    colX[d] = d === 1 ? MAP.fX : colX[d - 1] + colW[d - 1] + COL_GAP;
+    colW[d + 1] = widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME);
+    colX[d + 1] = colX[d] + colW[d] + COL_GAP;
   }
-  const tileX = colX[deepest] + colW[deepest] + COL_GAP;
+  const colOf = (n) => depthOf(n) + 1;
+  const tileX = colX[deepest + 1] + colW[deepest + 1] + COL_GAP;
   const tiles = [], nodes = [], lines = [];
   let y = 0;
-  own.forEach((n) => { tiles.push({ id: "own:" + n, own: n, y, parent: null }); y += MAP.row; });
+  own.forEach((n) => { tiles.push({ id: "own:" + n, own: n, y, parent: "start" }); y += MAP.row; });
   if (own.length) y += MAP.groupGap;
+  const pracTop = y;
   const putList = (list, parent, colour) => {
     for (const n of list) {
       if (OPENS[n.kind]) {
@@ -617,28 +625,35 @@ export function PracticeMap({ m }) {
     }
   };
   putList(tree, null, null);
+  if (y === pracTop) y += MAP.row;
+  // near the top of its part of the map (as Machine Settings on the Service menu map), whatever its folders hold
+  const pracY = Math.min(pracTop + (y - pracTop - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, pracTop + 140);
   const H = Math.max(y, 90);
   // each entry's box as wide as the longest name in the column needs (as on the Service menu map)
-  const tW = widest(tiles.map((t) => t.own || (t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
+  const tW = widest(tiles.map((t) => (t.own ? `${t.own}  ${(scr.own_sub || {})[t.own] || ""}` : t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
-  const rootY = Math.max(0, Math.min(H / 2 - 40, 205));     // near the top, as Machine Settings is on the Service menu tab
+  const rootY = Math.max(0, Math.min(H / 2 - 40, pracY - 30));   // beside its own entries and PRACTICE
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
-  const outOf = (parent) => (parent ? [colX[depthOf(parent)] + colW[depthOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2] : [MAP.rootW, rootY + 40]);
-  for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[depthOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
-  for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
+  const outOf = (parent) => (parent === "start" ? [MAP.rootW, rootY + 40]
+    : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
+    : [colX[1] + colW[1], pracY + MAP.pageH / 2]);                       // the top level hangs from PRACTICE
+  lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
+  for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[colOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
+  for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent && t.parent !== "start" ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
   // the hovered box's line and the lines up to the start menu, and for a folder the lines to all it holds
   const hotLines = new Set();
   if (hot && !drag) {
     const up = (n) => { for (let p = n; p; p = (find(tree, p) || {}).parent) hotLines.add("w" + fullOf(p)); };
     if (hot === "root") lines.forEach((l) => hotLines.add(l.key));
+    else if (hot === "prac") lines.forEach((l) => { if (l.parent !== "start" || l.key === "wprac") hotLines.add(l.key); });
     else {
       const h = hot.node;
       const line = lines.find((l) => l.node === h);
       if (line) hotLines.add(line.key);
       const par = (find(tree, h) || {}).parent;
       if (par) up(par);
-      if (OPENS[h.kind]) lines.forEach((l) => { if (l.parent && (l.parent === h || within(h, l.parent))) hotLines.add(l.key); });
+      if (OPENS[h.kind]) lines.forEach((l) => { if (l.parent && l.parent !== "start" && (l.parent === h || within(h, l.parent))) hotLines.add(l.key); });
     }
   }
   const hoverOn = (what) => ({
@@ -739,7 +754,7 @@ export function PracticeMap({ m }) {
       const d = y < by ? by - y : y > by + bh ? y - by - bh : 0;
       if (!best || d < best.d) best = { to: node, how: y < by + bh / 2 ? "before" : "after", d, inBox: d === 0 };
     };
-    for (const q of nodes) look(q.node, colX[depthOf(q.node)], q.y, colW[depthOf(q.node)], MAP.pageH);
+    for (const q of nodes) look(q.node, colX[colOf(q.node)], q.y, colW[colOf(q.node)], MAP.pageH);
     for (const t of tiles) if (t.node) look(t.node, tileX, t.y, tW, MAP.tileH);
     return best && !best.inBox ? best : null;
   };
@@ -748,7 +763,7 @@ export function PracticeMap({ m }) {
     let best = null;
     for (const q of nodes) {
       const d = depthOf(q.node);
-      if (x < colX[d] || y < q.top - MAP.row / 2 || y >= q.bottom + MAP.row / 2) continue;
+      if (x < colX[d + 1] || y < q.top - MAP.row / 2 || y >= q.bottom + MAP.row / 2) continue;
       if (FILLED[q.node.kind] || (mine && (mine === q.node || within(mine, q.node)))) continue;
       if (!best || d > depthOf(best)) best = q.node;
     }
@@ -761,19 +776,19 @@ export function PracticeMap({ m }) {
     if (!drag || !over) return null;
     const to = over.to;
     let x, y, name;
-    if (to === "root") { x = 0; y = rootY - 30; }
+    if (to === "root") { x = colX[1]; y = pracY - 30; }
     else {
       const q = nodeAt.get(to);
       const t = q ? null : tiles.find((tt) => tt.node === to);
       if (!q && !t) return null;
-      x = q ? colX[depthOf(to)] : tileX;
+      x = q ? colX[colOf(to)] : tileX;
       y = (q ? q.y : t.y) + (over.how === "after" ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
       name = to.name;
     }
     const why = over.bad ? whyNot(to, over.how) : "";
-    const text = why || (to === "root" ? "At the end of PRACTICE"
+    const text = why || (to === "root" ? `At the end of ${group}`
       : over.how === "inside" ? `Inside ${name}`
-      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", at the top level of PRACTICE" : ""}`);
+      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? `, straight under ${group}` : ""}`);
     const end = to !== "root" && !nodeAt.get(to);         // an entry's label ends at the box's right edge
     return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + tW : x) + "px", top: Math.max(0, y) + "px" }}>
       ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
@@ -842,22 +857,30 @@ export function PracticeMap({ m }) {
           </svg>
           ${dropTag()}
           <div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
-              title="The start menu: both flipper buttons in attract. Folders dropped here go at the end of PRACTICE."
+              title=${`The start menu: both flipper buttons in attract. Its own entries are the game's; ${group} is PAD's. Folders dropped here go at the end of ${group}.`}
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             <b>Start menu</b>
-            <span class="small">${own.length} entries + PRACTICE</span>
+            <span class="small">${own.length} entries + ${group}</span>
             <span class="small muted mm-path">Both flippers in attract</span>
           </div>
+          <div class=${cx("mm-node mm-page pm-prac", ring("root"))} style=${{ left: colX[1] + "px", top: pracY + "px", width: colW[1] + "px", "--pc": "#e8862a" }}
+              title=${`PAD's entries on the start menu, under the word ${group}. Click the name to change the word. It can't be moved or removed. Drop a folder here to put it at the end.`}
+              onClick=${() => { setNav({ folders: [], i: own.length }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("prac")}>
+            <${FolderIcon} />
+            <${MapName} value=${group} placeholder=${group} max=${16} editing=${edit === "prac"}
+              onEdit=${(on) => setEdit(on ? "prac" : null)}
+              onSave=${(v) => call("attractmenu.set_practice_options", { words: { ...words, group: v } })} />
+            <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span>
+          </div>
           ${nodes.map((q) => {
-            const n = q.node, d = depthOf(n), bad = problems[fullOf(n)];
+            const n = q.node, d = depthOf(n), col = colOf(n), bad = problems[fullOf(n)];
             const count = kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length;
             return html`<div key=${"p" + fullOf(n)} draggable=${edit !== n}
                 class=${cx("mm-node mm-page", d > 1 && "mm-sub", ring(n), flash === n && "flash", isSel(n) && "pm-picked", bad && "pm-bad", !listed(n, m) && "pm-unlisted")}
-                style=${{ left: colX[d] + "px", top: q.y + "px", width: colW[d] + "px", "--pc": q.c }}
+                style=${{ left: colX[col] + "px", top: q.y + "px", width: colW[col] + "px", "--pc": q.c }}
                 title=${bad || (!listed(n, m) ? "Not shown on the machine: there is nothing in it." : KIND_TIP[n.kind])}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <${FolderIcon} />
-              ${d === 1 ? html`<span class="small muted">PRACTICE</span>` : null}
               ${nameEl(n)}
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
@@ -866,8 +889,14 @@ export function PracticeMap({ m }) {
           })}
           ${tiles.map((t) => {
             const style = { left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
-            if (t.own) return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "default" }} title="The game's own entry. PAD leaves it as it is.">
-              <${Icon} name="lock" /><span class="mm-name">${t.own}</span></div>`;
+            if (t.own) {
+              const gt = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
+              const sub = (scr.own_sub || {})[t.own];
+              return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "pointer" }}
+                  title=${`The game's own entry${sub ? ` (${gt(sub)} under it)` : ""}. Its place on the menu is the game's. Its words can be changed on the screen below.`}
+                  onClick=${() => { setNav({ folders: [], i: own.indexOf(t.own) }); setSel(null); jumpTo(".pm-hero"); }}>
+                <${Icon} name="lock" /><span class="mm-name">${gt(t.own)}</span>${sub ? html`<span class="small muted pm-own-sub">${gt(sub)}</span>` : null}</div>`;
+            }
             if (t.gen) {
               const g = t.gen;
               return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging")} style=${style}

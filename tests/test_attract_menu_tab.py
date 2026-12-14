@@ -151,3 +151,13 @@ def test_the_map_has_a_not_used_panel():
     assert "<b>Not used</b>" in js and 'target("unused")' in js and "toUnused" in js
     assert 'grab({ kind: "gen", g })' in js                     # a single game mode can go there
     assert 'call("attractmenu.set_practice_tree", next, u)' in js
+
+
+def test_practice_is_a_box_of_its_own_on_the_map():
+    """Simon (2026-12-14: "Practice is another variable named folder field. You need to expose all the menu"): the map
+    draws PRACTICE as a box between the start menu and the folders, named by the owner's word, and each of the game's
+    own entries with the line under it"""
+    js = _js("practice_map.js")
+    assert "pm-prac" in js and 'words: { ...words, group: v }' in js
+    assert "PRACTICE</span>" not in js                          # no longer a word in front of each folder
+    assert "pm-own-sub" in js
