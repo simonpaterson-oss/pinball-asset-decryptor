@@ -663,7 +663,9 @@ export function PracticeMap({ m }) {
       const bad = !!whyNot(to, how);
       if (!over || over.to !== to || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
     },
-    onDragLeave: () => setOver(null),
+    // Simon (2026-12-14: "there is a small amount of flicker"): crossing the box's own name or icon is no leaving
+    // the map itself clears it when the pointer leaves the map (between two boxes the map sets the next one at once)
+    onDragLeave: (e) => { if (!e.relatedTarget || !(e.relatedTarget.closest && e.relatedTarget.closest(".pm-board .mm"))) setOver(null); },
     onDrop: (e) => { e.preventDefault(); e.stopPropagation(); if (drag) drop(to, to === "root" ? "inside" : howAt(e, to)); setDrag(null); setOver(null); },
   });
   const ring = (to) => {
@@ -676,6 +678,20 @@ export function PracticeMap({ m }) {
   // Simon (2026-12-14: "if I drag "add a folder" to a folder in the tree it places it as a root folder"): let go on the
   // map's empty space, it goes into the branch under the pointer - the deepest folder to the left of the pointer whose
   // part of the map (it and all it holds) the pointer is beside - else at the end of PRACTICE
+  // ... and a box's top and bottom zones reach NEAR px past its border, so the gap between two boxes is one box's or
+  // the other's, never a dead strip where the target jumps away and back
+  const NEAR = 10;
+  const nearBox = (x, y) => {
+    let best = null;
+    const look = (node, bx, by, bw, bh) => {
+      if (x < bx || x > bx + bw || y < by - NEAR || y > by + bh + NEAR) return;
+      const d = y < by ? by - y : y > by + bh ? y - by - bh : 0;
+      if (!best || d < best.d) best = { to: node, how: y < by + bh / 2 ? "before" : "after", d, inBox: d === 0 };
+    };
+    for (const q of nodes) look(q.node, colX[depthOf(q.node)], q.y, colW[depthOf(q.node)], MAP.pageH);
+    for (const t of tiles) if (t.node) look(t.node, tileX, t.y, MAP.tW, MAP.tileH);
+    return best && !best.inBox ? best : null;
+  };
   const spaceAt = (x, y) => {
     const mine = drag && drag.kind === "node" ? drag.node : null;
     let best = null;
@@ -746,17 +762,24 @@ export function PracticeMap({ m }) {
       <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
       <div class="mm-wrap">
         <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
+            onDragLeave=${(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
             onDragOver=${(e) => {
               if (!drag) return;
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
-              const to = spaceAt(e.clientX - r.left, e.clientY - r.top);
-              const bad = !!whyNot(to, "inside");
-              if (!over || over.to !== to || over.how !== "inside" || over.bad !== bad) setOver({ to, how: "inside", bad });
+              const near = nearBox(e.clientX - r.left, e.clientY - r.top);
+              const to = near ? near.to : spaceAt(e.clientX - r.left, e.clientY - r.top);
+              const how = near ? near.how : "inside";
+              const bad = !!whyNot(to, how);
+              if (!over || over.to !== to || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
             }}
             onDrop=${(e) => {
               e.preventDefault();
-              if (drag) { const r = e.currentTarget.getBoundingClientRect(); drop(spaceAt(e.clientX - r.left, e.clientY - r.top), "inside"); }
+              if (drag) {
+                const r = e.currentTarget.getBoundingClientRect();
+                const near = nearBox(e.clientX - r.left, e.clientY - r.top);
+                if (near) drop(near.to, near.how); else drop(spaceAt(e.clientX - r.left, e.clientY - r.top), "inside");
+              }
               setDrag(null); setOver(null);
             }}>
           <svg class="mm-wires" width=${W} height=${H} aria-hidden="true">
