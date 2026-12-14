@@ -563,7 +563,7 @@ export function PracticeMap({ m }) {
           kids.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row; });
         } else putList(n.items || [], n, c);
         if (y === top) y += MAP.row;
-        nodes.push({ node: n, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, parent, c });
+        nodes.push({ node: n, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, parent, c, top, bottom: y });
         if (!parent) y += MAP.groupGap / 2;
       } else { tiles.push({ id: fullOf(n), node: n, y, parent, c: colour }); y += MAP.row; }
     }
@@ -673,6 +673,20 @@ export function PracticeMap({ m }) {
     if (over && over.to === to) return over.bad ? "deny-over" : over.how === "before" ? "over-before" : over.how === "after" ? "over-after" : "over";
     return !whyNot(to, "inside") || (to !== "root" && !whyNot(to, "before")) ? "can" : "full";
   };
+  // Simon (2026-12-14: "if I drag "add a folder" to a folder in the tree it places it as a root folder"): let go on the
+  // map's empty space, it goes into the branch under the pointer - the deepest folder to the left of the pointer whose
+  // part of the map (it and all it holds) the pointer is beside - else at the end of PRACTICE
+  const spaceAt = (x, y) => {
+    const mine = drag && drag.kind === "node" ? drag.node : null;
+    let best = null;
+    for (const q of nodes) {
+      const d = depthOf(q.node);
+      if (x < colX[d] || y < q.top - MAP.row / 2 || y >= q.bottom + MAP.row / 2) continue;
+      if (FILLED[q.node.kind] || (mine && (mine === q.node || within(mine, q.node)))) continue;
+      if (!best || d > depthOf(best)) best = q.node;
+    }
+    return best || "root";
+  };
   const grab = (what) => ({
     onDragStart: (e) => { e.dataTransfer.setData("text/plain", "x"); setDrag(what); },
     onDragEnd: () => { setDrag(null); setOver(null); },
@@ -709,8 +723,19 @@ export function PracticeMap({ m }) {
       <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
       <div class="mm-wrap">
         <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
-            onDragOver=${(e) => { if (drag) e.preventDefault(); }}
-            onDrop=${(e) => { e.preventDefault(); if (drag) drop("root", "inside"); setDrag(null); setOver(null); }}>
+            onDragOver=${(e) => {
+              if (!drag) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              const to = spaceAt(e.clientX - r.left, e.clientY - r.top);
+              const bad = !!whyNot(to, "inside");
+              if (!over || over.to !== to || over.how !== "inside" || over.bad !== bad) setOver({ to, how: "inside", bad });
+            }}
+            onDrop=${(e) => {
+              e.preventDefault();
+              if (drag) { const r = e.currentTarget.getBoundingClientRect(); drop(spaceAt(e.clientX - r.left, e.clientY - r.top), "inside"); }
+              setDrag(null); setOver(null);
+            }}>
           <svg class="mm-wires" width=${W} height=${H} aria-hidden="true">
             ${lines.map((l) => wire(l, hotLines.size && !hotLines.has(l.key) ? "dim" : ""))}
           </svg>
