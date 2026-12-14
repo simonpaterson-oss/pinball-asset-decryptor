@@ -158,7 +158,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
-    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel">
+    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw`}>
       <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
@@ -244,6 +244,17 @@ function StyleBar({ m }) {
         title="How long the flipper button or buttons are held to go back."
         onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
         ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
+      </select></div>
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List size</span>
+      <select class="pm-sel" value=${String(opts.width || 75)} disabled=${off} title=${off ? why : "How wide the list is, in percent of the screen's width."}
+        onChange=${(e) => set("width", Number(e.currentTarget.value))}>
+        ${(m.widths || [75]).map((w) => html`<option value=${String(w)}>${w}% wide</option>`)}
+      </select>
+      <select class="pm-sel" value=${String(opts.rows || 10)} disabled=${off}
+        title=${off ? why : `How many rows show at once. A longer list scrolls. ${(m.rows_range || [3, 11])[1]} rows fill the screen's height.`}
+        onChange=${(e) => set("rows", Number(e.currentTarget.value))}>
+        ${Array.from({ length: ((m.rows_range || [3, 11])[1] - (m.rows_range || [3, 11])[0]) + 1 }, (_, k) => (m.rows_range || [3, 11])[0] + k)
+          .map((r) => html`<option value=${String(r)}>${r} rows</option>`)}
       </select></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colours</span>
       <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>

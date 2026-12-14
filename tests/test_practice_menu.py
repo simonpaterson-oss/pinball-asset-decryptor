@@ -336,3 +336,17 @@ def test_the_controls_never_leave_the_menu_without_a_way_back(tmp_path):
     for k, d, _w in PMn.COLORS:                                   # the page's colours are the runtime's
         assert '"%s"' % k in names[:300]
         assert ("0x%su" % d[1:]) in src
+
+
+def test_the_lists_size():
+    """Simon (2026-12-14): "max being full width (100%) x and y ... let user choose list length with mins and max"."""
+    o = PMn.clean_options({})
+    assert (o["width"], o["rows"]) == (75, 10)                    # between the first panel (56%) and the full one
+    assert PMn.clean_options({"width": 30, "rows": 40}) == dict(o, width=75, rows=10)
+    got = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts={"style": "list", "width": 100, "rows": 11}).splitlines()
+    assert "list_width 100" in got and "list_rows 11" in got
+    assert "list_width" not in PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts={"style": "list"})
+    src = _rt()
+    assert "#define FLIST_ROWS_MAX 11" in src and PMn.ROWS_MAX == 11
+    assert 'str_starts(p, "list_width ")' in src and 'str_starts(p, "list_rows ")' in src
+    assert "static float flist_w = 1020.0f;" in src                # 75% of the 1360 glass

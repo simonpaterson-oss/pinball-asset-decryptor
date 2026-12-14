@@ -162,7 +162,8 @@ class PlayOptionsTab(TabService):
             return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
                     "options": opts, "root": PMn.ROOT_NAME,
                     "problems": PMn.problems(shown, opts), "screen": PMn.screen(project, opts),
-                    "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS),
+                    "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS), "widths": list(PMn.WIDTHS),
+                    "rows_range": [PMn.ROWS_MIN, PMn.ROWS_MAX],
                     "colors": [list(c) for c in PMn.COLORS],
                     "hold_none_why": PMn.why_not(opts, "hold", "none"),
                     "step_why": PMn.why_not(opts, "style", "step"),
@@ -193,7 +194,8 @@ class PlayOptionsTab(TabService):
         project = self._project()
         if not project or not isinstance(changes, dict):
             return False
-        changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors") if k in changes}
+        changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors", "width", "rows")
+                   if k in changes}
         if any(PMn.why_not(PMn.options(project), k, v) for k, v in changes.items() if k in ("style", "hold")):
             self.publish()
             return False

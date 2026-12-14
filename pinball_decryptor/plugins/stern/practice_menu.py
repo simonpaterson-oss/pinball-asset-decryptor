@@ -52,6 +52,12 @@ TOPS = ("steps", "one")
 #: the game hears Start in a way PAD can't keep from it - emulator, 2026-12-14). A menu always keeps a way back: Step
 #: through has no BACK step, so it can't drop the hold (:func:`clean_options` puts both flippers back)
 HOLDS = ("both", "left", "right", "none")
+#: Simon (2026-12-14: "expose this in PAD - max being full width (100%) x and y. Minimum - something appropriate. Also
+#: let user choose list length with mins and max"): the List's width in percent of the screen and its rows (11 rows and
+#: the help box fill the screen's height - pad_mode_runtime.c FLIST_ROWS_MAX)
+WIDTHS = tuple(range(50, 101, 5))
+WIDTH_DEFAULT = 75
+ROWS_MIN, ROWS_MAX = 3, 11
 HOLD_MS = (500, 1000, 1500, 2000, 2500, 3000)
 ACTION_ENTRY = ("play", "none")
 #: Simon (2026-12-14: "enable the modder to be able to choose colours for this in PAD"): the List's colours, the
@@ -140,6 +146,9 @@ def clean_options(raw):
            "hold": raw.get("hold") if raw.get("hold") in HOLDS else HOLDS[0],
            "hold_ms": raw.get("hold_ms") if raw.get("hold_ms") in HOLD_MS else 1000,
            "action": raw.get("action") if raw.get("action") in ACTION_ENTRY else ACTION_ENTRY[0],
+           "width": raw.get("width") if raw.get("width") in WIDTHS else WIDTH_DEFAULT,
+           "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
+           else LIST_ROWS,
            "colors": {}}
     cols = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
     for k, default, _w in COLORS:
@@ -193,7 +202,8 @@ def save_options(project, **changes):
     from ...core import staged_changes
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
-    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors")}))
+    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
+                                                                                 "width", "rows")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     staged_changes.save(project, data)
@@ -231,7 +241,8 @@ def arrange(text, tree, start=None, log=None, opts=None):
     tree = card_tree(tree, opts)
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
-                  "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ")
+                  "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
+                  "list_width ", "list_rows ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -244,6 +255,10 @@ def arrange(text, tree, start=None, log=None, opts=None):
         out.append("back_ms %d" % opts["hold_ms"])
     if opts["action"] == "none":
         out.append("action_entry none")
+    if opts["width"] != WIDTH_DEFAULT:
+        out.append("list_width %d" % opts["width"])
+    if opts["rows"] != LIST_ROWS:
+        out.append("list_rows %d" % opts["rows"])
     for k in COLOR_KEYS:                                # ... and colours
         if k in opts["colors"]:
             out.append("color %s %s" % (k, opts["colors"][k][1:]))
@@ -347,7 +362,7 @@ def screen(project=None, opts=None):
     """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own), its
     List's help and colours as *opts* set them."""
     o = clean_options(opts)
-    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o),
+    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o), rows=o["rows"], width=o["width"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})
 
 def game_modes(project):

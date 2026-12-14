@@ -18431,6 +18431,14 @@ static int frame_hinted;                    /* the hint line is the folder's (1)
  * one folder of their own (practice_menu.arrange), whose name the list's heading leaves out. A card without the font
  * set works as Step through */
 #define FLIST_ROWS 10                           /* Simon (2026-12-14): "Lets fit 10 items in the list" */
+/* Simon (2026-12-14: "expose this in PAD - max being full width (100%) x and y ... let user choose list length with
+ * mins and max"): modeselect.cfg `list_width <percent>` (50-100 of the glass, 75 when none) and `list_rows <n>` (3-11:
+ * 11 rows and the help box fill the glass's height) */
+#define FLIST_ROWS_MAX 11
+#if !PM_A64
+static float flist_w = 1020.0f;                 /* the panel's width on the 1360 glass */
+static int flist_rows = FLIST_ROWS;
+#endif
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
 static int flist_on, flist_up, flist_back, flist_root;
@@ -39774,6 +39782,16 @@ static void msel_arm(void)
                 if (!ok || fhold_need < 300ul || fhold_need > 5000ul) fhold_need = 1000ul;
             } else if (str_eq(p, "action_entry none")) {
                 fact_entry_none = 1;
+            } else if (str_starts(p, "list_width ")) {        /* Simon (2026-12-14): the List's width and length */
+                long v;
+                p += 11;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 50 && v <= 100) flist_w = 1360.0f * (float)v / 100.0f;
+            } else if (str_starts(p, "list_rows ")) {
+                long v;
+                p += 10;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 3 && v <= FLIST_ROWS_MAX) flist_rows = (int)v;
             } else if (str_starts(p, "color ")) {             /* Simon (2026-12-14): the List's colours */
                 flist_color_line(p + 6);
             } else if (str_eq(p, "style back")) {            /* Simon (2026-12-14): Step through with BACK */
@@ -40469,8 +40487,8 @@ static const char *flist_help(int kind)
  * with no icons. Simon (2026-12-14): "widen the window so black space all around is fairly even (just slightly more
  * left and right) ... enable the modder to be able to choose colours ... fit 10 items in the list": the panel spans
  * the glass with 60 px each side, its height from its rows (centred), and its colours are modeselect.cfg `color` lines */
-#define FLIST_X 60.0f                                    /* the panel, on the 1360 x 768 stage: as tall as its rows */
-#define FLIST_W 1240.0f
+#define FLIST_W flist_w                                  /* the panel, on the 1360 x 768 stage: as tall as its rows */
+#define FLIST_X ((1360.0f - flist_w) / 2.0f)
 #define FLIST_ROW_H 44.0f
 #define FLIST_HEAD_H 60.0f
 #define FLIST_FOOT_H 50.0f
@@ -40625,7 +40643,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     if (!flist_font()) return;
     current = &drawn_owner;
     flist_icons();                                           /* (the set is the drawing's own: looked up as it) */
-    rows = n < FLIST_ROWS ? n : FLIST_ROWS;
+    rows = n < flist_rows ? n : flist_rows;
     for (k = 0; helps && k < n; k++)
         if (helps[k] && helps[k][0]) any_help = 1;         /* the help box is there for the whole list, or not at all */
     {
