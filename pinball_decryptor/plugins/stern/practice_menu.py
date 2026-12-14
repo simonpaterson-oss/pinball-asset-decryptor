@@ -57,7 +57,18 @@ HOLDS = ("both", "left", "right", "none")
 #: the help box fill the screen's height - pad_mode_runtime.c FLIST_ROWS_MAX)
 WIDTHS = tuple(range(50, 101, 5))
 WIDTH_DEFAULT = 75
-ROWS_MIN, ROWS_MAX = 3, 11
+ROWS_MIN, ROWS_MAX = 3, 16
+#: Simon (2026-12-14: "Do you think we should let fonts scale? (within min/max amounts)" - "Yes, add text size"): the
+#: List's text size in percent; its rows grow with it, so fewer fit the screen (:func:`rows_fit`)
+TEXTS = (80, 90, 100, 110, 120, 130)
+
+
+def rows_fit(text=100):
+    """The most rows the List can show at text size *text* with its help box, as pad_mode_runtime.c flist_rows_fit
+    works it out: the screen's 768 less the heading, the arrows' room, the help box and the footer, in rows."""
+    t = text / 100.0
+    room = 768 - 60 * t - 54 * t - (76 * t + 8 * t) - 50 * t
+    return max(ROWS_MIN, min(ROWS_MAX, int(room / (44 * t))))
 HOLD_MS = (500, 1000, 1500, 2000, 2500, 3000)
 ACTION_ENTRY = ("play", "none")
 #: Simon (2026-12-14: "enable the modder to be able to choose colours for this in PAD"): the List's colours, the
@@ -149,7 +160,9 @@ def clean_options(raw):
            "width": raw.get("width") if raw.get("width") in WIDTHS else WIDTH_DEFAULT,
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
+           "text": raw.get("text") if raw.get("text") in TEXTS else 100,
            "colors": {}}
+    out["rows"] = min(out["rows"], rows_fit(out["text"]))  # larger text: fewer rows fit
     cols = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
     for k, default, _w in COLORS:
         v = str(cols.get(k, "")).lower()
@@ -203,7 +216,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows")}))
+                                                                                 "width", "rows", "text")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     staged_changes.save(project, data)
@@ -242,7 +255,7 @@ def arrange(text, tree, start=None, log=None, opts=None):
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ")
+                  "list_width ", "list_rows ", "list_text ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -259,6 +272,8 @@ def arrange(text, tree, start=None, log=None, opts=None):
         out.append("list_width %d" % opts["width"])
     if opts["rows"] != LIST_ROWS:
         out.append("list_rows %d" % opts["rows"])
+    if opts["text"] != 100:
+        out.append("list_text %d" % opts["text"])
     for k in COLOR_KEYS:                                # ... and colours
         if k in opts["colors"]:
             out.append("color %s %s" % (k, opts["colors"][k][1:]))
@@ -363,6 +378,7 @@ def screen(project=None, opts=None):
     List's help and colours as *opts* set them."""
     o = clean_options(opts)
     return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o), rows=o["rows"], width=o["width"],
+                text=o["text"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})
 
 def game_modes(project):

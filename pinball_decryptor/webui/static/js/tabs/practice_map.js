@@ -158,7 +158,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
-    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw`}>
+    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
       <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
@@ -255,6 +255,11 @@ function StyleBar({ m }) {
         onChange=${(e) => set("rows", Number(e.currentTarget.value))}>
         ${Array.from({ length: ((m.rows_range || [3, 11])[1] - (m.rows_range || [3, 11])[0]) + 1 }, (_, k) => (m.rows_range || [3, 11])[0] + k)
           .map((r) => html`<option value=${String(r)}>${r} rows</option>`)}
+      </select>
+      <select class="pm-sel" value=${String(opts.text || 100)} disabled=${off}
+        title=${off ? why : "How large the list's text is. Its rows grow with it, so a larger size fits fewer rows."}
+        onChange=${(e) => set("text", Number(e.currentTarget.value))}>
+        ${(m.texts || [100]).map((t) => html`<option value=${String(t)}>Text ${t}%</option>`)}
       </select></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colours</span>
       <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>

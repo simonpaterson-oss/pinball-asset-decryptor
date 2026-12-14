@@ -18434,10 +18434,13 @@ static int frame_hinted;                    /* the hint line is the folder's (1)
 /* Simon (2026-12-14: "expose this in PAD - max being full width (100%) x and y ... let user choose list length with
  * mins and max"): modeselect.cfg `list_width <percent>` (50-100 of the glass, 75 when none) and `list_rows <n>` (3-11:
  * 11 rows and the help box fill the glass's height) */
-#define FLIST_ROWS_MAX 11
+#define FLIST_ROWS_MAX 16
 #if !PM_A64
 static float flist_w = 1020.0f;                 /* the panel's width on the 1360 glass */
 static int flist_rows = FLIST_ROWS;
+/* Simon (2026-12-14): `list_text <percent>` (80-130): the List's lettering, rows and strips that much larger; the rows
+ * shown are cut to what fits the glass's height (flist_rows_fit) */
+static float flist_t = 1.0f;
 #endif
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
@@ -39787,6 +39790,11 @@ static void msel_arm(void)
                 p += 11;
                 v = (long)number(&p, &ok);
                 if (ok && v >= 50 && v <= 100) flist_w = 1360.0f * (float)v / 100.0f;
+            } else if (str_starts(p, "list_text ")) {
+                long v;
+                p += 10;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 80 && v <= 130) flist_t = (float)v / 100.0f;
             } else if (str_starts(p, "list_rows ")) {
                 long v;
                 p += 10;
@@ -40489,10 +40497,10 @@ static const char *flist_help(int kind)
  * the glass with 60 px each side, its height from its rows (centred), and its colours are modeselect.cfg `color` lines */
 #define FLIST_W flist_w                                  /* the panel, on the 1360 x 768 stage: as tall as its rows */
 #define FLIST_X ((1360.0f - flist_w) / 2.0f)
-#define FLIST_ROW_H 44.0f
-#define FLIST_HEAD_H 60.0f
-#define FLIST_FOOT_H 50.0f
-#define FLIST_HELP_H 76.0f
+#define FLIST_ROW_H (44.0f * flist_t)                    /* Simon (2026-12-14): all of it times the text size */
+#define FLIST_HEAD_H (60.0f * flist_t)
+#define FLIST_FOOT_H (50.0f * flist_t)
+#define FLIST_HELP_H (76.0f * flist_t)
 /* the colours (modeselect.cfg `color <name> RRGGBB`, practice_menu.COLORS: the same names and defaults) */
 enum { FC_PANEL, FC_STRIP, FC_ACCENT, FC_TEXT, FC_PICK, FC_BACK, FC_BACKPICK, FC_HOLD, FC_HELPBOX, FC_N };
 static const char *const flist_color_names[FC_N] = { "panel", "strip", "accent", "text", "pick", "back", "backpick",
@@ -40567,29 +40575,38 @@ static int flist_first(int n, int sub, int rows)
 }
 
 /* a row: its icon, its name, and for a folder how many it holds; the picked row on a bar (BACK's its own) */
+/* the most rows the panel can show at the text size with (`help` 1) or without the help box: the glass's 768 less the
+ * heading, the arrows' room, the help box and the footer (tests lift it verbatim) */
+static int flist_rows_fit(int help)
+{
+    float room = 768.0f - FLIST_HEAD_H - 54.0f * flist_t - (help ? FLIST_HELP_H + 8.0f * flist_t : 0.0f) - FLIST_FOOT_H;
+    int r = (int)(room / FLIST_ROW_H);
+    return r < 3 ? 3 : r;
+}
+
 static void flist_row(const char *name, float y, int on, int kind, int count)
 {
     static const int icon_of[4] = { 1, 0, 2, 3 };       /* entry play, folder folder, hold ring, BACK arrow */
     char w[16];
     unsigned ink_of[4];
-    float size = 30.0f, room = FLIST_W - 200.0f, wd = pm_gfx_text_width(prc_gfx_fnt, name, size);
+    float size = (30.0f * flist_t), room = FLIST_W - (200.0f * flist_t), wd = pm_gfx_text_width(prc_gfx_fnt, name, size);
     unsigned ink;
     ink_of[0] = ink_of[1] = flist_col[FC_TEXT];
     ink_of[2] = flist_col[FC_HOLD];
     ink_of[3] = flist_col[FC_BACK];
     ink = on ? 0xffffffu : ink_of[kind & 3];
     if (wd > room) size = size * room / wd;
-    if (on) pm_gfx_box(FLIST_X + 14.0f, y - 7.0f, FLIST_W - 52.0f, FLIST_ROW_H - 4.0f,
+    if (on) pm_gfx_box(FLIST_X + (14.0f * flist_t), y - (7.0f * flist_t), FLIST_W - (52.0f * flist_t), FLIST_ROW_H - (4.0f * flist_t),
                        kind == 3 ? flist_col[FC_BACKPICK] : flist_col[FC_PICK], 0.95f, 0);
-    flist_pic(flist_icon[icon_of[kind & 3]], FLIST_X + 34.0f, y + 1.0f, 28.0f,
+    flist_pic(flist_icon[icon_of[kind & 3]], FLIST_X + (34.0f * flist_t), y + 1.0f, (28.0f * flist_t),
               on ? 0xffffffu : kind == 1 ? flist_col[FC_ACCENT] : ink_of[kind & 3]);
-    pm_gfx_text(prc_gfx_fnt, name, FLIST_X + 80.0f, y + (30.0f - size) / 2.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+    pm_gfx_text(prc_gfx_fnt, name, FLIST_X + (80.0f * flist_t), y + ((30.0f * flist_t) - size) / 2.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
     if (kind == 1 && count > 0) {                        /* a folder: how many it holds */
         pm_snprintf(w, sizeof w, "%d", count);
-        wd = pm_gfx_text_width(prc_gfx_fnt, w, 24.0f);
-        pm_gfx_box(FLIST_X + FLIST_W - 80.0f - wd, y, wd + 28.0f, 30.0f,
+        wd = pm_gfx_text_width(prc_gfx_fnt, w, (24.0f * flist_t));
+        pm_gfx_box(FLIST_X + FLIST_W - (80.0f * flist_t) - wd, y, wd + (28.0f * flist_t), (30.0f * flist_t),
                    on ? flist_shade(flist_col[FC_PICK], -40) : flist_shade(flist_col[FC_PANEL], 30), 0.95f, 0);
-        pm_gfx_text(prc_gfx_fnt, w, FLIST_X + FLIST_W - 66.0f - wd / 2.0f, y + 3.0f, 24.0f, PM_ALIGN_CENTER,
+        pm_gfx_text(prc_gfx_fnt, w, FLIST_X + FLIST_W - (66.0f * flist_t) - wd / 2.0f, y + (3.0f * flist_t), (24.0f * flist_t), PM_ALIGN_CENTER,
                     on ? 0xffffffu : flist_shade(flist_col[FC_TEXT], -30), 1.0f, 0);
     }
 }
@@ -40606,11 +40623,11 @@ static void flist_help_box(const char *text, float x, float y, float room)
 {
     char a[96], b[96];
     unsigned i = 0, cut = 0, l = 0;
-    float size = 26.0f;
+    float size = (26.0f * flist_t);
     unsigned ink = flist_col[FC_TEXT];
     while (text[l]) l++;
     if (pm_gfx_text_width(prc_gfx_fnt, text, size) <= room) {
-        pm_gfx_text(prc_gfx_fnt, text, x, y + 16.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+        pm_gfx_text(prc_gfx_fnt, text, x, y + (16.0f * flist_t), size, PM_ALIGN_LEFT, ink, 1.0f, 0);
         return;
     }
     for (i = 0; i < l && i + 1 < sizeof a; i++) {             /* the last space that still fits on line one */
@@ -40623,8 +40640,8 @@ static void flist_help_box(const char *text, float x, float y, float room)
     a[cut < sizeof a ? cut : sizeof a - 1] = 0;
     str_copy(b, sizeof b, text + cut + (text[cut] == ' ' ? 1 : 0), sizeof b);
     pm_gfx_text(prc_gfx_fnt, a, x, y + 2.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
-    size = pm_gfx_text_width(prc_gfx_fnt, b, 26.0f) > room ? 26.0f * room / pm_gfx_text_width(prc_gfx_fnt, b, 26.0f) : 26.0f;
-    pm_gfx_text(prc_gfx_fnt, b, x, y + 34.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+    size = pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) > room ? (26.0f * flist_t) * room / pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) : (26.0f * flist_t);
+    pm_gfx_text(prc_gfx_fnt, b, x, y + (34.0f * flist_t), size, PM_ALIGN_LEFT, ink, 1.0f, 0);
 }
 
 /* `m` entries in names[0..m-1], the BACK row names[m] (when the style has one); kinds as flist_help's, counts a
@@ -40644,22 +40661,23 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     current = &drawn_owner;
     flist_icons();                                           /* (the set is the drawing's own: looked up as it) */
     rows = n < flist_rows ? n : flist_rows;
+    if (rows > flist_rows_fit(1)) rows = flist_rows_fit(1);  /* never off the glass */
     for (k = 0; helps && k < n; k++)
         if (helps[k] && helps[k][0]) any_help = 1;         /* the help box is there for the whole list, or not at all */
     {
-        float ph = FLIST_HEAD_H + 28.0f + FLIST_ROW_H * (float)rows + 26.0f + (any_help ? FLIST_HELP_H + 8.0f : 0.0f)
+        float ph = FLIST_HEAD_H + (28.0f * flist_t) + FLIST_ROW_H * (float)rows + (26.0f * flist_t) + (any_help ? FLIST_HELP_H + (8.0f * flist_t) : 0.0f)
                    + FLIST_FOOT_H;                         /* its height, its top (centred), its first row */
-        float py = 384.0f - ph / 2.0f, ptop = py + FLIST_HEAD_H + 28.0f, cw = 0.0f;
+        float py = 384.0f - ph / 2.0f, ptop = py + FLIST_HEAD_H + (28.0f * flist_t), cw = 0.0f;
     if (pm_gfx_begin()) {
         pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
         pm_gfx_box(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f, 0);   /* the panel */
         pm_gfx_box(FLIST_X, py, FLIST_W, FLIST_HEAD_H, flist_col[FC_STRIP], 1.0f, 0);   /* its heading strip */
-        pm_gfx_box(FLIST_X, py + FLIST_HEAD_H, FLIST_W, 3.0f, flist_col[FC_ACCENT], 1.0f, 0);
+        pm_gfx_box(FLIST_X, py + FLIST_HEAD_H, FLIST_W, (3.0f * flist_t), flist_col[FC_ACCENT], 1.0f, 0);
         if (sub < m) {                                       /* "2 OF 20" at the heading's right */
             pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
-            cw = pm_gfx_text_width(prc_gfx_fnt, w, 26.0f);
-            flist_line(w, FLIST_X + FLIST_W - 28.0f, py + 17.0f, 26.0f, flist_shade(flist_col[FC_TEXT], -40),
-                       PM_ALIGN_RIGHT, 200.0f);
+            cw = pm_gfx_text_width(prc_gfx_fnt, w, (26.0f * flist_t));
+            flist_line(w, FLIST_X + FLIST_W - (28.0f * flist_t), py + (17.0f * flist_t), (26.0f * flist_t), flist_shade(flist_col[FC_TEXT], -40),
+                       PM_ALIGN_RIGHT, (200.0f * flist_t));
         }
         str_copy(w, sizeof w, "PRACTICE", 9);                /* the heading: PRACTICE / its folders */
         x = 0;
@@ -40674,32 +40692,32 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             if (path[x] == '/') x++;
         }
         w[at] = 0;
-        flist_line(w, FLIST_X + 28.0f, py + 13.0f, 34.0f, flist_col[FC_ACCENT], PM_ALIGN_LEFT, FLIST_W - 80.0f - cw);
+        flist_line(w, FLIST_X + (28.0f * flist_t), py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT, FLIST_W - (80.0f * flist_t) - cw);
         first = flist_first(n, sub, rows);
         for (k = 0; k < rows; k++)
             flist_row(names[first + k], ptop + FLIST_ROW_H * (float)k, first + k == sub, kinds[first + k],
                       counts ? counts[first + k] : 0);
         if (n > rows) {                                      /* more than fit: arrows and a bar say it scrolls */
-            top = ptop - 7.0f;
-            track = FLIST_ROW_H * (float)rows - 4.0f;
+            top = ptop - (7.0f * flist_t);
+            track = FLIST_ROW_H * (float)rows - (4.0f * flist_t);
             thumb = track * (float)rows / (float)n;
-            pm_gfx_box(FLIST_X + FLIST_W - 26.0f, top, 8.0f, track, flist_shade(flist_col[FC_PANEL], 30), 1.0f, 0);
-            pm_gfx_box(FLIST_X + FLIST_W - 26.0f, top + (track - thumb) * (float)first / (float)(n - rows), 8.0f, thumb,
+            pm_gfx_box(FLIST_X + FLIST_W - (26.0f * flist_t), top, (8.0f * flist_t), track, flist_shade(flist_col[FC_PANEL], 30), 1.0f, 0);
+            pm_gfx_box(FLIST_X + FLIST_W - (26.0f * flist_t), top + (track - thumb) * (float)first / (float)(n - rows), (8.0f * flist_t), thumb,
                        flist_shade(flist_col[FC_TEXT], -60), 1.0f, 0);
-            if (first > 0) flist_pic(flist_icon[4], 680.0f - 13.0f, ptop - 28.0f, 26.0f, flist_col[FC_ACCENT]);
+            if (first > 0) flist_pic(flist_icon[4], 680.0f - (13.0f * flist_t), ptop - (28.0f * flist_t), (26.0f * flist_t), flist_col[FC_ACCENT]);
             if (first + rows < n)
-                flist_pic(flist_icon[5], 680.0f - 13.0f, ptop + FLIST_ROW_H * (float)rows - 2.0f, 26.0f,
+                flist_pic(flist_icon[5], 680.0f - (13.0f * flist_t), ptop + FLIST_ROW_H * (float)rows - 2.0f, (26.0f * flist_t),
                           flist_col[FC_ACCENT]);
         }
         if (any_help) {                                      /* the picked row's help, in its own box */
-            float hy = ptop + FLIST_ROW_H * (float)rows + 26.0f;
-            pm_gfx_box(FLIST_X + 14.0f, hy, FLIST_W - 28.0f, FLIST_HELP_H, flist_col[FC_HELPBOX], 1.0f, 0);
-            pm_gfx_box(FLIST_X + 14.0f, hy, 5.0f, FLIST_HELP_H, flist_col[FC_ACCENT], 1.0f, 0);
-            if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + 34.0f, hy + 4.0f, FLIST_W - 68.0f);
+            float hy = ptop + FLIST_ROW_H * (float)rows + (26.0f * flist_t);
+            pm_gfx_box(FLIST_X + (14.0f * flist_t), hy, FLIST_W - (28.0f * flist_t), FLIST_HELP_H, flist_col[FC_HELPBOX], 1.0f, 0);
+            pm_gfx_box(FLIST_X + (14.0f * flist_t), hy, (5.0f * flist_t), FLIST_HELP_H, flist_col[FC_ACCENT], 1.0f, 0);
+            if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + (34.0f * flist_t), hy + (4.0f * flist_t), FLIST_W - (68.0f * flist_t));
         }
         pm_gfx_box(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_STRIP], 1.0f, 0);   /* help strip */
-        flist_line(flist_help(kinds[sub]), 680.0f, py + ph - FLIST_FOOT_H + 14.0f, 24.0f,
-                   flist_shade(flist_col[FC_TEXT], -30), PM_ALIGN_CENTER, FLIST_W - 40.0f);
+        flist_line(flist_help(kinds[sub]), 680.0f, py + ph - FLIST_FOOT_H + (14.0f * flist_t), (24.0f * flist_t),
+                   flist_shade(flist_col[FC_TEXT], -30), PM_ALIGN_CENTER, FLIST_W - (40.0f * flist_t));
         pm_gfx_end();
         if (!flist_up) say("challenge menu: the folder %s is drawn as a list over the start menu", path);
         flist_up = 1;

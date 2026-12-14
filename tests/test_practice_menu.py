@@ -347,6 +347,17 @@ def test_the_lists_size():
     assert "list_width 100" in got and "list_rows 11" in got
     assert "list_width" not in PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts={"style": "list"})
     src = _rt()
-    assert "#define FLIST_ROWS_MAX 11" in src and PMn.ROWS_MAX == 11
+    assert "#define FLIST_ROWS_MAX 16" in src and PMn.ROWS_MAX == 16   # (the text size cuts it to what fits)
     assert 'str_starts(p, "list_width ")' in src and 'str_starts(p, "list_rows ")' in src
     assert "static float flist_w = 1020.0f;" in src                # 75% of the 1360 glass
+
+
+def test_the_text_size_keeps_the_list_on_the_screen():
+    """Simon (2026-12-14): "let fonts scale? (within min/max amounts)" - "Yes, add text size"."""
+    assert [PMn.rows_fit(t) for t in PMn.TEXTS] == [16, 13, 11, 10, 8, 7]
+    o = PMn.clean_options({"style": "list", "text": 130, "rows": 11})
+    assert (o["text"], o["rows"]) == (130, 7)                    # larger text: fewer rows fit
+    assert "list_text 130" in PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines()
+    src = _rt()
+    assert 'str_starts(p, "list_text ")' in src and "static int flist_rows_fit(int help)" in src
+    assert "if (rows > flist_rows_fit(1)) rows = flist_rows_fit(1);" in src
