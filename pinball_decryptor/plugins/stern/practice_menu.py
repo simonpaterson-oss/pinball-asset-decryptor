@@ -213,7 +213,12 @@ def clean_options(raw):
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
-           "colors": {}, "words": {}}
+           "colors": {}, "words": {}, "coop_names": {}}
+    cn = raw.get("coop_names") if isinstance(raw.get("coop_names"), dict) else {}
+    for k, pad, _g in COOP_KINDS:                       # Simon (2026-12-14): the owner's names for co-op's entries
+        w = word_of(cn.get(k), COOP_NAME_MAX)
+        if w and w != pad:
+            out["coop_names"][k] = w
     words = raw.get("words") if isinstance(raw.get("words"), dict) else {}
     for k, pad, most in WORDS:
         w = word_of(words.get(k), most)
@@ -300,7 +305,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words")}))
+                                                                                 "width", "rows", "text", "words", "coop_names")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -360,6 +365,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
+    for k, _pad, _g in COOP_KINDS:                      # the owner's names for co-op's entries (coopname)
+        if k in opts["coop_names"]:
+            out.append("coopname %s|%s" % (k, opts["coop_names"][k]))
     for k in WORD_KEYS:                                 # Simon (2026-12-14): the owner's words for the menu
         if k in opts["words"]:
             out.append("word %s|%s" % (k, opts["words"][k]))
@@ -513,8 +521,36 @@ def summary(tree, opts=None):
 #: note that we would need to cater for different machines ... This would require some logic in PAD to pull the menu
 #: system in from that machine ... just allow for it"). Spike 2's start menu as Godzilla 1.16 shows it; ``source`` says
 #: where the picture came from, so a later reading of the machine's own menu can stand in for PAD's.
-#: the start menu's co-op entries (Godzilla LE 1.16, the co-op chooser): their styles cycle on the machine
-COOP_ENTRIES = ("CO-OP PLAY", "TEAM PLAY 2 VS 2", "TEAM PLAY 2 VS 1", "TEAM PLAY 3 VS 1")
+#: the start menu's co-op entries (pad_mode_runtime.c team_menu_kinds): ``(key, the runtime's name, co-op grid group)``.
+#: With the style chooser (co-op's characters) the menu has CO-OP PLAY and one TEAM PLAY (its step asks which team
+#: game); without it CO-OP PLAY and the three team games
+COOP_KINDS = (("coop", "CO-OP PLAY", "coop"), ("teams", "TEAM PLAY", "teams"), ("2v2", "TEAM PLAY 2 VS 2", "teams"),
+              ("2v1", "TEAM PLAY 2 VS 1", "teams"), ("3v1", "TEAM PLAY 3 VS 1", "teams"))
+COOP_ENTRIES = tuple(n for _k, n, _g in COOP_KINDS)
+COOP_NAME_MAX = 24
+
+
+def coop_entries(project, opts=None):
+    """Simon (2026-12-14: "don't hard code any changes to them, maintain current functionality but wherever possible
+    expose the ability to do whatever the user wants"): the co-op entries this card's start menu gets, each ``{key,
+    pad, name, group, hidden}`` - hidden when co-op's own grid offers that group no style (Not used on the map); []
+    without co-op"""
+    try:
+        from . import coop_play as CP
+        if not project or not CP.load(project):
+            return []
+        chooser = bool(CP.load_characters(project))
+        mask = CP.load_grid(project)
+    except Exception:                                   # noqa: BLE001 - co-op unreadable: none shown
+        return []
+    names = clean_options(opts)["coop_names"]
+    keys = ("coop", "teams") if chooser else ("coop", "2v2", "2v1", "3v1")
+    out = []
+    for key, pad, group in COOP_KINDS:
+        if key in keys:
+            on = any(mask & CP.grid_bit(group, st) for st in CP.STYLES_DEFAULT)
+            out.append({"key": key, "pad": pad, "name": names.get(key, pad), "group": group, "hidden": not on})
+    return out
 
 SPIKE2_SCREEN = {
     "source": "pad",
@@ -556,14 +592,9 @@ def screen(project=None, opts=None):
     word = lambda k: o["words"].get(k) or pad[k]              # noqa: E731
     # Simon (2026-12-14: "shouldn't coop mode be showing in the chart?"): with co-op on the card, its entries are on
     # the start menu after the game's own (pad_mode_runtime.c's chooser; which team entries show is the co-op grid's)
-    coop = []
-    try:
-        from . import coop_play as CP
-        if project and CP.load(project):
-            coop = list(COOP_ENTRIES)
-    except Exception:                                   # noqa: BLE001 - no co-op read: the game's own alone
-        coop = []
-    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]) + coop, coop=coop, help=list_help(o), rows=o["rows"], width=o["width"],
+    entries = coop_entries(project, o)
+    coop = [e["name"] for e in entries if not e["hidden"]]
+    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]) + coop, coop=coop, coop_entries=entries, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold")},
                 words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],

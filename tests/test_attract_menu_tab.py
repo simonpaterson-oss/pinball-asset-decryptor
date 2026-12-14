@@ -210,3 +210,20 @@ def test_the_co_op_entries_are_on_the_screen():
     assert P.screen(None)["coop"] == []
     assert P.COOP_ENTRIES[0] == "CO-OP PLAY"
     assert "pm-time-chip" in _js("practice_map.js") and "scr.coop" in _js("practice_map.js")
+
+
+def test_co_op_entries_are_exposed_not_changed(tmp_path):
+    """Simon (2026-12-14: "don't hard code any changes to them, maintain current functionality but wherever possible
+    expose the ability to do whatever the user wants"): the owner's names for co-op's entries go on the card as
+    coopname lines the runtime copies into co-op's own names; hiding one is co-op's own grid"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    o = P.clean_options({"coop_names": {"coop": "play together", "teams": "TEAM PLAY", "nope": "x"}})
+    assert o["coop_names"] == {"coop": "PLAY TOGETHER"}
+    assert "coopname coop|PLAY TOGETHER" in P.arrange("x\n", [], opts=o).splitlines()
+    assert P.coop_entries(str(tmp_path)) == []                 # no co-op on the project: none
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert 'team_name_coop[40] = "CO-OP PLAY"' in src and 'str_starts(p, "coopname ")' in src
+    assert '"CO-OP PLAY", "START ADDS PLAYERS", "UP TO 4 PLAYERS"' in src   # co-op's own words untouched
+    from pinball_decryptor.webui.tabs import attractmenu as AMt
+    assert hasattr(AMt.AttractMenuTab, "set_coop_shown")

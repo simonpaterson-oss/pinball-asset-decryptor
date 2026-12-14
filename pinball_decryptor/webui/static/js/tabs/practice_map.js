@@ -202,10 +202,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const hints = scr.hints || {};
   const subOf = (n) => (scr.own_sub || {})[n] || "";
   const title = said_(scr.title || "");
-  const top = !cur ? "" : cur.kind === "own" ? said_(cur.name) : scr.group;
-  const second = !cur ? "" : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  // a co-op entry as the machine draws it (emulator, 2026-12-14): co-op's word big, the entry's name under it
+  const coopE = cur && cur.kind === "own" ? (scr.coop_entries || []).find((e) => !e.hidden && e.name === cur.name) : null;
+  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : cur.kind === "own" ? said_(cur.name) : scr.group;
+  const second = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
-  const hint = !cur ? "" : hintKind === "game" ? said_(GAME_HINT) : hints[hintKind] || "";
+  const hint = !cur ? "" : coopE ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : hintKind === "game" ? said_(GAME_HINT) : hints[hintKind] || "";
   const count = String(m.countdown || 10);
   const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
   const words = (m.options || {}).words || {};
@@ -222,11 +224,13 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
   const zones = !shot || inList ? [] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
-    { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "own" ? gameZone(cur.name, top)
+    { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
       : wordZone("group", top, "The word over PAD's entries on the start menu")) },
-    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
+    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "The co-op entry's name",
+        save: (v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [coopE.key]: v } }) }
+      : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
       : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
-    { id: "hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" ? gameZone(GAME_HINT, hint)
+    { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own hint for its entries." } : hintKind === "game" ? gameZone(GAME_HINT, hint)
       : wordZone("hint_" + hintKind, hint, hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
     { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
     { id: "cr", top: 78, h: 9, left: 86, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
@@ -559,6 +563,9 @@ export function PracticeMap({ m }) {
     if (to === "unused") return drag.kind === "new" || drag.kind === "pad" ? "Only what is on the map can go to Not used."
       : drag.kind === "unused" || drag.kind === "genoff" ? "" : "";
     if (drag.kind === "gen") return "A game mode stays in its folder. Drag it to Not used to leave it off the card.";
+    // Simon (2026-12-14): co-op's entries keep their place (co-op's own); Not used hides them, the map shows them again
+    if (drag.kind === "coop") return "A co-op entry keeps its place on the start menu. Drag it to Not used to hide it.";
+    if (drag.kind === "coopoff") return "";
     if (drag.kind === "genoff") return find(tree, drag.of) ? "" : `Put ${drag.of.name} back on the map first.`;
     const src = drag.kind === "node" || drag.kind === "unused" ? drag.node : null;
     const isEntry = drag.kind === "new" ? drag.what === "hold" : src ? src.kind === "hold" : false;
@@ -579,6 +586,7 @@ export function PracticeMap({ m }) {
     const why = whyNot(to, how);
     if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
     if (to === "unused") return toUnused();
+    if (drag.kind === "coopoff") { call("attractmenu.set_coop_shown", drag.key, true); return; }   // shown again
     if (drag.kind === "genoff") {                     // back into its own folder, wherever it is let go
       edit2(drag.of, (_t, n) => { n.off = (n.off || []).filter((o) => o !== drag.orig); if (!n.off.length) delete n.off; return n; });
       return;
@@ -607,6 +615,7 @@ export function PracticeMap({ m }) {
   };
   // onto Not used: a box off the map (with all it holds), or one entry of a folder PAD fills
   const toUnused = () => {
+    if (drag.kind === "coop") { call("attractmenu.set_coop_shown", drag.key, false); return; }   // co-op's grid: hidden
     if (drag.kind === "gen") {
       const g = drag.g;
       edit2(g.of, (_t, n) => { n.off = [...new Set([...(n.off || []), g.orig])]; return null; });
@@ -932,6 +941,19 @@ export function PracticeMap({ m }) {
           </div>
           ${ownNodes.map((q) => {
             const sub = (scr.own_sub || {})[q.own];
+            const ce = (scr.coop_entries || []).find((e) => !e.hidden && e.name === q.own);
+            if (ce) {
+              return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own pm-coop" draggable=${edit !== "coop:" + ce.key}
+                  style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+                  title=${"A co-op entry: co-op is on for this card, and its styles cycle on the machine. Its place is co-op's own. Click the name to rename it; drag it to Not used to hide it. It is set up on Play options > Co-op & Teams."}
+                  onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}
+                  ...${grab({ kind: "coop", key: ce.key })}>
+                <${Icon} name="coop" />
+                <${MapName} value=${ce.name} placeholder=${ce.pad} max=${24} editing=${edit === "coop:" + ce.key}
+                  onEdit=${(on) => setEdit(on ? "coop:" + ce.key : null)}
+                  onSave=${(v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [ce.key]: v } })} />
+              </div>`;
+            }
             return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own" style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
                 title=${(scr.coop || []).includes(q.own)
                   ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
@@ -1015,7 +1037,7 @@ export function PracticeMap({ m }) {
             ${padFree.length ? html`<p class="small muted">PAD's own folders not on the map show at the end of PRACTICE.</p>` : null}
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}>
-            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length}</span></div>
+            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.coop_entries || []).filter((e) => e.hidden).length}</span></div>
             <p class="small muted">Drag a folder or an entry here to leave it off the card. Drag it back onto the map to use it again.</p>
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${u.kind === "folder" ? `${u.name}, with what is in it. Drag it onto the start menu or a folder to use it again.`
@@ -1028,6 +1050,10 @@ export function PracticeMap({ m }) {
               ${FILLED[u.kind] ? null : html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); forget(u); }}
                 title="Delete it for good, with what is in it. Undo puts it back.">×</button>`}
             </div>`)}
+            ${(scr.coop_entries || []).filter((e) => e.hidden).map((e) => html`<div key=${"c" + e.key} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${`A co-op entry, hidden: co-op's grid offers it no style. Drag it onto the map to show it again with the styles it had.`}
+                ...${grab({ kind: "coopoff", key: e.key })}>
+              <${Icon} name="coop" /><span class="mm-name">${e.name}</span></div>`)}
             ${offGen.map((g) => html`<div key=${"g" + g.of.name + g.orig} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${`From ${g.of.name}. Drag it onto the map to put it back in ${g.of.name}.`}
                 ...${grab({ kind: "genoff", of: g.of, orig: g.orig })}>

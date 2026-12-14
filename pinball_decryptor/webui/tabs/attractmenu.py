@@ -81,6 +81,46 @@ class AttractMenuTab(TabService):
         po = self._po()
         return self._after(bool(po is not None and po.set_practice_tree(tree, unused)))
 
+    # ---- Simon (2026-12-14: "don't hard code any changes to them, maintain current functionality but wherever possible
+    # expose the ability to do whatever the user wants"): a co-op entry to Not used and back is co-op's own grid
+    # (Play options > Co-op & Teams): its group's styles off, then the ones it had put back
+    @rpc
+    def set_coop_shown(self, key, on):
+        """Show (*on*) or hide the co-op entry *key* by co-op's own grid."""
+        from ...core import staged_changes
+        from ...plugins.stern import coop_play as CP
+        from ...plugins.stern import practice_menu as PMn
+        project = self._project()
+        group = next((g for k, _n, g in PMn.COOP_KINDS if k == key), None)
+        if not project or not group or not CP.load(project):
+            return False
+        mask = CP.load_grid(project)
+        data = staged_changes.load(project)
+        pm = dict(data.get(PMn.STAGED_KEY)) if isinstance(data.get(PMn.STAGED_KEY), dict) else {}
+        was = dict(pm.get("coop_was") or {})
+        if on:
+            for st in (was.pop(group, None) or list(CP.STYLES_DEFAULT)):
+                if st in CP.STYLES_DEFAULT:
+                    CP.save_grid(project, group, st, True)
+        else:
+            was[group] = [st for st in CP.STYLES_DEFAULT if mask & CP.grid_bit(group, st)]
+            for st in CP.STYLES_DEFAULT:
+                CP.save_grid(project, group, st, False)
+        data = staged_changes.load(project)                 # save_grid wrote co-op's part: ours on top of it
+        pm = dict(data.get(PMn.STAGED_KEY)) if isinstance(data.get(PMn.STAGED_KEY), dict) else pm
+        if was:
+            pm["coop_was"] = was
+        else:
+            pm.pop("coop_was", None)
+        if pm:
+            data[PMn.STAGED_KEY] = pm
+        staged_changes.save(project, data)
+        po = self._po()
+        if po is not None:
+            po.publish()
+        self.publish()
+        return True
+
     # ---- Simon (2026-12-14: "this is all editable in the service menu preview"): the game's own lines on its start
     # menu (CHOOSE YOUR MODE OF PLAY, STANDARD, NORMAL PLAY, the hint ...) are the Text tab's rows: a change made on the
     # screen is that tab's replacement, for every row with those words, as the Text tab's own Apply does

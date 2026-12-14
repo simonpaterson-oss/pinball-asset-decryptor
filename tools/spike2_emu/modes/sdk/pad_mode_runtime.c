@@ -22619,10 +22619,12 @@ static struct {
     unsigned long said_ms, walk_ms;      /* when the top line last turned; the last walk */
 } sty;
 static const char *const STY_NAMES[3] = { "NORMAL", "CHARACTERS", "ENHANCED" };
-static char team_name_2v2[] = "TEAM PLAY 2 VS 2", team_name_2v1[] = "TEAM PLAY 2 VS 1", team_name_coop[] = "CO-OP PLAY";
-static char team_name_3v1[] = "TEAM PLAY 3 VS 1", team_name_std[] = "ENHANCED STANDARD";   /* PAD-1224 */
+/* Simon (2026-12-14): room for the owner's name for an entry (modeselect.cfg `coopname`, copied in once at the
+ * practice menu's arm - the co-op code below reads these as it always has) */
+static char team_name_2v2[40] = "TEAM PLAY 2 VS 2", team_name_2v1[40] = "TEAM PLAY 2 VS 1", team_name_coop[40] = "CO-OP PLAY";
+static char team_name_3v1[40] = "TEAM PLAY 3 VS 1", team_name_std[] = "ENHANCED STANDARD";   /* PAD-1224 */
 static char team_name_ecoop[] = "ENHANCED CO-OP";                                           /* PAD-1443 */
-static char team_name_teams[] = "TEAM PLAY";                                                 /* PAD-1449 round 3 */
+static char team_name_teams[40] = "TEAM PLAY";                                               /* PAD-1449 round 3 */
 static unsigned team_menu_kinds(unsigned *kinds);
 static const char *team_kind_name(unsigned k);
 static void team_frame_restore(void);
@@ -40115,6 +40117,13 @@ static void msel_arm(void)
                 if (ok && is_ball) cfg_ball = (long)v;
                 else if (ok) cfg_table = v;
             } else if (ftq_line(p)) {                        /* Simon (2026-12-12): FLIPPER TECHNIQUES */
+            } else if (str_starts(p, "coopname ")) {        /* Simon (2026-12-14): the owner's name for a co-op entry */
+                const char *w = p + 9;
+                char *to = str_starts(w, "coop|") ? team_name_coop : str_starts(w, "teams|") ? team_name_teams
+                         : str_starts(w, "2v2|") ? team_name_2v2 : str_starts(w, "2v1|") ? team_name_2v1
+                         : str_starts(w, "3v1|") ? team_name_3v1 : 0;
+                while (*w && *w != '|') w++;
+                if (to && *w == '|' && w[1]) { challenge_words(to, w + 1); say("co-op: its entry is named %s on the start menu", to); }
             } else if (str_starts(p, "ttime ") || str_starts(p, "mtime ")) {   /* Simon (2026-12-14): timed entries */
                 tim_line(p + 6, p[0] == 'm');
             } else if ((str_starts(p, "mode ") || str_starts(p, "mode\t")) && msel.n < N_MSEL
