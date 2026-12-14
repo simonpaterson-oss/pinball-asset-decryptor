@@ -282,3 +282,21 @@ def test_the_list_has_its_icons():
     for n in MSel.LIST_ICONS:
         assert '"icon_%s"' % n in src
     assert '"%s  >"' not in src
+
+
+def test_help_lines_are_kept_and_written():
+    """Simon (2026-12-14): "User MAY want help text on each item ... perhaps under the menu list in it's own box"."""
+    tree = PMn.clean(PMn.EXAMPLE)
+    assert "help" not in tree[0]                                  # none until the modder writes one
+    tree[1]["items"][0]["help"] = "Hold and pass  | the ball." + "x" * 200
+    tree = PMn.clean(tree)
+    assert tree[1]["items"][0]["help"].startswith("Hold and pass the ball.")
+    assert len(tree[1]["items"][0]["help"]) == PMn.HELP_MAX
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one"}).splitlines()
+    assert any(ln.startswith("help PRACTICE MENU/FLIPPER TRAINING/FLIPPER SKILLS 1|Hold and pass the ball.")
+               for ln in got)
+    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one"})
+    assert sum(1 for ln in again.splitlines() if ln.startswith("help ")) == 1      # never doubled
+    src = _rt()
+    assert 'str_starts(p, "help ")' in src and "flist_help_of(" in src
+    assert "if (any_help) {" in src                                # the box is there for the whole list, or not at all

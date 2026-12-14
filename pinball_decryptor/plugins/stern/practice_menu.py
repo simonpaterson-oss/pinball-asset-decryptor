@@ -35,6 +35,10 @@ STAGED_KEY = "practice_menu"
 #: the runtime's room: a folder path (FRAME_PATH_MAX 64) and an entry's name (own_challenge name[40])
 PATH_MAX = 63
 NAME_MAX = 32
+#: Simon (2026-12-14: "User MAY want help text on each item. This needs to be displayed in a nice way - perhaps under
+#: the menu list in it's own box"): a folder's or entry's help line, shown under the List's rows (two lines on the
+#: machine, pad_mode_runtime.c flist_show)
+HELP_MAX = 90
 #: the start menu's own entries the runtime can hold (N_OWN_CHALLENGE)
 ENTRIES_MAX = 96
 KINDS = ("folder", "hold", "flipper", "modes")
@@ -47,8 +51,11 @@ LIST_ROWS = 7
 ROOT_NAME = "PRACTICE MENU"
 
 
-def _n(name, kind, items=None):
-    return {"name": name, "kind": kind, "items": list(items or [])}
+def _n(name, kind, items=None, help_text=""):
+    node = {"name": name, "kind": kind, "items": list(items or [])}
+    if help_text:
+        node["help"] = help_text
+    return node
 
 
 #: Simon's layout (2026-12-13)
@@ -72,6 +79,13 @@ def name_of(text):
     return " ".join(text.split()).upper()[:NAME_MAX]
 
 
+def help_of(text):
+    """A help line as the machine shows it: printable letters only, one space between words, at most :data:`HELP_MAX`
+    characters (no | - it ends the card file's line)."""
+    text = "".join(c if 32 <= ord(c) < 127 and c != "|" else " " for c in str(text or ""))
+    return " ".join(text.split())[:HELP_MAX]
+
+
 def clean(tree):
     """*tree* with every node checked: known kinds, names made screen-ready, nameless nodes dropped, items only on
     folders."""
@@ -83,7 +97,7 @@ def clean(tree):
         name = name_of(node.get("name"))
         if not name:
             continue
-        out.append(_n(name, kind, clean(node.get("items")) if kind == "folder" else ()))
+        out.append(_n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help"))))
     return out
 
 
@@ -178,7 +192,7 @@ def arrange(text, tree, start=None, log=None, opts=None):
     tree = card_tree(tree, opts)
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
-                  "list_ends ", "list_top ")
+                  "list_ends ", "list_top ", "help ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -193,6 +207,9 @@ def arrange(text, tree, start=None, log=None, opts=None):
             out.append("list_top one")
     used_modes = used_times = False
     entries = 0
+    for path, node in _walk(tree):                     # Simon (2026-12-14): each help line, by its node's path
+        if node.get("help") and len(_path(path, node)) <= PATH_MAX:
+            out.append("help %s|%s" % (_path(path, node), node["help"]))
     for path, node in _walk(tree):
         full = _path(path, node)
         if len(full) > PATH_MAX:

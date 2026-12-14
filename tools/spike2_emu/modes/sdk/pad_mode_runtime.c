@@ -18438,6 +18438,22 @@ static int flist_on, flist_up, flist_back, flist_root;
  * (`style back`: a BACK step at the end of every level as well) and the List (`style list`: both, always). Back at the
  * top of the entry hands the flippers to the start menu: frame_released, until the cursor leaves the entry */
 static int fback_on;                            /* modeselect.cfg `style back` */
+/* Simon (2026-12-14: "User MAY want help text on each item ... perhaps under the menu list in it's own box"):
+ * modeselect.cfg `help <path>|<text>` - a folder's or entry's help line by its full path, shown under the List's rows */
+#define FLIST_HELPS 128
+static struct { char key[64]; char text[96]; } flist_helps[FLIST_HELPS];
+static int flist_n_helps;
+static const char *flist_help_of(const char *folder, const char *name)
+{
+    char key[64];
+    int k;
+    if (!flist_n_helps) return 0;
+    if (folder && folder[0]) pm_snprintf(key, sizeof key, "%s/%s", folder, name);
+    else pm_snprintf(key, sizeof key, "%s", name);
+    for (k = 0; k < flist_n_helps; k++)
+        if (str_eq(flist_helps[k].key, key)) return flist_helps[k].text;
+    return 0;
+}
 static int frame_released;                      /* the entry's top was backed out of: the start menu has the flippers */
 static int frame_backs(void) { return flist_on || fback_on; }
 static unsigned long flist_both_ms;             /* both flippers down since */
@@ -18447,7 +18463,8 @@ static int flist_snap_sub;
 static unsigned long flist_snap_ms;
 static int frame_shows_back;                    /* the entry shows the list's BACK row */
 static int flist_font(void);
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts);
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts,
+                       const char **helps);
 static void flist_hide(void);
 static int switch_held(unsigned id);               /* the co-op section below */
 static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
@@ -18805,12 +18822,15 @@ static void challenge_menu_frame(pm_reg *r)
         if (listing) {                                       /* the folder as a list, the game's lines blank under it */
             const char *nm[N_OWN_CHALLENGE + 1];
             int kd[N_OWN_CHALLENGE + 1], ct[N_OWN_CHALLENGE + 1], sub_items[N_OWN_CHALLENGE];
+            const char *hp[N_OWN_CHALLENGE + 1];
             static char sub_comp[N_OWN_CHALLENGE][40];
             char sub_path[FRAME_PATH_MAX];
             for (k = 0; k < m; k++) {
                 nm[k] = items[k] >= 0 ? own_challenge[own[items[k]]].name : frame_comp_in[own[-1 - items[k]]];
                 kd[k] = items[k] < 0 ? 1 : own_challenge[own[items[k]]].stock == FRAME_HOLD_STOCK ? 2 : 0;
                 ct[k] = 0;
+                hp[k] = items[k] < 0 ? flist_help_of(frame_path, nm[k])        /* Simon (2026-12-14): its help */
+                      : flist_help_of(own_challenge[own[items[k]]].folder, nm[k]);
                 if (items[k] < 0) {                          /* Simon (2026-12-14): a folder says what it holds */
                     pm_snprintf(sub_path, sizeof sub_path, "%s/%s", frame_path, nm[k]);
                     ct[k] = challenge_frame_level(n, own, folders, sub_path, sub_items, sub_comp);
@@ -18819,7 +18839,8 @@ static void challenge_menu_frame(pm_reg *r)
             nm[m] = "BACK";
             kd[m] = 3;
             ct[m] = 0;
-            flist_show(frame_path, m, frame_sub, nm, kd, ct);
+            hp[m] = 0;
+            flist_show(frame_path, m, frame_sub, nm, kd, ct, hp);
             if (cmsg > 0 && pm_message_set((unsigned)cmsg, " ")) { frame_caption_msg = (unsigned)cmsg; frame_caption_word = " "; }
         } else if (flist_up) flist_hide();
         /* PAD-1715: this frame's press moves the cursor off our entry after this point and the game draws the frame
@@ -39722,6 +39743,17 @@ static void msel_arm(void)
                 flist_root = 1;
             } else if (str_starts(p, "modes_folder ")) {
                 str_copy(msel_folder, sizeof msel_folder, p + 13, sizeof msel_folder);
+            } else if (str_starts(p, "help ")) {            /* Simon (2026-12-14): help <path>|<text> */
+                const char *bar = p + 5;
+                unsigned l = 0;
+                while (bar[l] && bar[l] != '|') l++;
+                if (bar[l] == '|' && flist_n_helps < FLIST_HELPS && l < sizeof flist_helps[0].key) {
+                    str_copy(flist_helps[flist_n_helps].key, sizeof flist_helps[0].key, bar, l + 1);
+                    flist_helps[flist_n_helps].key[l] = 0;
+                    str_copy(flist_helps[flist_n_helps].text, sizeof flist_helps[0].text, bar + l + 1,
+                             sizeof flist_helps[0].text);
+                    flist_n_helps++;
+                }
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
                 msel_hold(p + 5);
             } else if (str_starts(p, "left ") || str_starts(p, "right ") || str_starts(p, "action ")) {
@@ -40462,11 +40494,38 @@ static void flist_line(const char *w, float x, float y, float size, unsigned ink
 
 /* `m` entries in names[0..m-1], the BACK row names[m]; kinds as flist_help's, counts a folder's */
 static char flist_key[96];
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts)
+/* a help line in the box under the rows: up to two lines `room` wide, split between words (tests lift it verbatim
+ * apart from the measuring) */
+static void flist_help_box(const char *text, float x, float y, float room)
+{
+    char a[96], b[96];
+    unsigned i = 0, cut = 0, l = 0;
+    float size = 26.0f;
+    while (text[l]) l++;
+    if (pm_gfx_text_width(prc_gfx_fnt, text, size) <= room) {
+        pm_gfx_text(prc_gfx_fnt, text, x, y + 16.0f, size, PM_ALIGN_LEFT, 0xd8dce8u, 1.0f, 0);
+        return;
+    }
+    for (i = 0; i < l && i + 1 < sizeof a; i++) {             /* the last space that still fits on line one */
+        a[i] = text[i];
+        a[i + 1] = 0;
+        if (text[i] == ' ' && pm_gfx_text_width(prc_gfx_fnt, a, size) <= room) cut = i;
+    }
+    if (!cut) cut = l / 2;
+    str_copy(a, sizeof a, text, sizeof a);
+    a[cut < sizeof a ? cut : sizeof a - 1] = 0;
+    str_copy(b, sizeof b, text + cut + (text[cut] == ' ' ? 1 : 0), sizeof b);
+    pm_gfx_text(prc_gfx_fnt, a, x, y + 2.0f, size, PM_ALIGN_LEFT, 0xd8dce8u, 1.0f, 0);
+    size = pm_gfx_text_width(prc_gfx_fnt, b, 26.0f) > room ? 26.0f * room / pm_gfx_text_width(prc_gfx_fnt, b, 26.0f) : 26.0f;
+    pm_gfx_text(prc_gfx_fnt, b, x, y + 34.0f, size, PM_ALIGN_LEFT, 0xd8dce8u, 1.0f, 0);
+}
+
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts,
+                       const char **helps)
 {
     const struct pm_mode *was = current;
     char key[96], w[160];
-    int k, rows, first, n = m + 1;
+    int k, rows, first, n = m + 1, any_help = 0;
     unsigned at = 0, x;
     float track, thumb, top;
     pm_snprintf(key, sizeof key, "%s#%d#%d", path, sub, m);
@@ -40475,8 +40534,10 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     current = &drawn_owner;
     flist_icons();                                           /* (the set is the drawing's own: looked up as it) */
     rows = n < FLIST_ROWS ? n : FLIST_ROWS;
+    for (k = 0; helps && k < n; k++)
+        if (helps[k] && helps[k][0]) any_help = 1;         /* the help box is there for the whole list, or not at all */
     {
-        float ph = 100.0f + FLIST_ROW_H * (float)rows + 86.0f;   /* the panel's height, its top, the first row */
+        float ph = 100.0f + FLIST_ROW_H * (float)rows + 86.0f + (any_help ? 92.0f : 0.0f);   /* its height, top, first row */
         float py = 384.0f - ph / 2.0f, ptop = py + 100.0f, cw = 0.0f;
     if (pm_gfx_begin()) {
         pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
@@ -40516,6 +40577,12 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             if (first > 0) flist_pic(flist_icon[4], 680.0f - 14.0f, ptop - 32.0f, 28.0f, 0xffc828u);
             if (first + rows < n)
                 flist_pic(flist_icon[5], 680.0f - 14.0f, ptop + FLIST_ROW_H * (float)rows, 28.0f, 0xffc828u);
+        }
+        if (any_help) {                                      /* the picked row's help, in its own box */
+            float hy = ptop + FLIST_ROW_H * (float)rows + 30.0f;
+            pm_gfx_box(FLIST_X + 14.0f, hy, FLIST_W - 28.0f, 80.0f, 0x182030u, 1.0f, 0);
+            pm_gfx_box(FLIST_X + 14.0f, hy, 5.0f, 80.0f, 0xffc828u, 1.0f, 0);
+            if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + 34.0f, hy + 6.0f, FLIST_W - 68.0f);
         }
         pm_gfx_box(FLIST_X, py + ph - 56.0f, FLIST_W, 56.0f, 0x1c2233u, 1.0f, 0);   /* the help strip */
         flist_line(flist_help(kinds[sub]), 680.0f, py + ph - 40.0f, 24.0f, 0xb8bccau, PM_ALIGN_CENTER,
@@ -41185,9 +41252,10 @@ static void ftq_ahead(void) {}
 static void ftq_after_arm(void) {}
 static void prc_bonus_seen(void) {}
 static int flist_font(void) { return 0; }          /* the practice list: 32-bit Spike 2 only (Step through here) */
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts)
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts,
+                       const char **helps)
 {
-    (void)path; (void)m; (void)sub; (void)names; (void)kinds; (void)counts; (void)flist_root;
+    (void)path; (void)m; (void)sub; (void)names; (void)kinds; (void)counts; (void)helps; (void)flist_root;
 }
 static void flist_hide(void) {}
 static void flist_stale(void) {}

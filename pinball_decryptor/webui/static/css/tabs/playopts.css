@@ -121,3 +121,10 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-l-row.pm-l-back.on { background: rgba(180, 50, 30, .92); }
 .pm-l-count { top: 79.7%; color: #9aa2b4; font-size: 1.9cqw; }
 .pm-l-help { top: 89.8%; color: #b8bcca; font-size: 2.2cqw; }
+
+/* Simon (2026-12-14): a folder's or entry's help line - typed on the map, shown under the List's rows */
+.pm-help-edit { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
+.pm-help-in { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, #444);
+  background: var(--bg-2, #1b1f2a); color: inherit; font: inherit; }
+.pm-list .pm-l-text { position: absolute; left: 4%; right: 4%; top: 83%; font-size: 1.7cqw; color: #d8dce8;
+  border-left: 3px solid #ffc828; padding-left: 1%; line-height: 1.25; }

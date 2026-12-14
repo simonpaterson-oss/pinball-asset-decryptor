@@ -165,7 +165,8 @@ class PlayOptionsTab(TabService):
                     "modes": PMn.game_modes(project),
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),
                     "practice": FT_PRACTICE_KEY in SM.on_keys(project),
-                    "limits": {"name": PMn.NAME_MAX, "path": PMn.PATH_MAX, "entries": PMn.ENTRIES_MAX}}
+                    "limits": {"name": PMn.NAME_MAX, "path": PMn.PATH_MAX, "entries": PMn.ENTRIES_MAX,
+                               "help": PMn.HELP_MAX}}
         except Exception:                                   # noqa: BLE001 - shown as the plain menu
             return {}
 

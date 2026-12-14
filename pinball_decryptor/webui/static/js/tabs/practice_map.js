@@ -149,6 +149,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const help = scr.help || {};
     const kindOf = (n) => (n.kind === "back" || n.kind === "hold" ? n.kind : OPENS[n.kind] ? "folder" : "entry");
     const entries = list.length - 1;
+    const anyHelp = list.some((n) => n.help);
     listView = html`<div class="pm-list">
       <div class="pm-l-head">${["PRACTICE", ...heads].join(" / ")}</div>
       <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
@@ -156,6 +157,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
         return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, first + k === i && "on")}>${n.name}${kd === "folder" ? "  >" : ""}</div>`;
       })}</div>
       <div class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : " "}</div>
+      ${anyHelp ? html`<div class="pm-l-text">${(cur && cur.help) || ""}</div>` : null}
       <div class="pm-l-help">${help[kindOf(cur)] || ""}</div>
     </div>`;
   }
@@ -273,6 +275,16 @@ export function PracticeMap({ m }) {
     f.list.splice(f.i, 1);
     return null;
   });
+  // Simon (2026-12-14: "User MAY want help text on each item"): the picked box's help line
+  const setHelp = (node, text) => {
+    const help = String(text || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, lim.help || 90);
+    if (help === (node.help || "")) return;
+    const next = copy(tree);
+    const n = atPath(next, pathOf(tree, node));
+    if (help) n.help = help; else delete n.help;
+    commit(next);
+    setSel(n);
+  };
   const rename = (node, text) => {
     const name = nameOf(text, lim.name);
     setEdit(null);
@@ -361,6 +373,16 @@ export function PracticeMap({ m }) {
           title="GAME MODES and FLIPPER TECHNIQUES only, as before any layout.">Plain menu<//>
       </div>
       <div class="pm-count small">${entries} of ${lim.entries} entries the machine can show. Drag a box to move it. Drop on the middle of a folder to put it inside. Double-click a name to rename it.</div>
+      <div class=${cx("pm-help-edit", !sel && "pm-style-off")} title=${sel ? "" : "Click a folder or an entry first."}>
+        <span class="pm-style-k">Help text</span>
+        <input key=${sel ? fullName(tree, pathOf(tree, sel) || []) : "none"} class="pm-help-in" disabled=${!sel}
+          maxlength=${lim.help || 90} defaultValue=${sel ? sel.help || "" : ""}
+          placeholder=${sel ? `What ${sel.name} is, shown under the List's rows on the machine` : "Click a folder or an entry first"}
+          onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          onBlur=${(e) => sel && setHelp(sel, e.currentTarget.value)}
+          title="Shown in a box under the rows when this folder or entry is picked, in the List style. Up to two lines." />
+        <span class="small muted">${sel ? `${(sel.help || "").length} / ${lim.help || 90}` : ""}</span>
+      </div>
       <div class="pm-scroll">
         <div class="pm-map" style=${`width:${width}px;height:${height}px`}>
           <svg class="pm-wires" width=${width} height=${height}>
