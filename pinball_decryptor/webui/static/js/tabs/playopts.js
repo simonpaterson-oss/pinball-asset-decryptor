@@ -389,6 +389,8 @@ function StartMenuPage({ p }) {
           title=${m.count_known ? m.count_help : noCount} onChange=${(v) => call("playopts.set_start_menu_row", v)} />
       <//>
     </div>
+  </div>`;
+}
 
 // ---------------------------------------------------------------- Practice menu (Simon, 2026-12-13)
 // the map and the start menu screen are practice_map.js
