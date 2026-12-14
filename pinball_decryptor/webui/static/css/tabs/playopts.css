@@ -147,3 +147,20 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-col { display: flex; align-items: center; gap: 4px; }
 .pm-col input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line, #444); background: none; }
 .pm-sel { padding: 2px 6px; border-radius: 6px; background: var(--bg-2, #1b1f2a); color: inherit; border: 1px solid var(--line, #444); }
+
+/* Simon (2026-12-14): the Attract menu tab on the Service menu tab's map (svcmenu.css mm-*): its own bits */
+.am-body { flex: 0 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.pm-board .mm-node.pm-picked, .pm-board .mm-tile.pm-picked { box-shadow: 0 0 0 2px #fff; }
+.pm-board .pm-bad { outline: 2px dashed #e05555; outline-offset: 2px; }
+.pm-board .pm-unlisted { opacity: .5; }
+.pm-board .mm-page .small.muted { flex: none; font-size: 11px; letter-spacing: .04em; }
+.pm-board .mm-tile .mm-x { margin-left: auto; }
+.mm-usage .mm-new.pm-new-entry, .mm-pool .mm-new.pm-new-entry { position: static; width: 100%; cursor: grab; --pc: #e05555;
+  background: color-mix(in srgb, var(--pc) 18%, var(--panel-2, #2a2d33)); border: 2px dashed var(--pc); color: var(--ink, #eee); }
+.pm-hero-row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.pm-hero-row .pm-screen-wrap { flex: 1 1 520px; min-width: 0; }
+.pm-picked-box { flex: 0 0 240px; box-sizing: border-box; padding: 10px; border: 1px solid var(--line-2, #555); border-radius: 8px;
+  display: flex; flex-direction: column; gap: 6px; }
+.pm-picked-box textarea { font: inherit; font-size: 13px; resize: vertical; background: var(--panel, #1e2126); color: inherit;
+  border: 1px solid var(--line-2, #555); border-radius: 4px; padding: 4px 6px; }
+.pm-picked-box p { margin: 0; }

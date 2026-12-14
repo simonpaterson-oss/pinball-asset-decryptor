@@ -4,13 +4,16 @@
 // and help lines; practice_map.js). The settings are saved through webui/tabs/attractmenu.py.
 import { html, PageHead, Card, Button, Check, Note, Empty, Select, call } from "../core/ui.js";
 import { useNs } from "../core/store.js";
-import { PracticeMap } from "./practice_map.js";
+import { PracticeMap, StyleBar } from "./practice_map.js";
 
-// the map's styles are the Play options tab's, where it was first (they are not loaded until that tab is)
-if (!document.querySelector('link[href="/static/css/tabs/playopts.css"]')) {
-  const l = document.createElement("link");
-  l.rel = "stylesheet"; l.href = "/static/css/tabs/playopts.css";
-  document.head.appendChild(l);
+// the map is the Service menu tab's (svcmenu.css), the screen and the List's drawing were the Play options tab's
+// (playopts.css): both loaded here, as those tabs load them only when they are opened
+for (const f of ["svcmenu", "playopts"]) {
+  if (!document.querySelector(`link[href="/static/css/tabs/${f}.css"]`)) {
+    const l = document.createElement("link");
+    l.rel = "stylesheet"; l.href = `/static/css/tabs/${f}.css`;
+    document.head.appendChild(l);
+  }
 }
 
 function Countdown({ m }) {
@@ -36,14 +39,12 @@ export default function AttractMenuTab() {
   const m = a.practice || {};
   return html`<div class="page po-page">
     <${PageHead} title="Attract menu" sub="The menu both flipper buttons open in attract: how long it waits, and the folders under PRACTICE." />
-    ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div style="flex:0 0 auto">
+    ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div class="am-body">
       <${Countdown} m=${a.startmenu || {}} />
-      <h2 class="h2" style="margin:18px 0 8px">PRACTICE</h2>
-      <div class="pm-page">
-        ${!m.practice ? html`<${Note} kind="warn">It needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the menu.
-          <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
-        ${m.tree ? html`<${PracticeMap} m=${m} />` : null}
-      </div>
+      ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}
+      ${!m.practice ? html`<${Note} kind="warn">PRACTICE needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the menu.
+        <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
+      ${m.tree ? html`<${PracticeMap} m=${m} />` : null}
     </div>`}
   </div>`;
 }

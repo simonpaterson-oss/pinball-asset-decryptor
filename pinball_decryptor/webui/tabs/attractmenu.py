@@ -78,6 +78,81 @@ class AttractMenuTab(TabService):
         po = self._po()
         return self._after(bool(po is not None and po.set_practice_tree(tree)))
 
+    # ---- Simon (2026-12-14: "we MUST be as consistent as possible across as many areas as possible"): the Service menu
+    # tab's Save layout / Load layout / Clear, for this menu
+    LAYOUT_FILE_KIND = "pad-attract-menu-layout"
+
+    @rpc
+    def clear_layout(self):
+        """No folders: every PRACTICE folder taken off the map (PAD's own folders then sit at the end of PRACTICE)."""
+        po = self._po()
+        return self._after(bool(po is not None and po.set_practice_tree([])))
+
+    @rpc
+    def save_layout(self):
+        """The menu as it is, to a file: the PRACTICE folders, their help lines, the style and the countdown."""
+        import json
+        import os
+        from ...plugins.stern import practice_menu as PMn
+        from ...plugins.stern import start_menu as SMn
+        project = self._project()
+        if not project:
+            return False
+        path = self.window.ask_save("attractmenu_layout", "Save the attract menu layout",
+                                    initialfile="Attract menu layout.json", defaultextension=".json",
+                                    filetypes=[("Attract menu layout", "*.json"), ("All files", "*.*")])
+        if not path:
+            return False
+        tree = PMn.load(project)
+        out = {"kind": self.LAYOUT_FILE_KIND, "version": 1,
+               "tree": tree if tree is not None else PMn.clean(PMn.PLAIN), "options": PMn.options(project),
+               "countdown": SMn.load(project).get("count")}
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(out, f, indent=1)
+        except OSError as e:
+            self.toast("Could not save the layout: %s" % e, "error")
+            return False
+        self.toast("Saved %s" % os.path.basename(path), "success")
+        return True
+
+    @rpc
+    def load_layout(self):
+        """A layout saved before, onto this project."""
+        import json
+        import os
+        from ...plugins.stern import practice_menu as PMn
+        from ...plugins.stern import start_menu as SMn
+        project = self._project()
+        if not project:
+            return False
+        path = self.window.ask_open("attractmenu_layout", "Load an attract menu layout",
+                                    filetypes=[("Attract menu layout", "*.json"), ("All files", "*.*")])
+        if not path:
+            return False
+        try:
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError) as e:
+            self.toast("Could not read the layout: %s" % e, "error")
+            return False
+        if not isinstance(st, dict) or st.get("kind") != self.LAYOUT_FILE_KIND or not isinstance(st.get("tree"), list):
+            self.toast("That file is not an attract menu layout.", "error")
+            return False
+        try:
+            PMn.save(project, st["tree"])
+            if isinstance(st.get("options"), dict):
+                PMn.save_options(project, **st["options"])
+            if "countdown" in st:
+                count = st.get("countdown")
+                SMn.save(project, int(count) if isinstance(count, int) else None)
+        except Exception as e:                              # noqa: BLE001 - a damaged file, told
+            self.toast("Could not load the layout: %s" % e, "error")
+            return False
+        self.publish()
+        self.toast("Loaded %s" % os.path.basename(path), "success")
+        return True
+
     def on_show(self):
         self.publish()
 

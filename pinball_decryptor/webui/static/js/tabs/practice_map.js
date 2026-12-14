@@ -8,7 +8,8 @@
 // Simon (2026-12-13): the menu's style - Step through (one entry at a time on the game's own screen) or List (an open
 // folder drawn as a scrolling list with a BACK row; both flipper buttons held 1 second go back a level) - and the List's
 // settings; Start always starts a game ("Start always starts a normal game").
-import { html, useState, useEffect, useRef, Button, Icon, Seg, call, cx } from "../core/ui.js";
+import { html, useState, useEffect, useRef, Button, Card, Icon, Seg, call, cx } from "../core/ui.js";
+import { PAGE_COLOURS, FolderIcon, MapName, jumpTo, nameWidth } from "./svcmenu.js";
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
 const COL = 44, ROW = 38, NODE_W = 270, NODE_H = 30, ROOT_W = 220;   // a level is indented COL under its folder
@@ -203,7 +204,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
 }
 
 // the menu's style, the List's setting, and (Simon, 2026-12-14) the controls and the List's colours
-function StyleBar({ m }) {
+export function StyleBar({ m }) {
   const opts = m.options || { style: "step", top: "steps", hold: "both", hold_ms: 1000, action: "play", colors: {} };
   const set = (k, v) => call("attractmenu.set_practice_options", { [k]: v });
   const off = opts.style !== "list";
@@ -271,27 +272,48 @@ function StyleBar({ m }) {
 }
 
 // ------------------------------------------------------------------ the map
+// Simon (2026-12-14): "we MUST be as consistent as possible across as many areas as possible" - the map is the Service
+// menu tab's (svcmenu.js MenuMap): one "Arrange the menu" card with the same tools, the start menu on the left, its
+// folders in columns each wired to its parent in the folder's colour, the entries on the right, and the Folders and
+// Entries panels beside it; the machine screen below. The order down the map is the order on the machine.
+const MAP = { rootW: 190, fX: 300, fW: 230, sW: 210, tW: 240, tileH: 30, row: 38, groupGap: 30, pageH: 36 };
+const COL_GAP = 75;
+const ROOT_COLOUR = "#f0f0f0";
+const POOL_COLOUR = "#e05555";
+const FOLDER_CHROME = 112, TILE_CHROME = 110;
+const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
+let hoverTimer = null;
+const PAD_FOLDERS = [
+  { kind: "modes", name: "GAME MODES", tip: "PAD lists the game's own modes in this folder." },
+  { kind: "flipper", name: "FLIPPER TECHNIQUES", tip: "PAD lists Flipper Techniques' lengths in this folder." },
+];
+
 export function PracticeMap({ m }) {
   const lim = m.limits || { name: 32, path: 63, entries: 96 };
   const [tree, setTree] = useState(() => copy(m.tree));
   const [hist, setHist] = useState({ undo: [], redo: [] });
   const [sel, setSel] = useState(null);               // a node of tree
   const [edit, setEdit] = useState(null);             // a node being renamed
-  const [drag, setDrag] = useState(null);
-  const [over, setOver] = useState(null);             // { node, how }
+  const [drag, setDrag] = useState(null);             // { kind: "node", node } | { kind: "new", what: "folder" | "hold" } | { kind: "pad", what }
+  const [over, setOver] = useState(null);             // { to, how, bad }
+  const [hot, setHot] = useState(null);
+  const [flash, setFlash] = useState(null);
+  const [warning, setWarning] = useState(null);
   const [nav, setNav] = useState({ folders: [], i: 0 });
   const sent = useRef(null);
   useEffect(() => {                                   // the server's layout, unless it is the one just sent
     const s = JSON.stringify(m.tree || []);
-    if (s !== sent.current) { setTree(copy(m.tree)); setSel(null); setNav({ folders: [], i: 0 }); setHist({ undo: [], redo: [] }); }
+    if (s !== sent.current) { setTree(copy(m.tree)); setSel(null); setNav({ folders: [], i: 0 }); }
     sent.current = null;
   }, [JSON.stringify(m.tree || [])]);
 
-  const commit = (next) => {
-    setHist({ undo: [...hist.undo, copy(tree)].slice(-50), redo: [] });
+  const remember = () => setHist((h) => ({ undo: [...h.undo, copy(tree)].slice(-50), redo: [] }));
+  const commit = (next, moved) => {
+    remember();
     setTree(next);
     sent.current = JSON.stringify(next);
     call("attractmenu.set_practice_tree", next);
+    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
   };
   const back = (from, to) => {
     if (!hist[from].length) return;
@@ -303,198 +325,316 @@ export function PracticeMap({ m }) {
   };
   useEffect(() => {
     const k = (e) => {
-      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); back("undo", "redo"); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); back("redo", "undo"); }
+      if (!(e.ctrlKey || e.metaKey) || (e.target.closest && e.target.closest("input, textarea, select"))) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) { e.preventDefault(); back("undo", "redo"); }
+      else if (key === "y" || (key === "z" && e.shiftKey)) { e.preventDefault(); back("redo", "undo"); }
     };
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   });
+  // a click away from a name box lets go of it (as on the Service menu tab)
+  useEffect(() => {
+    const away = (e) => { if (!(e.target.closest && e.target.closest("input, select, .sm-name"))) setEdit(null); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, []);
+  const warn = (at, text) => {
+    setWarning({ text, at, n: Date.now() });
+    setTimeout(() => setWarning((w) => (w && w.at === at && w.text === text ? null : w)), 5000);
+  };
 
-  // a change made on a copy: fn(copy, node-in-copy-of(sel))
-  const change = (fn) => {
+  // ---- what is where
+  const own = ((m.screen || {}).own || []);
+  const folders = [];                                  // every folder node, in the menu's order (for the colours)
+  (function walk(list) { for (const n of list) if (OPENS[n.kind]) { folders.push(n); if (n.kind === "folder") walk(n.items || []); } })(tree);
+  const colourOf = (n) => PAGE_COLOURS[Math.max(0, folders.indexOf(n)) % PAGE_COLOURS.length];
+  const placedPad = new Set(); (function walk(list) { for (const n of list) { if (FILLED[n.kind]) placedPad.add(n.kind); walk(n.items || []); } })(tree);
+  const padFree = PAD_FOLDERS.filter((f) => !placedPad.has(f.kind) && (f.kind !== "flipper" || m.flipper));
+  const entries = (function count(list) { return list.reduce((a, n) => a + (n.kind === "hold" ? 1 : filledKids(n, m) ? filledKids(n, m).length : count(n.items || [])), 0); })(tree);
+  const depthOf = (n) => { const p = pathOf(tree, n); return p ? p.length : 1; };
+  const heightOf = (n) => (n.kind === "folder" ? 1 + Math.max(0, ...(n.items || []).filter((q) => q.kind === "folder").map(heightOf)) : 1);
+  const problems = m.problems || {};
+  const fullOf = (n) => fullName(tree, pathOf(tree, n) || []);
+
+  // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
+  const whyNot = (to, how) => {
+    if (!drag) return "";
+    const src = drag.kind === "node" ? drag.node : null;
+    const isEntry = drag.kind === "new" ? drag.what === "hold" : src ? src.kind === "hold" : false;
+    if (to === "root") return isEntry ? "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder." : "";
+    if (src && (src === to || within(src, to))) return "A folder can't go inside itself.";
+    if (how === "inside") {
+      if (FILLED[to.kind]) return `PAD fills ${to.name} itself, so nothing else goes in it.`;
+      if (to.kind === "hold") return "An entry can't hold anything. Drop it on a folder.";
+    } else if (isEntry && depthOf(to) === 1) {
+      return "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder.";
+    }
+    return "";
+  };
+  // a change made on a copy of the tree: fn(copy, node-in-copy) -> the node to flash
+  const edit2 = (node, fn) => { const next = copy(tree); const n = node ? atPath(next, pathOf(tree, node)) : null; const out = fn(next, n); commit(next, out); return out; };
+  const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
+  const drop = (to, how) => {
+    const why = whyNot(to, how);
+    if (why) { warn(to === "root" ? "root" : fullOf(to), why); return; }
     const next = copy(tree);
-    const p = sel ? pathOf(tree, sel) : null;
-    const s = p ? atPath(next, p) : null;
-    const made = fn(next, s);
-    commit(next);
-    if (made) { setSel(made); setEdit(made); }
+    let moved;
+    if (drag.kind === "node") {
+      moved = atPath(next, pathOf(tree, drag.node));
+      const f = find(next, moved); f.list.splice(f.i, 1);
+    } else if (drag.kind === "pad") {
+      const p = PAD_FOLDERS.find((x) => x.kind === drag.what);
+      moved = { name: p.name, kind: p.kind, items: [] };
+    } else moved = null;
+    const target = to === "root" ? null : atPath(next, pathOf(tree, to));
+    const listOf = target ? (how === "inside" ? target.items : find(next, target).list) : next;
+    if (!moved) moved = { name: fresh(drag.what === "folder" ? "NEW FOLDER" : "NEW ENTRY", listOf), kind: drag.what, items: [] };
+    if (!target) next.push(moved);
+    else if (how === "inside") target.items.push(moved);
+    else { const g = find(next, target); g.list.splice(how === "before" ? g.i : g.i + 1, 0, moved); }
+    commit(next, moved);
+    setSel(moved);
+    if (drag.kind === "new") setEdit(moved);
   };
-  const fresh = (word, list) => {
-    const names = new Set(list.map((n) => n.name));
-    for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; }
+  const remove = (node) => edit2(node, (t, n) => { const f = find(t, n); f.list.splice(f.i, 1); return null; });
+  const rename = (node, text) => {
+    const name = nameOf(text, lim.name);
+    if (!name || name === node.name) return;
+    edit2(node, (_t, n) => { n.name = name; setSel(n); return null; });
   };
-  const add = (kind) => change((t, s) => {
-    let list = t, at = t.length;
-    if (s && s.kind === "folder") { list = s.items; at = list.length; }
-    else if (s) { const f = find(t, s); list = f.list; at = f.i + 1; }
-    const node = { name: fresh(kind === "folder" ? "NEW FOLDER" : "NEW ENTRY", list), kind, items: [] };
-    list.splice(at, 0, node);
-    return node;
-  });
-  const remove = (node) => change((t) => {
-    const p = pathOf(tree, node);
-    const n = atPath(t, p);
-    const f = find(t, n);
-    f.list.splice(f.i, 1);
-    return null;
-  });
-  // Simon (2026-12-14: "User MAY want help text on each item"): the picked box's help line
   const setHelp = (node, text) => {
     const help = String(text || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, lim.help || 90);
     if (help === (node.help || "")) return;
-    const next = copy(tree);
-    const n = atPath(next, pathOf(tree, node));
-    if (help) n.help = help; else delete n.help;
-    commit(next);
-    setSel(n);
-  };
-  const rename = (node, text) => {
-    const name = nameOf(text, lim.name);
-    setEdit(null);
-    if (!name || name === node.name) return;
-    const next = copy(tree);
-    const n = atPath(next, pathOf(tree, node));
-    n.name = name;
-    commit(next);
-    setSel(n);
-  };
-  const move = (src, dst, how) => {
-    if (!src || src === dst || (dst && within(src, dst))) return;
-    const next = copy(tree);
-    const s = atPath(next, pathOf(tree, src));
-    const d = dst ? atPath(next, pathOf(tree, dst)) : null;
-    const f = find(next, s);
-    f.list.splice(f.i, 1);
-    if (!d) next.push(s);
-    else if (how === "inside") d.items.push(s);
-    else { const g = find(next, d); g.list.splice(how === "before" ? g.i : g.i + 1, 0, s); }
-    commit(next);
-    setSel(s);
+    edit2(node, (_t, n) => { if (help) n.help = help; else delete n.help; setSel(n); return null; });
   };
 
-  // where each box goes: the start menu's own entries, then the PRACTICE folders, depth first
-  const boxes = [];
-  const wires = [];
-  let row = 1;
-  const own = ((m.screen || {}).own || []);
-  boxes.push({ id: "root", x: 0, y: 0, root: true });
-  own.forEach((n) => { boxes.push({ id: "own:" + n, x: COL, y: row * ROW, own: n }); wires.push({ from: "root", to: "own:" + n, c: "#8a8f98" }); row++; });
-  const place = (list, depth, parent, colour) => {
-    list.forEach((node, k) => {
-      const c = colour || COLOURS[k % COLOURS.length];
-      const id = "n" + boxes.length;
-      boxes.push({ id, x: COL + depth * COL, y: row * ROW, node, c, depth });
-      wires.push({ from: parent, to: id, c });
-      row++;
-      const kids = filledKids(node, m);
-      if (kids) {
-        const shown = kids.length > 4 ? [...kids.slice(0, 3), { name: `+ ${kids.length - 3} more`, kind: "more" }] : kids;
-        shown.forEach((g) => { const gid = "g" + boxes.length; boxes.push({ id: gid, x: COL + (depth + 1) * COL, y: row * ROW, gen: g, c }); wires.push({ from: id, to: gid, c }); row++; });
-      } else place(node.items || [], depth + 1, id, c);
-    });
+  // ---- where everything sits: the start menu's own entries, then PRACTICE in the machine's order, each folder centred
+  // on what it holds; a column for each level of folders, the entries on the right
+  const widest = (xs, min, chrome) => Math.max(min, ...xs.map((x) => nameWidth(x) + chrome));
+  const deepest = Math.max(1, ...folders.map(depthOf));
+  const colW = [0], colX = [0];
+  for (let d = 1; d <= deepest; d++) {
+    colW[d] = widest(folders.filter((f) => depthOf(f) === d).map((f) => (d === 1 ? "PRACTICE " : "") + f.name), d === 1 ? MAP.fW : MAP.sW, FOLDER_CHROME);
+    colX[d] = d === 1 ? MAP.fX : colX[d - 1] + colW[d - 1] + COL_GAP;
+  }
+  const tileX = colX[deepest] + colW[deepest] + COL_GAP;
+  const tiles = [], nodes = [], lines = [];
+  let y = 0;
+  own.forEach((n) => { tiles.push({ id: "own:" + n, own: n, y, parent: null }); y += MAP.row; });
+  if (own.length) y += MAP.groupGap;
+  const putList = (list, parent, colour) => {
+    for (const n of list) {
+      if (OPENS[n.kind]) {
+        const top = y, c = colourOf(n);
+        const kids = filledKids(n, m);
+        if (kids) {
+          const shown = kids.length > 4 ? [...kids.slice(0, 3), { name: `+ ${kids.length - 3} more`, kind: "more" }] : kids;
+          shown.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row; });
+        } else putList(n.items || [], n, c);
+        if (y === top) y += MAP.row;
+        nodes.push({ node: n, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, parent, c });
+        if (!parent) y += MAP.groupGap / 2;
+      } else { tiles.push({ id: fullOf(n), node: n, y, parent, c: colour }); y += MAP.row; }
+    }
   };
-  place(tree, 0, "root", null);
-  const byId = Object.fromEntries(boxes.map((b) => [b.id, b]));
-  const height = Math.max(row * ROW, 80) + 10;
-  const width = Math.max(...boxes.map((b) => b.x + NODE_W)) + 10;
-  const problems = m.problems || {};
-  const entries = (function count(list) { return list.reduce((a, n) => a + (n.kind === "hold" ? 1 : filledKids(n, m) ? filledKids(n, m).length : count(n.items || [])), 0); })(tree);
+  putList(tree, null, null);
+  const H = Math.max(y, 90);
+  const W = tileX + MAP.tW + 4;
+  const rootY = Math.max(0, Math.min(H / 2 - 40, 205));     // near the top, as Machine Settings is on the Service menu tab
+  const nodeAt = new Map(nodes.map((q) => [q.node, q]));
+  const outOf = (parent) => (parent ? [colX[depthOf(parent)] + colW[depthOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2] : [MAP.rootW, rootY + 40]);
+  for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[depthOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
+  for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
+  // the hovered box's line and the lines up to the start menu, and for a folder the lines to all it holds
+  const hotLines = new Set();
+  if (hot && !drag) {
+    const up = (n) => { for (let p = n; p; p = (find(tree, p) || {}).parent) hotLines.add("w" + fullOf(p)); };
+    if (hot === "root") lines.forEach((l) => hotLines.add(l.key));
+    else {
+      const h = hot.node;
+      const line = lines.find((l) => l.node === h);
+      if (line) hotLines.add(line.key);
+      const par = (find(tree, h) || {}).parent;
+      if (par) up(par);
+      if (OPENS[h.kind]) lines.forEach((l) => { if (l.parent && (l.parent === h || within(h, l.parent))) hotLines.add(l.key); });
+    }
+  }
+  const hoverOn = (what) => ({
+    onMouseEnter: () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => setHot(what), HOVER_IN_MS); },
+    onMouseLeave: () => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => setHot(null), HOVER_OUT_MS); },
+  });
+  const wire = (l, more) => {
+    const [x1, y1] = l.from; const mx = (x1 + l.x) / 2;
+    return html`<path key=${(more ? "h" : "") + l.key} class=${cx("mm-wire", flash && l.node === flash && "lit", more)} stroke=${l.c} style=${{ color: l.c }}
+      d=${`M${x1},${y1} C${mx},${y1} ${mx},${l.y} ${l.x},${l.y}`} />`;
+  };
 
+  // ---- the machine screen follows the picked box
   const onShow = (cur) => { if (cur && find(tree, cur)) setSel(cur); };
-  // after a change the screen follows the picked box in the new layout (the old one's folders are gone)
-  useEffect(() => { if (sel && pathOf(tree, sel)) show(sel); else setNav({ folders: [], i: 0 }); }, [tree]);
-  const show = (node) => {                            // a box clicked: the screen shows it
+  useEffect(() => { if (sel && pathOf(tree, sel)) show(sel, true); else setNav({ folders: [], i: 0 }); }, [tree]);
+  const show = (node, quiet) => {
     setSel(node);
     const p = pathOf(tree, node);
     if (!p) return;
-    const folders = p.slice(0, -1).map((_, j) => atPath(tree, p.slice(0, j + 1)));
-    const parentList = folders.length ? kidsOf(folders[folders.length - 1], m).filter((n) => listed(n, m)) : [...own.map((n) => ({ name: n, kind: "own" })), ...tree.filter((n) => listed(n, m))];
+    const fs = p.slice(0, -1).map((_, j) => atPath(tree, p.slice(0, j + 1)));
+    const parentList = fs.length ? kidsOf(fs[fs.length - 1], m).filter((n) => listed(n, m)) : [...own.map((n) => ({ name: n, kind: "own" })), ...tree.filter((n) => listed(n, m))];
     const i = parentList.indexOf(node);
-    if (i >= 0) setNav({ folders, i });
+    if (i >= 0) setNav({ folders: fs, i });
+    if (!quiet) jumpTo(".pm-hero");
   };
 
-  const zone = (e, node) => {
+  // ---- drag and drop
+  const howAt = (e, node) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const y = (e.clientY - r.top) / r.height;
-    if (node.kind === "folder" && y > 0.3 && y < 0.7) return "inside";
-    return y < 0.5 ? "before" : "after";
+    const at = (e.clientY - r.top) / r.height;
+    if (OPENS[node.kind] && at >= 0.3 && at <= 0.7) return "inside";
+    return at < 0.5 ? "before" : "after";
   };
-  const why = (node) => (drag && within(drag, node) ? "A folder can't go inside itself." : "");
+  const target = (to) => ({
+    onDragOver: (e) => {
+      if (!drag) return;
+      e.preventDefault(); e.stopPropagation();
+      const how = to === "root" ? "inside" : howAt(e, to);
+      const bad = !!whyNot(to, how);
+      if (!over || over.to !== to || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
+    },
+    onDragLeave: () => setOver(null),
+    onDrop: (e) => { e.preventDefault(); e.stopPropagation(); if (drag) drop(to, to === "root" ? "inside" : howAt(e, to)); setDrag(null); setOver(null); },
+  });
+  const ring = (to) => {
+    const at = to === "root" ? "root" : fullOf(to);
+    if (warning && warning.at === at && Date.now() - warning.n < 1400) return "deny";
+    if (!drag) return "";
+    if (over && over.to === to) return over.bad ? "deny-over" : over.how === "before" ? "over-before" : over.how === "after" ? "over-after" : "over";
+    return !whyNot(to, "inside") || (to !== "root" && !whyNot(to, "before")) ? "can" : "full";
+  };
+  const grab = (what) => ({
+    onDragStart: (e) => { e.dataTransfer.setData("text/plain", "x"); setDrag(what); },
+    onDragEnd: () => { setDrag(null); setOver(null); },
+  });
+  const nameEl = (n, pre) => html`<${MapName} value=${n.name} placeholder=${n.name} max=${lim.name} editing=${edit === n}
+    onEdit=${(on) => setEdit(on ? n : null)} onSave=${(v) => rename(n, v)} />${pre}`;
 
-  return html`<div class="pm-wrap">
-    <div class="pm-map-card">
-      <${StyleBar} m=${m} />
-      <div class="pm-tools">
-        <${Button} size="sm" icon="plus" onClick=${() => add("folder")} title="A new folder: inside the picked folder, or after the picked entry.">Add folder<//>
-        <${Button} size="sm" icon="plus" onClick=${() => add("hold")} title="A new entry that is shown but not set up yet.">Add entry<//>
-        <span class="pm-gap"></span>
-        <${Button} size="sm" icon="undo" disabled=${!hist.undo.length} onClick=${() => back("undo", "redo")} title="Undo the last change (Ctrl+Z).">Undo<//>
-        <${Button} size="sm" icon="redo" disabled=${!hist.redo.length} onClick=${() => back("redo", "undo")} title="Redo what was undone (Ctrl+Y).">Redo<//>
-        <${Button} size="sm" onClick=${() => call("attractmenu.set_practice_layout", true)} cls=${cx(m.example && "pm-on")}
-          title="Basic, Flipper and Function Training, then GAME MODES. Replaces this layout.">Example layout<//>
-        <${Button} size="sm" onClick=${() => call("attractmenu.set_practice_layout", false)} disabled=${!m.folders}
-          title="GAME MODES and FLIPPER TECHNIQUES only, as before any layout.">Plain menu<//>
-      </div>
-      <div class="pm-count small">${entries} of ${lim.entries} entries the machine can show. Drag a box to move it. Drop on the middle of a folder to put it inside. Double-click a name to rename it.</div>
-      <div class=${cx("pm-help-edit", !sel && "pm-style-off")} title=${sel ? "" : "Click a folder or an entry first."}>
-        <span class="pm-style-k">Help text</span>
-        <input key=${sel ? fullName(tree, pathOf(tree, sel) || []) : "none"} class="pm-help-in" disabled=${!sel}
-          maxlength=${lim.help || 90} defaultValue=${sel ? sel.help || "" : ""}
-          placeholder=${sel ? `What ${sel.name} is, shown under the List's rows on the machine` : "Click a folder or an entry first"}
-          onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-          onBlur=${(e) => sel && setHelp(sel, e.currentTarget.value)}
-          title="Shown in a box under the rows when this folder or entry is picked, in the List style. Up to two lines." />
-        <span class="small muted">${sel ? `${(sel.help || "").length} / ${lim.help || 90}` : ""}</span>
-      </div>
-      <div class="pm-scroll">
-        <div class="pm-map" style=${`width:${width}px;height:${height}px`}>
-          <svg class="pm-wires" width=${width} height=${height}>
-            ${wires.map((w, k) => {
-              const a = byId[w.from], b = byId[w.to];
-              const ax = a.x + 14, ay = a.y + NODE_H, by = b.y + NODE_H / 2;
-              const d = `M ${ax} ${ay} V ${by} H ${b.x}`;
-              return html`<path key=${k} d=${d} class="pm-wire" style=${`stroke:${w.c}`} />`;
-            })}
+  const hold = (m.options || {}).hold || "both";
+  return html`<div>
+    <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
+      extra=${html`<div class="row sm-jump">
+        <${Button} size="sm" onClick=${() => back("undo", "redo")} disabled=${!hist.undo.length}
+          title=${hist.undo.length ? "Undo the last change to the menu (Ctrl+Z)" : "Nothing to undo yet"}>↶ Undo<//>
+        <${Button} size="sm" onClick=${() => back("redo", "undo")} disabled=${!hist.redo.length}
+          title=${hist.redo.length ? "Redo the change you undid (Ctrl+Y)" : "Nothing to redo"}>↷ Redo<//>
+        <${Button} size="sm" onClick=${() => call("attractmenu.save_layout")}
+          title="Save this layout to a file: the folders and entries, their help lines, the menu style and the countdown">Save layout…<//>
+        <${Button} size="sm" onClick=${() => { remember(); call("attractmenu.load_layout"); }}
+          title="Load a layout saved before, from this project or another.">Load layout…<//>
+        <${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-hero")}
+          title="Scroll down to the machine screen below: the menu as the player will see it">See it on the machine ↓<//>
+        <${Button} size="sm" kind="ghost" icon="refresh" onClick=${() => { remember(); call("attractmenu.set_practice_layout", false); }}
+          title="PAD's own menu: GAME MODES and FLIPPER TECHNIQUES under PRACTICE, nothing else.">Automatic layout<//>
+        <${Button} size="sm" kind="ghost" icon="list" cls=${m.example ? "sm-example-on" : ""}
+          onClick=${() => { remember(); call("attractmenu.set_practice_layout", true); }}
+          title=${(m.example ? "The menu is laid out as the example now. It is only an example: arrange it for your own card before a Write.\n\n" : "")
+            + "Puts an example layout on the map: training folders with entries not set up yet, and GAME MODES."}>Example layout<//>
+        <${Button} size="sm" kind="ghost" icon="x" onClick=${() => { remember(); call("attractmenu.clear_layout"); }}
+          title=${"Removes every folder and entry from the map.\nPAD's own folders then show at the end of PRACTICE. Undo puts it back."}>Clear<//>
+      </div>`}>
+      <p class="small muted">The start menu's own entries first, then PRACTICE, top to bottom as the machine lists them. Drop on the
+        top or bottom edge of a box to put it above or below, or on the middle of a folder to put it inside. Click a name to
+        rename it.</p>
+      <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
+      <div class="mm-wrap">
+        <div class="mm-scroll"><div class="mm" style=${{ width: W + "px", height: H + "px" }}
+            onDragOver=${(e) => { if (drag) e.preventDefault(); }}
+            onDrop=${(e) => { e.preventDefault(); if (drag) drop("root", "inside"); setDrag(null); setOver(null); }}>
+          <svg class="mm-wires" width=${W} height=${H} aria-hidden="true">
+            ${lines.map((l) => wire(l, hotLines.size && !hotLines.has(l.key) ? "dim" : ""))}
           </svg>
-          ${boxes.map((b) => {
-            if (b.root) return html`<div key="root" class=${cx("pm-root", over && !over.node && "over")} style=${`left:0;top:0;width:${ROOT_W}px;height:${NODE_H}px`}
-              onDragOver=${(e) => { if (drag) { e.preventDefault(); setOver({ node: null }); } }}
-              onDragLeave=${() => setOver(null)}
-              onDrop=${(e) => { e.preventDefault(); move(drag, null); setDrag(null); setOver(null); }}
-              title="The game's start menu: both flipper buttons held in attract. Drop a box here to put it last on the menu.">
-              <${Icon} name="list" /><b>Start menu</b></div>`;
-            if (b.own) return html`<div key=${b.id} class="pm-node pm-own" style=${`left:${b.x}px;top:${b.y}px;width:${NODE_W}px`} title="The game's own entry. PAD leaves it as it is.">
-              <span class="pm-name">${b.own}</span><${Icon} name="lock" /></div>`;
-            if (b.gen) return html`<div key=${b.id} class="pm-node pm-gen" style=${`left:${b.x}px;top:${b.y}px;width:${NODE_W}px;--pc:${b.c}`}
-              title=${b.gen.kind === "more" ? "More of the game's modes." : "PAD puts this here."}><span class="pm-name">${b.gen.name}</span></div>`;
-            const n = b.node;
-            const full = fullName(tree, pathOf(tree, n) || []);
-            const bad = problems[full];
-            const hidden = !listed(n, m);
-            const o = over && over.node === n ? over.how : "";
-            return html`<div key=${b.id} draggable=${edit !== n}
-              class=${cx("pm-node", "k-" + n.kind, sel === n && "sel", bad && "bad", hidden && "pm-unlisted", drag === n && "dragging", o && "over-" + o)}
-              style=${`left:${b.x}px;top:${b.y}px;width:${NODE_W}px;--pc:${b.c}`}
-              title=${bad || (hidden ? "Not shown on the machine: there is nothing in it." : KIND_TIP[n.kind])}
-              onClick=${() => show(n)}
-              onDblClick=${() => setEdit(n)}
-              onDragStart=${(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", n.name); setDrag(n); }}
-              onDragEnd=${() => { setDrag(null); setOver(null); }}
-              onDragOver=${(e) => { if (!drag || drag === n || why(n)) return; e.preventDefault(); setOver({ node: n, how: zone(e, n) }); }}
-              onDrop=${(e) => { e.preventDefault(); if (over && over.node === n) move(drag, n, over.how); setDrag(null); setOver(null); }}>
-              <${Icon} name=${n.kind === "hold" ? "minus" : "folder"} />
-              ${edit === n ? html`<input class="pm-edit" maxlength=${lim.name} value=${n.name} ref=${(el) => el && !el.dataset.f && (el.dataset.f = "1", el.focus(), el.select())}
-                  onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = n.name; e.currentTarget.blur(); } }}
-                  onBlur=${(e) => rename(n, e.currentTarget.value)} onClick=${(e) => e.stopPropagation()} />`
-                : html`<span class="pm-name">${b.depth === 0 ? html`<span class="pm-pre">PRACTICE </span>` : null}${n.name}</span>`}
-              <button type="button" class="pm-x" disabled=${!!FILLED[n.kind]} onClick=${(e) => { e.stopPropagation(); remove(n); }}
-                title=${FILLED[n.kind] ? "PAD fills this folder, so it can't be removed. You can move or rename it." : n.kind === "folder" ? "Remove this folder and everything in it." : "Remove this entry."}>×</button>
+          <svg class="mm-wires mm-hot" width=${W} height=${H} aria-hidden="true">
+            ${lines.filter((l) => hotLines.has(l.key)).map((l) => wire(l, "hot"))}
+          </svg>
+          <div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
+              title="The start menu: both flipper buttons in attract. Folders dropped here go at the end of PRACTICE."
+              onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
+            <b>Start menu</b>
+            <span class="small">${own.length} entries + PRACTICE</span>
+            <span class="small muted mm-path">Both flippers in attract</span>
+          </div>
+          ${nodes.map((q) => {
+            const n = q.node, d = depthOf(n), bad = problems[fullOf(n)];
+            const count = kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length;
+            return html`<div key=${"p" + fullOf(n)} draggable=${edit !== n}
+                class=${cx("mm-node mm-page", d > 1 && "mm-sub", ring(n), flash === n && "flash", sel === n && "pm-picked", bad && "pm-bad", !listed(n, m) && "pm-unlisted")}
+                style=${{ left: colX[d] + "px", top: q.y + "px", width: colW[d] + "px", "--pc": q.c }}
+                title=${bad || (!listed(n, m) ? "Not shown on the machine: there is nothing in it." : KIND_TIP[n.kind])}
+                onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
+              <${FolderIcon} />
+              ${d === 1 ? html`<span class="small muted">PRACTICE</span>` : null}
+              ${nameEl(n)}
+              <span class="small mm-count">${count}</span>
+              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
+                title=${FILLED[n.kind] ? "Take it off the map. PAD then shows it at the end of PRACTICE." : "Remove this folder and everything in it."}>×</button>
             </div>`;
           })}
+          ${tiles.map((t) => {
+            const style = { left: tileX + "px", top: t.y + "px", width: MAP.tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
+            if (t.own) return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "default" }} title="The game's own entry. PAD leaves it as it is.">
+              <${Icon} name="lock" /><span class="mm-name">${t.own}</span></div>`;
+            if (t.gen) return html`<div key=${t.id} class="mm-tile fixed mm-blank" style=${{ ...style, cursor: "default", opacity: 0.7 }}
+              title=${t.gen.kind === "more" ? "More of the game's modes." : "PAD puts this here."}><span class="mm-name">${t.gen.name}</span></div>`;
+            const n = t.node, bad = problems[fullOf(n)];
+            return html`<div key=${t.id} draggable=${edit !== n}
+                class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), sel === n && "pm-picked", bad && "pm-bad")}
+                style=${style} title=${bad || KIND_TIP.hold}
+                onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
+              <span class="mm-grip" aria-hidden="true">⠿</span>
+              ${nameEl(n)}
+              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Remove this entry.">×</button>
+            </div>`;
+          })}
+        </div></div>
+        <div class="mm-side">
+          <div class="mm-pool mm-usage">
+            <div class="mm-pool-hd"><b>Folders</b> <span class="small muted">${folders.length} on the map</span></div>
+            <div class=${cx("mm-node mm-new", drag && drag.kind === "new" && drag.what === "folder" && "dragging")} draggable=${true}
+                title="Drag onto the start menu to add a folder at the end of PRACTICE. Dropped on a folder, the middle puts it inside and the top or bottom edge puts it above or below."
+                ...${grab({ kind: "new", what: "folder" })}>
+              <${FolderIcon} /> + Add Folder
+            </div>
+            <p class="small muted">Drag this onto the start menu or a folder to make a new folder.</p>
+          </div>
+          <div class="mm-pool">
+            <div class="mm-pool-hd"><b>Entries</b> <span class="small muted"><b>${entries}</b> of ${lim.entries} the machine can show</span></div>
+            <div class=${cx("mm-node mm-new pm-new-entry", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
+                title="Drag onto a folder to add an entry that is shown but not set up yet. Start on it begins a normal game."
+                ...${grab({ kind: "new", what: "hold" })}>
+              <span class="mm-grip" aria-hidden="true">⠿</span> + Add entry
+            </div>
+            <p class="small muted">An entry goes in a folder. It shows on the machine but is not set up yet.</p>
+            ${padFree.map((f) => html`<div key=${f.kind} class="mm-tile in-pool" draggable=${true} style=${{ "--pc": POOL_COLOUR }}
+                title=${`${f.tip} Not on the map: PAD shows it at the end of PRACTICE. Drag it onto the start menu or a folder to place it.`}
+                ...${grab({ kind: "pad", what: f.kind })}>
+              <${FolderIcon} /><span class="mm-name">${f.name}</span></div>`)}
+            ${padFree.length ? html`<p class="small muted">PAD's own folders not on the map show at the end of PRACTICE.</p>` : null}
+          </div>
         </div>
       </div>
-    </div>
-    <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} />
+    <//>
+    <${Card} cls="sm-hero pm-hero" title="On the machine"
+        extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Scroll back up to the map, where you arrange the menu">↑ Back to the map<//>`}>
+      <div class="pm-hero-row">
+        <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} />
+        <div class="pm-picked-box">
+          <div class="mm-pool-hd"><b>${sel ? sel.name : "Nothing picked"}</b></div>
+          ${sel ? html`<label class="small muted">Help line</label>
+            <textarea key=${fullOf(sel)} class="pm-help-in" rows="3" maxlength=${lim.help || 90} defaultValue=${sel.help || ""}
+              placeholder=${`What ${sel.name} is`} onBlur=${(e) => setHelp(sel, e.currentTarget.value)}
+              title="Shown in a box under the rows when this is picked, in the List style. Up to two lines."></textarea>
+            <span class="small muted">${(sel.help || "").length} / ${lim.help || 90}. Shown under the list in the List style.</span>`
+            : html`<p class="small muted">Click a box on the map, or step to it on the screen, to give it a help line.</p>`}
+          ${hold === "none" ? null : html`<p class="small muted">Hold ${{ both: "both flippers", left: "the left flipper", right: "the right flipper" }[hold]} to go back a level.</p>`}
+        </div>
+      </div>
+    <//>
   </div>`;
 }

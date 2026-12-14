@@ -391,7 +391,7 @@ const FOLDER_DEPTH = 3;
 
 // Simon (2026-12-02): "You SEEM to have the small six dot icon which denotes settings BUT you have used that on the
 // draggable Add folder panel" - six dots mean a setting; a folder has this
-function FolderIcon() {
+export function FolderIcon() {
   return html`<svg class="mm-folder" viewBox="0 0 16 14" width="15" height="13" aria-hidden="true">
     <path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.6l1.6 1.8h5.8A1.5 1.5 0 0 1 15 4.3v7.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5z"
       fill="none" stroke="currentColor" stroke-width="1.4" /></svg>`;
@@ -399,7 +399,7 @@ function FolderIcon() {
 
 let editEnded = 0;
 
-function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
+export function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
   if (editing) {
     // Simon (2026-12-03: "When I try and edit this - I cant although I can retype?"): the box opens with the name as it
     // shows, to edit - not empty with the name greyed in; left as PAD's own name, it stays PAD's (no name of the owner's)
@@ -424,7 +424,7 @@ function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
 // Simon (2026-12-02): "We currently don't have much of a way to signal to the user that there is 'How it will look on
 // the table' off the screen.. Perhaps we should have a button which auto scrolls down, and one to return so that the
 // user learns where it is" - a jump to the map or the machine screen, the place landed on lit for a moment
-function jumpTo(sel) {
+export function jumpTo(sel) {
   const el = document.querySelector(sel);
   if (!el) return;
   el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -438,7 +438,7 @@ function jumpTo(sel) {
 // width in the map's font (14px IBM Plex Sans), measured once per text
 const NAME_FONT = '14px "IBM Plex Sans", system-ui, "Segoe UI", sans-serif';
 const nameWidths = new Map();
-function nameWidth(text) {
+export function nameWidth(text) {
   const t = String(text || "");
   if (nameWidths.has(t)) return nameWidths.get(t);
   let w = t.length * 8.5;                                   // no canvas (tests): a wide letter's width
