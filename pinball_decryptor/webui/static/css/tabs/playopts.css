@@ -219,3 +219,11 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-style-chip { max-width: 92px; }
 .pm-board .pm-own .mm-name { flex: none; }
 .pm-board .pm-own .pm-own-sub { flex: 1 1 auto; min-width: 0; text-align: right; }
+/* Simon (2026-12-14): an entry's timer chip */
+.pm-board .pm-time-chip { flex: none; margin-left: auto; padding: 0 6px; font: inherit; font-size: 11px; line-height: 18px; border-radius: 9px;
+  border: 1px dashed var(--line-2, #555); background: transparent; color: var(--ink-3, #999); cursor: pointer; }
+.pm-board .pm-time-chip.on { border-style: solid; border-color: #e8862a; color: #ffb066; }
+.pm-board .pm-time-chip + .mm-x, .pm-board .pm-time-chip + .pm-style-chip { margin-left: 6px; }
+.pm-board .pm-time-edit { flex: none; margin-left: auto; font-size: 11px; white-space: nowrap; }
+.pm-board .pm-time-in { width: 74px; font: inherit; font-size: 11px; padding: 0 3px; background: var(--panel, #1e2126); color: inherit;
+  border: 1px solid #e8862a; border-radius: 4px; }

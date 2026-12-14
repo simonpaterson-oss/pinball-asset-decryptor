@@ -18365,6 +18365,13 @@ static int frame_wrap_step(int n, int sub, int left, int right, unsigned *eat)
  * nothing. Folders also where co-op is off: modeselect.cfg names the Action and Start buttons */
 #define FRAME_PATH_MAX 64
 #define FRAME_HOLD_STOCK (-10000)           /* own_challenge[].stock of a placeholder */
+/* Simon (2026-12-14: "the user yes needs to be able to edit these timers ... how do we add a timer to "target practice"
+ * ... How do we add timers to "BATTLE VS EBIRAH"?"): an entry with a time - own_minutes[k] - plays a timed run
+ * (FLIPPER TECHNIQUES' clock: ball save for the time, then the ball plays on to its drain). FRAME_FREE_STOCK: a timed
+ * free practice (a placeholder given a time: a normal game with the ball save); one of the game's modes keeps its
+ * stock and only gains the ball save (ftq kind 2) */
+#define FRAME_FREE_STOCK (-10001)
+static unsigned char own_minutes[96];
 static char frame_path[FRAME_PATH_MAX];     /* the open folder's path, "" the top */
 static char frame_comp_top[N_OWN_CHALLENGE][40];   /* a folder step's name at the top, by own_challenge index */
 static char frame_comp_in[N_OWN_CHALLENGE][40];    /* ... inside the open folder */
@@ -18749,7 +18756,7 @@ static void ftq_ahead(void);                 /* Simon (2026-12-12): FLIPPER TECH
 static void frame_caption(long cmsg, int stock, int back, int arriving)
 {
     long cap = pm_port_value("challenge_menu_caption", 0);
-    if (stock < 0 && stock != FRAME_HOLD_STOCK && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
+    if (stock < 0 && stock != FRAME_HOLD_STOCK && stock != FRAME_FREE_STOCK && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
     const char *w = back ? 0 : stock ? pw_word(PW_GROUP, "PRACTICE") : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
     if (flist_up && !back) return;                                   /* Simon (2026-12-13): the list's blank stays */
@@ -39868,14 +39875,93 @@ static int msel_take(unsigned slot)              /* never called: a stock pick g
 static void prc_begin(int i, const char *how);   /* PAD-2004 round 2, below */
 static void ftq_picked(int k);                   /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
 static int ftq_line(const char *p);
+static void ftq_begin_kind(int minutes, int kind);   /* Simon (2026-12-14): a timed entry's clock, below */
 static void msel_picked(int k)
 {
     unsigned i = (unsigned)own_challenge[k].stock - 1u;
     if (own_challenge[k].stock == FRAME_HOLD_STOCK) return;   /* a placeholder */
+    if (own_challenge[k].stock == FRAME_FREE_STOCK) {         /* a timed free practice */
+        if (own_minutes[k] && startm_hook()) ftq_begin_kind(own_minutes[k], 1);
+        return;
+    }
     if (own_challenge[k].stock < 0) { ftq_picked(k); return; }
     if (i >= (unsigned)msel.n) return;
     if (!startm_hook()) return;
     prc_begin((int)i, "picked on the start menu");
+    if (own_minutes[k]) ftq_begin_kind(own_minutes[k], 2);   /* one of the game's modes with a time: its ball save */
+}
+
+/* Simon (2026-12-14): `ttime <folder path>|<name>|<minutes,minutes...>` (a timed free practice) and `mtime <mode's name>|
+ * <minutes,...>` (one of the game's modes with a time, after its `mode` line): one length, the entry itself has it;
+ * several, the entry becomes a folder of its lengths, named N MINUTES, in the entry's place */
+static int tim_minutes(const char *p, unsigned *out, int cap)
+{
+    int n = 0, ok;
+    while (*p && n < cap) {
+        unsigned m = (unsigned)number(&p, &ok);
+        if (!ok) break;
+        if (m >= 1u && m <= 120u) out[n++] = m;
+        while (*p == ',' || *p == ' ') p++;
+    }
+    return n;
+}
+static int tim_slot(void)
+{
+    int j;
+    for (j = 0; j < N_OWN_CHALLENGE && own_challenge[j].fn; j++) ;
+    return j < N_OWN_CHALLENGE ? j : -1;
+}
+static void tim_lengths(int j, const unsigned *m, int n)        /* entry j: its first length; the rest after it */
+{
+    char folder[64];
+    int k, x;
+    if (n == 1) { own_minutes[j] = (unsigned char)m[0]; return; }
+    pm_snprintf(folder, sizeof folder, "%s%s%s", own_challenge[j].folder, own_challenge[j].folder[0] ? "/" : "",
+                own_challenge[j].name);
+    for (k = 0; k < n; k++) {
+        x = k ? tim_slot() : j;
+        if (x < 0) return;
+        if (k) own_challenge[x] = own_challenge[j];
+        str_copy(own_challenge[x].folder, sizeof own_challenge[x].folder, folder, sizeof folder);
+        pm_snprintf(own_challenge[x].name, sizeof own_challenge[x].name, "%u MINUTE%s", m[k], m[k] == 1u ? "" : "S");
+        own_minutes[x] = (unsigned char)m[k];
+    }
+}
+static void tim_line(const char *p, int mode)
+{
+    unsigned m[12];
+    char a[64], b[40];
+    unsigned i = 0, j = 0;
+    int k, n;
+    while (*p && *p != '|' && i + 1 < sizeof a) a[i++] = *p++;
+    a[i] = 0;
+    if (*p != '|') return;
+    p++;
+    if (!mode) {
+        while (*p && *p != '|' && j + 1 < sizeof b) b[j++] = *p++;
+        b[j] = 0;
+        if (*p != '|' || !j) return;
+        p++;
+    }
+    n = tim_minutes(p, m, 12);
+    if (!n) return;
+    if (mode) {                                         /* the mode's entry, by its name */
+        char want[40];
+        challenge_words(want, a);
+        for (k = 0; k < N_OWN_CHALLENGE; k++)
+            if (own_challenge[k].fn && own_challenge[k].stock > 0 && str_eq(own_challenge[k].name, want)) break;
+        if (k >= N_OWN_CHALLENGE) return;
+        tim_lengths(k, m, n);
+        return;
+    }
+    if ((k = tim_slot()) < 0) return;
+    own_challenge[k].fn = msel_take;
+    own_challenge[k].by = 0;
+    challenge_words(own_challenge[k].name, b);
+    own_challenge[k].launch = 0;
+    str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, a, sizeof a);
+    own_challenge[k].stock = FRAME_FREE_STOCK;
+    tim_lengths(k, m, n);
 }
 
 /* one `mode` line's route, number and name (tests lift it verbatim): 1 understood */
@@ -40029,6 +40115,8 @@ static void msel_arm(void)
                 if (ok && is_ball) cfg_ball = (long)v;
                 else if (ok) cfg_table = v;
             } else if (ftq_line(p)) {                        /* Simon (2026-12-12): FLIPPER TECHNIQUES */
+            } else if (str_starts(p, "ttime ") || str_starts(p, "mtime ")) {   /* Simon (2026-12-14): timed entries */
+                tim_line(p + 6, p[0] == 'm');
             } else if ((str_starts(p, "mode ") || str_starts(p, "mode\t")) && msel.n < N_MSEL
                        && msel_line(p + 5, route, sizeof route, &num, &name)) {
                 str_copy(msel_mode[msel.n].route, sizeof msel_mode[msel.n].route, route, sizeof route);
@@ -41210,7 +41298,9 @@ static void prc_arm(void)
 #define FTQ_SAVE_AHEAD_MS 20000ul
 static struct {
     int armed, on, minutes, frames, frame_ms, launched, lane_was, time_up, ending, lamps, blocked, set, fnt, shown_f,
-        shown_s, calls, warm, flashes;
+        shown_s, calls, warm, flashes, kind;      /* kind (Simon, 2026-12-14): 0 FLIPPER TECHNIQUES, 1 a timed free
+                                                   * practice, 2 one of the game's modes with a time - the clock and the
+                                                   * ball save alone (no clip, the lights and modes the game's) */
     unsigned overs, launch_ms, hold_ms;
     unsigned long began, end_at, saved_until, held_since, last_call;
     char gfx[64], name[40], lit[512], folder[64];   /* folder: Simon (2026-12-13), `ftq_folder` */
@@ -41247,6 +41337,7 @@ static int ftq_frame_at(unsigned long since, int frames, int ms)
 static void ftq_draw(unsigned long now)
 {
     char w[64], t[16];
+    if (ftq.kind) return;                                /* a timed entry draws nothing of its own */
     int f = ftq_frame_at(now - ftq.began, ftq.frames, ftq.frame_ms), s;
     unsigned pw = 0, ph = 0;
     float k;
@@ -41314,6 +41405,7 @@ static void ftq_draw(unsigned long now)
 /* the lights, the game's modes held off and the screen taken down (0), or the lights and the hold on (1) */
 static void ftq_things(int on)
 {
+    if (ftq.kind) { if (!on) ftq.warm = 0; return; }        /* a timed entry: the clock alone */
     ftq_as(1);
     if (on) {
         ftq.lamps = pm_lamp_all(FTQ_DIM, PM_LAMP_SOLID, 0) > 0;
@@ -41335,14 +41427,15 @@ static void ftq_off(const char *why)
     ftq_things(0);
     ftq.on = 0;
     ftq_live = 0;
-    say("flipper techniques: over (%s)", why);
+    say("%s: over (%s)", ftq.kind ? "timed practice" : "flipper techniques", why);
+    ftq.kind = 0;
 }
 
 static void ftq_begin(int minutes)
 {
     unsigned long now = pm_ms();
     ftq.on = 1;
-    ftq_live = 1;
+    ftq_live = !ftq.kind;
     ftq.minutes = minutes;
     ftq.began = now;
     ftq.end_at = 0;                                    /* the time counts from the launch (ftq_tick) */
@@ -41351,6 +41444,11 @@ static void ftq_begin(int minutes)
     ftq.saved_until = ftq.held_since = ftq.last_call = 0;
     ftq.shown_f = ftq.shown_s = -1;
     ftq_things(1);
+    if (ftq.kind) {
+        say("timed practice: %d minute(s) - %s", minutes, ftq.kind == 2 ? "the game's mode with a ball save to the end of the time"
+            : "a game with a ball save to the end of the time, the ball launched after a wait");
+        return;
+    }
     say("flipper techniques: %d minute(s) of %s - %s, the game's modes %s, the ball launched after %u ms", minutes,
         ftq.name, ftq.lamps ? "the lit inserts kept, the rest dimmed" : "the lights stay the game's (no lamp layer)",
         ftq.blocked ? "held off" : "not held off (this port cannot)", ftq.launch_ms);
@@ -41417,12 +41515,13 @@ static void ftq_tick(void)
     if (lane < 0) lane = in == 1;                      /* no shooter lane switch: the game's launch flag */
     if (!ftq.launched) {
         if (lane > 0) ftq.lane_was = 1;
+        if (ftq.kind == 2 && !ftq.lane_was && lane == 0 && now - ftq.began > 3000ul) ftq.lane_was = 1;   /* the mode's own start */
         if (ftq.lane_was && lane == 0) {
             ftq.launched = 1;
             ftq.end_at = now + (unsigned long)ftq.minutes * 60000ul;
             say("flipper techniques: the ball left the shooter lane after %lu ms - %d minute(s) from now", now - ftq.began,
                 ftq.minutes);
-        } else if (now - ftq.began >= ftq.launch_ms && fn("ball_launch") && (in == 1 || lane > 0)
+        } else if (ftq.kind != 2 && now - ftq.began >= (ftq.launch_ms ? ftq.launch_ms : 30000u) && fn("ball_launch") && (in == 1 || lane > 0)
                    && (!ftq.calls || now - ftq.last_call >= 500ul) && ftq.calls < 10) {
             ftq.calls++;
             ftq.last_call = now;
@@ -41443,9 +41542,9 @@ static void ftq_tick(void)
             else ftq.saved_until = now + 2000ul;       /* refused (a drain being served): asked again soon */
         }
     }
-    if (msel.action && prc_sw(msel.action)) {
+    if (ftq.kind != 2 && msel.action && prc_sw(msel.action)) {   /* (a mode's practice has its own way out) */
         if (!ftq.held_since) ftq.held_since = now | 1ul;
-        else if (now - ftq.held_since >= ftq.hold_ms) { ftq_to_start("Action held"); return; }
+        else if (now - ftq.held_since >= (ftq.hold_ms ? ftq.hold_ms : 5000u)) { ftq_to_start("Action held"); return; }
     } else
         ftq.held_since = 0;
     ftq_draw(now);
@@ -41468,6 +41567,7 @@ static void ftq_shot(uint64_t mask)
 static void ftq_ball_end(void)
 {
     if (!ftq.on || ftq.ending) return;
+    if (ftq.kind == 2) { ftq_off("the mode's ball ended - its practice goes on as ever"); return; }
     ftq.ending = 1;
     ftq_things(0);
     if (coop_change_game) {
@@ -41500,12 +41600,22 @@ static unsigned ftq_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
     return prc_to_start(ball, 0, r0, r1, r2, r3);
 }
 
+/* Simon (2026-12-14): a timed entry's clock - kind 1 a free practice, 2 one of the game's modes (its practice runs as
+ * ever, the clock gives the ball save) */
+static void ftq_begin_kind(int minutes, int kind)
+{
+    if (ftq.on) ftq_off("a new pick");
+    ftq.kind = kind;
+    ftq_begin(minutes);
+}
+
 /* the picked entry (own_challenge stock -minutes) */
 static void ftq_picked(int k)
 {
     int minutes = -own_challenge[k].stock;
     if (!ftq.armed || minutes <= 0) return;
     if (!startm_hook()) return;
+    ftq.kind = 0;
     ftq_begin(minutes);
 }
 
@@ -41560,7 +41670,8 @@ static void ftq_after_arm(void)
     int k, n = 0;
     if (!ftq.armed) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && own_challenge[k].stock < 0 && own_challenge[k].stock != FRAME_HOLD_STOCK) {
+        if (own_challenge[k].fn && own_challenge[k].stock < 0 && own_challenge[k].stock != FRAME_HOLD_STOCK
+            && own_challenge[k].stock != FRAME_FREE_STOCK) {
             ftq_entry_words(own_challenge[k].name, sizeof own_challenge[k].name, (unsigned)-own_challenge[k].stock,
                             frame_act_id() != 0);
             n++;

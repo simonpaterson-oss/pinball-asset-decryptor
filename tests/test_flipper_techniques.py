@@ -150,7 +150,7 @@ def test_the_runtime_lights_and_save():
     tick = rt[rt.index("static void ftq_tick(void)\n{"):]
     tick = tick[:tick.index("\n}\n")]
     assert "if (secs > 120ul) secs = 120ul;" in tick and "pm_ball_save((unsigned)secs)" in tick
-    assert "now - ftq.held_since >= ftq.hold_ms" in tick
+    assert "now - ftq.held_since >= (ftq.hold_ms ? ftq.hold_ms : 5000u)" in tick
 
 
 @pytest.mark.parametrize("since,frames,ms,want", [(0, 10, 100, 0), (950, 10, 100, 9), (1000, 10, 100, 0),

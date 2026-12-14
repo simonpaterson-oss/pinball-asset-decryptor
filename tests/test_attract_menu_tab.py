@@ -180,3 +180,33 @@ def test_each_folder_has_its_own_style():
                encoding="utf-8").read()
     assert 'str_starts(p, "fstyle ")' in src and "int listing = frame_lists()" in src
     assert "return st ? st >= 2 : (flist_on || fback_on);" in src
+
+
+def test_timers_on_any_entry():
+    """Simon (2026-12-14: "how do we add a timer to "target practice" ... How do we add timers to "BATTLE VS EBIRAH"?"):
+    lengths in minutes on a placeholder (a timed free practice), a game mode (its ball save) and Flipper Techniques (in
+    place of PAD's 10, 5, 1), as ttime / mtime / ftq_time lines the runtime reads"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    assert P.times_of([5, "2", 0, 500, 5, "x"]) == [5, 2]
+    tree = P.clean([{"name": "B", "kind": "folder", "items": [{"name": "TARGET PRACTICE", "kind": "hold", "times": [1]},
+                                                              {"name": "S", "kind": "hold", "times": [5, 2]},
+                                                              {"name": "X", "kind": "hold"}]},
+                    {"name": "GAME MODES", "kind": "modes", "times": {"Battle vs Ebirah": [2]}},
+                    {"name": "FT", "kind": "flipper", "times": [3, 2]}])
+    text = "gfx x\nmode\tA 1\tBattle vs Ebirah\nftq_time 10\nftq_time 5\n"
+    out = P.arrange(text, tree).splitlines()
+    assert "ttime B|TARGET PRACTICE|1" in out and "ttime B|S|5,2" in out and "hold B|X" in out
+    assert out.index("mtime BATTLE VS EBIRAH|2") > out.index("mode\tA 1\tBattle vs Ebirah")
+    assert "ftq_time 3" in out and "ftq_time 2" in out and "ftq_time 10" not in out
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert 'str_starts(p, "ttime ") || str_starts(p, "mtime ")' in src and "FRAME_FREE_STOCK" in src
+    assert "if (own_minutes[k]) ftq_begin_kind(own_minutes[k], 2);" in src
+
+
+def test_the_co_op_entries_are_on_the_screen():
+    """Simon (2026-12-14: "shouldn't coop mode be showing in the chart?")"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    assert P.screen(None)["coop"] == []
+    assert P.COOP_ENTRIES[0] == "CO-OP PLAY"
+    assert "pm-time-chip" in _js("practice_map.js") and "scr.coop" in _js("practice_map.js")

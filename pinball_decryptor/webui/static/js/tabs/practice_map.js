@@ -37,10 +37,14 @@ function filledKids(node, m) {
   kidsMade.set(node, { modes: m.modes, minutes: m.minutes, flipper: m.flipper, kids });
   return kids;
 }
+// Simon (2026-12-14: "the user yes needs to be able to edit these timers"): a length as the machine names it
+const minutesWords = (n) => `${n} MINUTE${n === 1 ? "" : "S"}`;
 function madeKids(node, m) {
-  const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node });
+  const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node,
+    times: kind === "mode" ? ((node.times || {})[orig] || []) : [] });
   const off = new Set(node.off || []);                 // Simon (2026-12-14): the ones moved to Not used are off the card
-  if (node.kind === "flipper") return m.flipper ? (m.minutes || []).filter((n) => !off.has(n)).map((n) => dress(n, "time")) : [];
+  const ft = (node.times || []).length ? node.times.map(minutesWords) : (m.minutes || []);   // the owner's lengths, else PAD's
+  if (node.kind === "flipper") return m.flipper ? ft.filter((n) => !off.has(n)).map((n) => dress(n, "time")) : [];
   if (node.kind === "modes") return (m.modes || []).filter((n) => !off.has(n)).map((n) => dress(n, "mode"));
   return null;
 }
@@ -51,7 +55,11 @@ function listed(node, m) {
   if (kids) return kids.length > 0;
   return (node.items || []).some((n) => listed(n, m));
 }
+// an entry with several lengths opens, on the machine, as a folder of them (pad_mode_runtime.c tim_lengths)
+const timedFolder = (n) => !!n && (n.kind === "hold" || n.kind === "mode") && (n.times || []).length > 1;
+const opensAt = (n) => !!n && (OPENS[n.kind] || timedFolder(n));
 function kidsOf(node, m) {
+  if (timedFolder(node)) return node.times.map((t) => ({ name: minutesWords(t), kind: "time", len: true }));
   const k = filledKids(node, m);
   return k || (node.items || []);
 }
@@ -163,7 +171,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const real = ours - (backs ? 1 : 0);                // arriving: the first of PRACTICE, or its last from after it
     return setNav({ folders: [], i: d > 0 ? own.length : own.length + Math.max(0, real - 1) });
   };
-  const opens = !!cur && OPENS[cur.kind];
+  const opens = !!cur && opensAt(cur);
   const action = () => {
     setSaid("");
     if (cur && cur.kind === "back") return back();
@@ -196,7 +204,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const title = said_(scr.title || "");
   const top = !cur ? "" : cur.kind === "own" ? said_(cur.name) : scr.group;
   const second = !cur ? "" : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
-  const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" ? "hold" : cur.kind === "back" ? "back" : "game";
+  const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   const hint = !cur ? "" : hintKind === "game" ? said_(GAME_HINT) : hints[hintKind] || "";
   const count = String(m.countdown || 10);
   const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
@@ -248,13 +256,13 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     if (first < 0) first = 0;
     const heads = nav.folders.filter((f) => !f.root).map((f) => f.name);
     const help = scr.help || {};
-    const kindOf = (n) => (n.kind === "back" || n.kind === "hold" ? n.kind : OPENS[n.kind] ? "folder" : "entry");
+    const kindOf = (n) => (n.kind === "back" ? "back" : opensAt(n) ? "folder" : n.kind === "hold" && !(n.times || []).length ? "hold" : "entry");
     const entries = list.length - 1;
     const anyHelp = list.some((n) => n.help) || canHelp;
     const scrolls = list.length > rows;
     const icon = (kd) => (kd === "folder" ? html`<${Icon} name="folder" />` : kd === "entry" ? html`<${Icon} name="play" />`
       : kd === "back" ? html`<${Icon} name="undo" />` : html`<span class="pm-l-ring"></span>`);
-    const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
+    const countOf = (n) => (opensAt(n) ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
     listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
@@ -401,7 +409,7 @@ const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
 const POOL_COLOUR = "#e05555";
 const OFF_COLOUR = "#7a7f88";
-const FOLDER_CHROME = 200, TILE_CHROME = 110;     // a folder box: icon, count, ×, and its style chip
+const FOLDER_CHROME = 200, TILE_CHROME = 170;     // a folder box: icon, count, ×, and its style chip
 const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
 let hoverTimer = null;
 const PAD_FOLDERS = [
@@ -412,6 +420,27 @@ const PAD_FOLDERS = [
 // Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
 // just better if you only have a couple of options to be able to navigate without going to a list"): a folder's own
 // style, picked on its box; PRACTICE's chip is the menu's style, which every folder without one of its own follows
+// Simon (2026-12-14): an entry's lengths - a clock chip on its box; click to type them, minutes with commas between
+function TimeChip({ times, onSave, tip }) {
+  const [on, setOn] = useState(false);
+  const shown = (times || []).join(", ");
+  if (on) {
+    return html`<span class="pm-time-edit" onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}>
+      ⏱ <input type="text" class="pm-time-in" defaultValue=${shown} placeholder="10, 5, 1"
+        ref=${(el) => { if (el && !el.dataset.f) { el.dataset.f = "1"; setTimeout(() => { el.focus(); el.select(); }, 0); } }}
+        onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = shown; e.currentTarget.blur(); } }}
+        onBlur=${(e) => {
+          setOn(false);
+          const list = [...new Set(String(e.currentTarget.value).split(/[^0-9]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 120))].slice(0, 12);
+          if (list.join(",") !== (times || []).join(",")) onSave(list);
+        }} /> min</span>`;
+  }
+  return html`<button type="button" class=${cx("pm-time-chip", shown && "on")}
+      title=${(tip || "") + (shown ? `\nLengths: ${shown} minutes. Click to change them; empty the box to take the timer off.`
+        : "\nNo timer. Click to give it lengths in minutes, for example 10, 5, 1.")}
+      onClick=${(e) => { e.stopPropagation(); setOn(true); }} onMouseDown=${(e) => e.stopPropagation()}>⏱${shown ? " " + shown : ""}</button>`;
+}
+
 const STYLE_SHORT = { step: "Step", back: "Step+BACK", list: "List" };
 function StyleChip({ value, top, m, onPick }) {
   const menu = (m.options || {}).style || "step";
@@ -622,7 +651,9 @@ export function PracticeMap({ m }) {
   const colW = [0, Math.max(widest([group], MAP.sW, 200),
     widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, MAP.fX];
   for (let d = 1; d <= deepest; d++) {
-    colW[d + 1] = widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME);
+    // (Flipper Techniques' box also holds its timer chip)
+    colW[d + 1] = Math.max(widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME),
+      widest(folders.filter((f) => depthOf(f) === d && f.kind === "flipper").map((f) => f.name), MAP.sW, FOLDER_CHROME + 90));
     colX[d + 1] = colX[d] + colW[d] + COL_GAP;
   }
   const colOf = (n) => depthOf(n) + 1;
@@ -733,8 +764,8 @@ export function PracticeMap({ m }) {
     edit2(g.of, (_t, n) => { n.helps = { ...(n.helps || {}) }; if (help) n.helps[g.orig] = help; else delete n.helps[g.orig]; return null; });
   };
   const edits = {
-    canName: (c) => !!c && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes"].includes(c.kind))),
-    canHelp: (c) => !!c && !c.root && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
+    canName: (c) => !!c && !c.len && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes"].includes(c.kind))),
+    canHelp: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
     rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
     help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
   };
@@ -902,7 +933,9 @@ export function PracticeMap({ m }) {
           ${ownNodes.map((q) => {
             const sub = (scr.own_sub || {})[q.own];
             return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own" style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
-                title=${`The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Its place on the menu is the game's, so it can't be moved. Its words can be changed on the screen below.`}
+                title=${(scr.coop || []).includes(q.own)
+                  ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
+                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Its place on the menu is the game's, so it can't be moved. Its words can be changed on the screen below.`}
                 onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}>
               <${Icon} name="lock" /><span class="mm-name">${gtx(q.own)}</span>
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
@@ -918,6 +951,8 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <${FolderIcon} />
               ${nameEl(n)}
+              ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]} tip="Flipper Techniques' lengths."
+                onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
               <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
@@ -938,15 +973,19 @@ export function PracticeMap({ m }) {
                     onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
                   : html`<span class="mm-name">${g.name}</span>`}
                 ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
+                ${g.kind === "mode" ? html`<${TimeChip} times=${g.times} tip="A timer gives this mode a ball save for the time you pick."
+                  onSave=${(list) => edit2(g.of, (_t, x) => { x.times = { ...(x.times || {}) }; if (list.length) x.times[g.orig] = list; else delete x.times[g.orig]; if (!Object.keys(x.times).length) delete x.times; return null; })} />` : null}
               </div>`;
             }
             const n = t.node, bad = problems[fullOf(n)];
             return html`<div key=${t.id} draggable=${edit !== n}
                 class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), isSel(n) && "pm-picked", bad && "pm-bad")}
-                style=${style} title=${bad || KIND_TIP.hold}
+                style=${style} title=${bad || ((n.times || []).length ? "A timed practice: a game with a ball save for the time picked." : KIND_TIP.hold)}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
+              <${TimeChip} times=${n.times} tip="A timer makes this a timed practice: a game with a ball save for the time you pick."
+                onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
             </div>`;
           })}

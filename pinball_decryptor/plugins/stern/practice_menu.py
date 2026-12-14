@@ -156,6 +156,14 @@ def clean(tree):
         # own menu style (none: the menu's style)
         if kind in ("folder", "flipper", "modes") and node.get("style") in STYLES:
             made["style"] = node["style"]
+        # Simon (2026-12-14: "the user yes needs to be able to edit these timers"): an entry's lengths in minutes - a
+        # placeholder's (a timed free practice), Flipper Techniques' own (in place of PAD's 10, 5, 1), and per game mode
+        if kind in ("hold", "flipper") and times_of(node.get("times")):
+            made["times"] = times_of(node.get("times"))
+        if kind == "modes" and isinstance(node.get("times"), dict):
+            mt = {entry_key(k): times_of(v) for k, v in node["times"].items() if entry_key(k) and times_of(v)}
+            if mt:
+                made["times"] = mt
         # Simon (2026-12-14: "We need to have a way of displaying ALL of those items because the user needs to be able
         # to edit"): a folder PAD fills keeps the owner's names for the game's modes (the machine's line carries the
         # name; Flipper Techniques' lengths are named by the runtime) and a help line for any of its entries, both by
@@ -397,9 +405,15 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
             if not path:
                 say("Practice menu: %s is not in a folder, so it is left off." % node["name"], "warning")
                 continue
-            out.append("hold %s|%s" % (path, node["name"]))
-            entries += 1
+            if node.get("times"):                       # Simon (2026-12-14): a timed free practice
+                out.append("ttime %s|%s|%s" % (path, node["name"], ",".join(str(m) for m in node["times"])))
+                entries += len(node["times"])
+            else:
+                out.append("hold %s|%s" % (path, node["name"]))
+                entries += 1
         elif kind == "flipper" and times and not used_times:
+            if node.get("times"):                       # the owner's lengths in place of PAD's
+                times = ["ftq_time %d" % m for m in node["times"]]
             out.append("ftq_folder %s" % full)
             out += times
             for ln in times:
@@ -417,6 +431,11 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
                 out.append(_mode_renamed(ln, shown) if shown != orig else ln)
                 if node.get("helps", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
                     out.append("help %s/%s|%s" % (full, shown, node["helps"][orig]))
+            for ln in modes:                            # Simon (2026-12-14): a game mode's lengths, after its line
+                orig = _mode_name(ln)
+                if (node.get("times") or {}).get(orig):
+                    out.append("mtime %s|%s" % (names.get(orig, orig), ",".join(str(m) for m in node["times"][orig])))
+                    entries += len(node["times"][orig]) - 1
             entries += len(modes)
             used_modes = True
     if times and not used_times:
@@ -428,6 +447,24 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"
+
+
+TIMES_MAX = 12                                      # lengths a timed entry offers at most
+TIME_MAX = 120                                      # minutes (the runtime's limit)
+
+
+def times_of(raw):
+    """An entry's lengths in minutes as the card takes them: whole minutes 1 to :data:`TIME_MAX`, each once, in the
+    owner's order, at most :data:`TIMES_MAX`; [] when none."""
+    out = []
+    for v in raw if isinstance(raw, (list, tuple)) else ():
+        try:
+            m = int(v)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= m <= TIME_MAX and m not in out:
+            out.append(m)
+    return out[:TIMES_MAX]
 
 
 def entry_key(text):
@@ -476,6 +513,9 @@ def summary(tree, opts=None):
 #: note that we would need to cater for different machines ... This would require some logic in PAD to pull the menu
 #: system in from that machine ... just allow for it"). Spike 2's start menu as Godzilla 1.16 shows it; ``source`` says
 #: where the picture came from, so a later reading of the machine's own menu can stand in for PAD's.
+#: the start menu's co-op entries (Godzilla LE 1.16, the co-op chooser): their styles cycle on the machine
+COOP_ENTRIES = ("CO-OP PLAY", "TEAM PLAY 2 VS 2", "TEAM PLAY 2 VS 1", "TEAM PLAY 3 VS 1")
+
 SPIKE2_SCREEN = {
     "source": "pad",
     "title": "CHOOSE YOUR MODE OF PLAY",
@@ -514,7 +554,16 @@ def screen(project=None, opts=None):
     o = clean_options(opts)
     pad = {k: w for k, w, _n in WORDS}
     word = lambda k: o["words"].get(k) or pad[k]              # noqa: E731
-    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]), help=list_help(o), rows=o["rows"], width=o["width"],
+    # Simon (2026-12-14: "shouldn't coop mode be showing in the chart?"): with co-op on the card, its entries are on
+    # the start menu after the game's own (pad_mode_runtime.c's chooser; which team entries show is the co-op grid's)
+    coop = []
+    try:
+        from . import coop_play as CP
+        if project and CP.load(project):
+            coop = list(COOP_ENTRIES)
+    except Exception:                                   # noqa: BLE001 - no co-op read: the game's own alone
+        coop = []
+    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]) + coop, coop=coop, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold")},
                 words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],
