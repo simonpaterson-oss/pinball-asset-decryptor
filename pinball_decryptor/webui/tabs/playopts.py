@@ -217,6 +217,7 @@ class PlayOptionsTab(TabService):
             shown = tree if tree is not None else PMn.clean(PMn.PLAIN)
             opts = PMn.options(project)
             return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
+                    "unused": PMn.load_unused(project),
                     "options": opts, "root": PMn.ROOT_NAME,
                     "problems": PMn.problems(shown, opts), "screen": PMn.screen(project, opts),
                     "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS), "widths": list(PMn.WIDTHS),
@@ -261,13 +262,14 @@ class PlayOptionsTab(TabService):
         return True
 
     @rpc
-    def set_practice_tree(self, tree):
-        """The layout as the map left it (folders, placeholders and the two folders PAD fills)."""
+    def set_practice_tree(self, tree, unused=None):
+        """The layout as the map left it (folders, placeholders and the two folders PAD fills), and (Simon, 2026-12-14)
+        its Not used list when given."""
         from ...plugins.stern import practice_menu as PMn
         project = self._project()
         if not project or not isinstance(tree, list):
             return False
-        PMn.save(project, tree)
+        PMn.save(project, tree, unused if isinstance(unused, list) else None)
         self.publish()
         return True
 

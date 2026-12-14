@@ -119,3 +119,35 @@ def test_a_game_line_changed_on_the_screen_is_the_text_tabs(tmp_path):
     assert tab.set_game_text("STANDARD", "X" * 97) is False                  # past the Text tab's budget
     assert tab.set_game_text("STANDARD", "") is True and not text_manifest.changed(str(tmp_path))
     assert tab.set_game_text("NOT A LINE", "x") is False
+
+
+def test_not_used_is_left_off_the_card(tmp_path):
+    """Simon (2026-12-14: "we don't have any way to remove or add an item - removing to make it dormant - invisible to
+    the user. As with the service menu"): a folder or entry in Not used, or one of a filled folder's entries moved
+    there, is kept in the project and left off the card"""
+    from pinball_decryptor.core import staged_changes
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    staged_changes.save(str(tmp_path), {})
+    tree = [{"name": "GAME MODES", "kind": "modes", "off": ["Battle vs Gigan"]},
+            {"name": "F", "kind": "folder", "items": [{"name": "X", "kind": "hold"}]}]
+    P.save(str(tmp_path), tree, [{"name": "BASIC", "kind": "folder", "items": [{"name": "Y", "kind": "hold"}]},
+                                 {"name": "FT", "kind": "flipper"}])
+    assert [n["name"] for n in P.load_unused(str(tmp_path))] == ["BASIC", "FT"]
+    P.save_options(str(tmp_path), style="list")                 # an option changed keeps Not used
+    assert len(P.load_unused(str(tmp_path))) == 2
+    P.save(str(tmp_path), P.load(str(tmp_path)))                # a layout saved without it keeps it too
+    assert len(P.load_unused(str(tmp_path))) == 2
+    text = "gfx x\nmode\tA 1\tBattle vs Gigan\nmode\tA 2\tBattle vs Ebirah\nftq_time 10\n"
+    out = P.arrange(text, P.load(str(tmp_path)), unused=P.load_unused(str(tmp_path))).splitlines()
+    assert "mode\tA 2\tBattle vs Ebirah" in out and not [ln for ln in out if "Gigan" in ln]
+    assert not [ln for ln in out if ln.startswith("ftq_time")]   # Flipper Techniques in Not used: off the card
+    assert not [ln for ln in out if "BASIC" in ln or "|Y" in ln]
+    # not in Not used and not on the map: PAD still adds it at the end of PRACTICE
+    assert "ftq_time 10" in P.arrange(text, P.load(str(tmp_path))).splitlines()
+
+
+def test_the_map_has_a_not_used_panel():
+    js = _js("practice_map.js")
+    assert "<b>Not used</b>" in js and 'target("unused")' in js and "toUnused" in js
+    assert 'grab({ kind: "gen", g })' in js                     # a single game mode can go there
+    assert 'call("attractmenu.set_practice_tree", next, u)' in js

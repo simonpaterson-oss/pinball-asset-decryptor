@@ -14536,7 +14536,7 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                 if opts["style"] == "list" and not gfx:
                     menu.log("Practice menu: PAD's lettering for the list could not be made, so the folders step "
                              "through one at a time.", "warning")
-                cfg = _PMn.arrange(cfg, tree, start, menu.log, opts)
+                cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))
                 menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
         f.write(cfg)
     return path

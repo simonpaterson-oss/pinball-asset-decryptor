@@ -76,10 +76,10 @@ class AttractMenuTab(TabService):
         return self._after(bool(po is not None and po.set_practice_options(changes)))
 
     @rpc
-    def set_practice_tree(self, tree):
-        """The layout as the map left it."""
+    def set_practice_tree(self, tree, unused=None):
+        """The layout as the map left it, and its Not used list when given."""
         po = self._po()
-        return self._after(bool(po is not None and po.set_practice_tree(tree)))
+        return self._after(bool(po is not None and po.set_practice_tree(tree, unused)))
 
     # ---- Simon (2026-12-14: "this is all editable in the service menu preview"): the game's own lines on its start
     # menu (CHOOSE YOUR MODE OF PLAY, STANDARD, NORMAL PLAY, the hint ...) are the Text tab's rows: a change made on the
@@ -186,6 +186,7 @@ class AttractMenuTab(TabService):
         tree = PMn.load(project)
         out = {"kind": self.LAYOUT_FILE_KIND, "version": 1,
                "tree": tree if tree is not None else PMn.clean(PMn.PLAIN), "options": PMn.options(project),
+               "unused": PMn.load_unused(project),
                "countdown": SMn.load(project).get("count")}
         try:
             with open(path, "w", encoding="utf-8") as f:
@@ -220,7 +221,7 @@ class AttractMenuTab(TabService):
             self.toast("That file is not an attract menu layout.", "error")
             return False
         try:
-            PMn.save(project, st["tree"])
+            PMn.save(project, st["tree"], st.get("unused") if isinstance(st.get("unused"), list) else [])
             if isinstance(st.get("options"), dict):
                 PMn.save_options(project, **st["options"])
             if "countdown" in st:

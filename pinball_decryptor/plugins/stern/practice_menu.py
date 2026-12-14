@@ -164,6 +164,11 @@ def clean(tree):
                 made["names"] = names
             if helps:
                 made["helps"] = helps
+            # Simon (2026-12-14: "removing to make it dormant - invisible to the user"): entries of the folder moved to
+            # Not used - left off the card, kept to put back
+            off = sorted({entry_key(k) for k in (node.get("off") or ()) if entry_key(k)})
+            if off:
+                made["off"] = off
         out.append(made)
     return out
 
@@ -234,9 +239,23 @@ def options(project):
         return clean_options(None)
 
 
-def save(project, tree):
-    """Keep *tree* as the project's layout (None: back to the plain menu, the style and settings with it); the layout
-    kept."""
+def load_unused(project):
+    """Simon (2026-12-14: "we don't have any way to remove or add an item - removing to make it dormant - invisible to
+    the user. As with the service menu"): the folders and entries the owner moved to Not used - off the card, kept with
+    their contents and help lines to put back (:func:`clean`); [] when none."""
+    if not project:
+        return []
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001
+        return []
+    return clean(raw.get("unused")) if isinstance(raw, dict) and isinstance(raw.get("unused"), list) else []
+
+
+def save(project, tree, unused=None):
+    """Keep *tree* as the project's layout (None: back to the plain menu, the style and settings with it) and, when
+    given, *unused* as its Not used list; the layout kept."""
     from ...core import staged_changes
     data = staged_changes.load(project)
     if tree is None:
@@ -245,6 +264,9 @@ def save(project, tree):
         tree = clean(tree)
         old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
         data[STAGED_KEY] = dict(clean_options(old), tree=tree)
+        keep = clean(unused) if unused is not None else clean(old.get("unused")) if isinstance(old.get("unused"), list) else []
+        if keep:
+            data[STAGED_KEY]["unused"] = keep
     staged_changes.save(project, data)
     return tree
 
@@ -259,6 +281,8 @@ def save_options(project, **changes):
                                                                                  "width", "rows", "text", "words")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
+    if isinstance(old.get("unused"), list) and old["unused"]:
+        data[STAGED_KEY]["unused"] = clean(old["unused"])
     staged_changes.save(project, data)
     return opts
 
@@ -283,7 +307,7 @@ def card_tree(tree, opts=None):
     return tree
 
 
-def arrange(text, tree, start=None, log=None, opts=None):
+def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     """``modeselect.cfg`` *text* (:func:`.mode_select.cfg_text` and Flipper Techniques' lines) laid out as *tree*:
     its other lines first, then ``start``, the menu style's lines (*opts*, :func:`clean_options`: ``style back``,
     ``style list``, ``list_top one``) and the tree's entries in order, with the ``ftq_time`` lines under the
@@ -326,6 +350,20 @@ def arrange(text, tree, start=None, log=None, opts=None):
         out.append("style list")
         if opts["top"] == "one":
             out.append("list_top one")
+    # Simon (2026-12-14): what is in Not used is left off the card - a folder PAD fills put there takes its entries
+    # with it (it is not added at the end of PRACTICE as an unplaced one is); one of its entries moved there is left out
+    gone = {n["kind"] for _p, n in _walk(clean(unused or [])) if n["kind"] in FILLED_KINDS}
+    gone -= {n["kind"] for _p, n in _walk(tree) if n["kind"] in FILLED_KINDS}
+    off = {k: set() for k in FILLED_KINDS}
+    for _p, n in _walk(tree):
+        if n["kind"] in FILLED_KINDS:
+            off[n["kind"]].update(n.get("off") or ())
+    modes = [ln for ln in modes if _mode_name(ln) not in off["modes"]]
+    times = [ln for ln in times if _time_words(ln) not in off["flipper"]]
+    if "modes" in gone:
+        modes = []
+    if "flipper" in gone:
+        times = []
     used_modes = used_times = False
     entries = 0
     for path, node in _walk(tree):                     # Simon (2026-12-14): each help line, by its node's path

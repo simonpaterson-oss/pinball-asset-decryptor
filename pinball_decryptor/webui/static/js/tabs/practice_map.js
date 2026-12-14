@@ -39,8 +39,9 @@ function filledKids(node, m) {
 }
 function madeKids(node, m) {
   const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node });
-  if (node.kind === "flipper") return m.flipper ? (m.minutes || []).map((n) => dress(n, "time")) : [];
-  if (node.kind === "modes") return (m.modes || []).map((n) => dress(n, "mode"));
+  const off = new Set(node.off || []);                 // Simon (2026-12-14): the ones moved to Not used are off the card
+  if (node.kind === "flipper") return m.flipper ? (m.minutes || []).filter((n) => !off.has(n)).map((n) => dress(n, "time")) : [];
+  if (node.kind === "modes") return (m.modes || []).filter((n) => !off.has(n)).map((n) => dress(n, "mode"));
   return null;
 }
 // the machine lists only what has something to start or show in it
@@ -397,6 +398,7 @@ const MAP = { rootW: 190, fX: 300, fW: 230, sW: 210, tW: 240, tileH: 30, row: 38
 const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
 const POOL_COLOUR = "#e05555";
+const OFF_COLOUR = "#7a7f88";
 const FOLDER_CHROME = 112, TILE_CHROME = 110;
 const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
 let hoverTimer = null;
@@ -431,28 +433,33 @@ export function PracticeMap({ m }) {
   const [flash, setFlash] = useState(null);
   const [warning, setWarning] = useState(null);
   const [nav, setNav] = useState({ folders: [], i: 0 });
+  // Simon (2026-12-14: "removing to make it dormant - invisible to the user. As with the service menu"): the Not used
+  // list - folders and entries kept off the card, to put back
+  const [unused, setUnused] = useState(() => copy(m.unused || []));
   const sent = useRef(null);
+  const both = JSON.stringify([m.tree || [], m.unused || []]);
   useEffect(() => {                                   // the server's layout, unless it is the one just sent
-    const s = JSON.stringify(m.tree || []);
-    if (s !== sent.current) { setTree(copy(m.tree)); setSel(null); setNav({ folders: [], i: 0 }); }
+    if (both !== sent.current) { setTree(copy(m.tree)); setUnused(copy(m.unused || [])); setSel(null); setNav({ folders: [], i: 0 }); }
     sent.current = null;
-  }, [JSON.stringify(m.tree || [])]);
+  }, [both]);
 
-  const remember = () => setHist((h) => ({ undo: [...h.undo, copy(tree)].slice(-50), redo: [] }));
-  const commit = (next, moved) => {
+  const remember = () => setHist((h) => ({ undo: [...h.undo, { t: copy(tree), u: copy(unused) }].slice(-50), redo: [] }));
+  const commit = (next, moved, nu) => {
+    const u = nu || unused;
     remember();
     setTree(next);
-    sent.current = JSON.stringify(next);
-    call("attractmenu.set_practice_tree", next);
+    setUnused(u);
+    sent.current = JSON.stringify([next, u]);
+    call("attractmenu.set_practice_tree", next, u);
     if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
   };
   const back = (from, to) => {
     if (!hist[from].length) return;
     const was = hist[from][hist[from].length - 1];
-    setHist({ [from]: hist[from].slice(0, -1), [to]: [...hist[to], copy(tree)] });
-    setTree(was); setSel(null); setNav({ folders: [], i: 0 });
-    sent.current = JSON.stringify(was);
-    call("attractmenu.set_practice_tree", was);
+    setHist({ [from]: hist[from].slice(0, -1), [to]: [...hist[to], { t: copy(tree), u: copy(unused) }] });
+    setTree(was.t); setUnused(was.u); setSel(null); setNav({ folders: [], i: 0 });
+    sent.current = JSON.stringify([was.t, was.u]);
+    call("attractmenu.set_practice_tree", was.t, was.u);
   };
   useEffect(() => {
     const k = (e) => {
@@ -481,7 +488,16 @@ export function PracticeMap({ m }) {
   (function walk(list) { for (const n of list) if (OPENS[n.kind]) { folders.push(n); if (n.kind === "folder") walk(n.items || []); } })(tree);
   const colourOf = (n) => PAGE_COLOURS[Math.max(0, folders.indexOf(n)) % PAGE_COLOURS.length];
   const placedPad = new Set(); (function walk(list) { for (const n of list) { if (FILLED[n.kind]) placedPad.add(n.kind); walk(n.items || []); } })(tree);
+  (function walk(list) { for (const n of list) { if (FILLED[n.kind]) placedPad.add(n.kind); walk(n.items || []); } })(unused);
   const padFree = PAD_FOLDERS.filter((f) => !placedPad.has(f.kind) && (f.kind !== "flipper" || m.flipper));
+  // what Not used shows: its folders and entries, then the single entries of a folder PAD fills moved there
+  const offGen = [];
+  (function walk(list) {
+    for (const n of list) {
+      if (FILLED[n.kind]) for (const o of n.off || []) offGen.push({ of: n, orig: o, name: (n.names || {})[o] || o, kind: n.kind === "modes" ? "mode" : "time" });
+      walk(n.items || []);
+    }
+  })(tree);
   const entries = (function count(list) { return list.reduce((a, n) => a + (n.kind === "hold" ? 1 : filledKids(n, m) ? filledKids(n, m).length : count(n.items || [])), 0); })(tree);
   const depthOf = (n) => { const p = pathOf(tree, n); return p ? p.length : 1; };
   const heightOf = (n) => (n.kind === "folder" ? 1 + Math.max(0, ...(n.items || []).filter((q) => q.kind === "folder").map(heightOf)) : 1);
@@ -491,10 +507,14 @@ export function PracticeMap({ m }) {
   // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
   const whyNot = (to, how) => {
     if (!drag) return "";
-    const src = drag.kind === "node" ? drag.node : null;
+    if (to === "unused") return drag.kind === "new" || drag.kind === "pad" ? "Only what is on the map can go to Not used."
+      : drag.kind === "unused" || drag.kind === "genoff" ? "" : "";
+    if (drag.kind === "gen") return "A game mode stays in its folder. Drag it to Not used to leave it off the card.";
+    if (drag.kind === "genoff") return find(tree, drag.of) ? "" : `Put ${drag.of.name} back on the map first.`;
+    const src = drag.kind === "node" || drag.kind === "unused" ? drag.node : null;
     const isEntry = drag.kind === "new" ? drag.what === "hold" : src ? src.kind === "hold" : false;
     if (to === "root") return isEntry ? "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder." : "";
-    if (src && (src === to || within(src, to))) return "A folder can't go inside itself.";
+    if (src && drag.kind === "node" && (src === to || within(src, to))) return "A folder can't go inside itself.";
     if (how === "inside") {
       if (FILLED[to.kind]) return `PAD fills ${to.name} itself, so nothing else goes in it.`;
       if (to.kind === "hold") return "An entry can't hold anything. Drop it on a folder.";
@@ -508,10 +528,18 @@ export function PracticeMap({ m }) {
   const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
   const drop = (to, how) => {
     const why = whyNot(to, how);
-    if (why) { warn(to === "root" ? "root" : fullOf(to), why); return; }
+    if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
+    if (to === "unused") return toUnused();
+    if (drag.kind === "genoff") {                     // back into its own folder, wherever it is let go
+      edit2(drag.of, (_t, n) => { n.off = (n.off || []).filter((o) => o !== drag.orig); if (!n.off.length) delete n.off; return n; });
+      return;
+    }
     const next = copy(tree);
-    let moved;
-    if (drag.kind === "node") {
+    let moved, nu;
+    if (drag.kind === "unused") {
+      nu = unused.filter((x) => x !== drag.node);
+      moved = copy(drag.node);
+    } else if (drag.kind === "node") {
       moved = atPath(next, pathOf(tree, drag.node));
       const f = find(next, moved); f.list.splice(f.i, 1);
     } else if (drag.kind === "pad") {
@@ -524,11 +552,31 @@ export function PracticeMap({ m }) {
     if (!target) next.push(moved);
     else if (how === "inside") target.items.push(moved);
     else { const g = find(next, target); g.list.splice(how === "before" ? g.i : g.i + 1, 0, moved); }
-    commit(next, moved);
+    commit(next, moved, nu);
     pickIn(next, moved);
     if (drag.kind === "new") setEdit(moved);
   };
-  const remove = (node) => edit2(node, (t, n) => { const f = find(t, n); f.list.splice(f.i, 1); return null; });
+  // onto Not used: a box off the map (with all it holds), or one entry of a folder PAD fills
+  const toUnused = () => {
+    if (drag.kind === "gen") {
+      const g = drag.g;
+      edit2(g.of, (_t, n) => { n.off = [...new Set([...(n.off || []), g.orig])]; return null; });
+      return;
+    }
+    if (drag.kind !== "node") return;
+    const next = copy(tree);
+    const n = atPath(next, pathOf(tree, drag.node));
+    const f = find(next, n); f.list.splice(f.i, 1);
+    commit(next, null, [...unused, n]);
+  };
+  const forget = (x) => commit(copy(tree), null, unused.filter((u) => u !== x));    // gone for good
+  // Simon (2026-12-14): × takes a box off the map into Not used (dormant, to put back), as the Service menu map does
+  const remove = (node) => {
+    const next = copy(tree);
+    const n = atPath(next, pathOf(tree, node));
+    const f = find(next, n); f.list.splice(f.i, 1);
+    commit(next, null, [...unused, n]);
+  };
   const rename = (node, text) => {
     const name = nameOf(text, lim.name);
     if (!name || name === node.name) return;
@@ -813,7 +861,7 @@ export function PracticeMap({ m }) {
               ${nameEl(n)}
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
-                title=${FILLED[n.kind] ? "Take it off the map. PAD then shows it at the end of PRACTICE." : "Remove this folder and everything in it."}>×</button>
+                title="Move it to Not used, with everything in it: it is left off the card until you put it back.">×</button>
             </div>`;
           })}
           ${tiles.map((t) => {
@@ -822,9 +870,11 @@ export function PracticeMap({ m }) {
               <${Icon} name="lock" /><span class="mm-name">${t.own}</span></div>`;
             if (t.gen) {
               const g = t.gen;
-              return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked")} style=${{ ...style, cursor: "pointer" }}
-                  title=${g.kind === "mode" ? "One of the game's own modes: PAD lists it here. Click the name to rename it." : "PAD lists Flipper Techniques' lengths here and names them itself."}
-                  onClick=${() => show(g)} ...${hoverOn({ node: t.parent })}>
+              return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging")} style=${style}
+                  draggable=${edit !== keyOf(g)}
+                  title=${(g.kind === "mode" ? "One of the game's own modes: PAD lists it here. Click the name to rename it." : "PAD lists Flipper Techniques' lengths here and names them itself.")
+                    + " Drag it to Not used to leave it off the card."}
+                  onClick=${() => show(g)} ...${grab({ kind: "gen", g })} ...${hoverOn({ node: t.parent })}>
                 <${Icon} name="play" />
                 ${g.kind === "mode" ? html`<${MapName} value=${g.name} placeholder=${g.name} max=${39} editing=${edit === keyOf(g)}
                     onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
@@ -839,7 +889,7 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
-              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Remove this entry.">×</button>
+              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
             </div>`;
           })}
         </div></div></div>
@@ -866,6 +916,26 @@ export function PracticeMap({ m }) {
                 ...${grab({ kind: "pad", what: f.kind })}>
               <${FolderIcon} /><span class="mm-name">${f.name}</span></div>`)}
             ${padFree.length ? html`<p class="small muted">PAD's own folders not on the map show at the end of PRACTICE.</p>` : null}
+          </div>
+          <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}>
+            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length}</span></div>
+            <p class="small muted">Drag a folder or an entry here to leave it off the card. Drag it back onto the map to use it again.</p>
+            ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${u.kind === "folder" ? `${u.name}, with what is in it. Drag it onto the start menu or a folder to use it again.`
+                  : FILLED[u.kind] ? `PAD's own folder. Drag it onto the start menu or a folder to use it again.`
+                  : "An entry. Drag it onto a folder to use it again."}
+                ...${grab({ kind: "unused", node: u })}>
+              ${OPENS[u.kind] ? html`<${FolderIcon} />` : html`<span class="mm-grip" aria-hidden="true">⠿</span>`}
+              <span class="mm-name">${u.name}</span>
+              ${u.kind === "folder" && (u.items || []).length ? html`<span class="small muted">${u.items.length}</span>` : null}
+              ${FILLED[u.kind] ? null : html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); forget(u); }}
+                title="Delete it for good, with what is in it. Undo puts it back.">×</button>`}
+            </div>`)}
+            ${offGen.map((g) => html`<div key=${"g" + g.of.name + g.orig} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${`From ${g.of.name}. Drag it onto the map to put it back in ${g.of.name}.`}
+                ...${grab({ kind: "genoff", of: g.of, orig: g.orig })}>
+              <${Icon} name="play" /><span class="mm-name">${g.name}</span>
+            </div>`)}
           </div>
         </div>
       </div>

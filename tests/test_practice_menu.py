@@ -83,7 +83,7 @@ def test_the_engine_lays_the_cfg_out_by_the_project():
     src = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "plugins", "stern", "engine.py"),
                encoding="utf-8").read()
     body = src[src.index("def _mode_select_cfg("):src.index("def _game_history_cfg(")]
-    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts)" in body and "opts = _PMn.options(project)" in body
+    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))" in body and "opts = _PMn.options(project)" in body
     assert body.index("cfg += ftq") < body.index("_PMn.arrange") < body.index("f.write(cfg)")
 
 
@@ -128,7 +128,7 @@ def test_the_map_steps_the_screen_as_the_runtime_does():
     assert "if (nav.folders.length) return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });" in js
     assert 'setSaid("The flipper buttons move between the start menu\'s entries again.");' in js
     assert "const outer = nav.folders.slice(0, -1);" in js
-    assert 'call("attractmenu.set_practice_tree", next);' in js
+    assert 'call("attractmenu.set_practice_tree", next, u);' in js
     assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted
 
 
