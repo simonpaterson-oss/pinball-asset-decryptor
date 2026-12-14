@@ -141,7 +141,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
   // the List as runtime draws it (pad_mode_runtime.c flist_show): PRACTICE / folders, 5 rows around the pick
   let listView = null;
   if (inList) {
-    const rows = Math.min(list.length, scr.rows || 5);
+    const rows = Math.min(list.length, scr.rows || 7);
     let first = i - Math.floor(rows / 2);
     if (first > list.length - rows) first = list.length - rows;
     if (first < 0) first = 0;
@@ -150,16 +150,30 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const kindOf = (n) => (n.kind === "back" || n.kind === "hold" ? n.kind : OPENS[n.kind] ? "folder" : "entry");
     const entries = list.length - 1;
     const anyHelp = list.some((n) => n.help);
-    listView = html`<div class="pm-list">
-      <div class="pm-l-head">${["PRACTICE", ...heads].join(" / ")}</div>
-      <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
-        const kd = kindOf(n);
-        return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, first + k === i && "on")}>${n.name}${kd === "folder" ? "  >" : ""}</div>`;
-      })}</div>
-      <div class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : " "}</div>
+    // Simon (2026-12-14): as pad_mode_runtime.c flist_show draws it - a panel with its heading, an icon column, a
+    // folder's count, arrows and a bar when it scrolls, the picked row's help in its own box, the buttons' help
+    const scrolls = list.length > rows;
+    const icon = (kd) => (kd === "folder" ? html`<${Icon} name="folder" />` : kd === "entry" ? html`<${Icon} name="play" />`
+      : kd === "back" ? html`<${Icon} name="undo" />` : html`<span class="pm-l-ring"></span>`);
+    const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
+    listView = html`<div class="pm-list"><div class="pm-panel">
+      <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
+        <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
+      <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
+      <div class="pm-l-body">
+        <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
+          const kd = kindOf(n);
+          const c = kd === "folder" ? countOf(n) : 0;
+          return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, first + k === i && "on")}>
+            <span class="pm-l-ic">${icon(kd)}</span><span class="pm-l-name">${n.name}</span>
+            ${c ? html`<span class="pm-l-n">${c}</span>` : null}</div>`;
+        })}</div>
+        ${scrolls ? html`<div class="pm-l-bar"><div style=${`height:${(100 * rows) / list.length}%;margin-top:${(100 * first) / list.length}%`}></div></div>` : null}
+      </div>
+      <div class="pm-l-arrow">${scrolls && first + rows < list.length ? html`<${Icon} name="down" />` : null}</div>
       ${anyHelp ? html`<div class="pm-l-text">${(cur && cur.help) || ""}</div>` : null}
       <div class="pm-l-help">${help[kindOf(cur)] || ""}</div>
-    </div>`;
+    </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
     <div class="pm-screen" tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds both flippers for 1 second.">
