@@ -1158,6 +1158,13 @@ value challenge_menu_frame_left       4
 value challenge_menu_frame_right      2
 value challenge_menu_frame_caption_msg 1921   # PAD-2004: CHALLENGE over King of the Monsters, lettered PRACTICE on PRACTICE MODE's modes
 value challenge_menu_slot             0
+# Simon (2026-12-14): the start menu's countdown. Its input object (sp+336, made by 0x422f68, read each frame by
+# 0x423768) holds the seconds shown in the corners at +164: 9 as the menu opens and again on each flipper press, 1 off
+# each second (0x4236fc), the menu left below 0 - ten seconds. The runtime puts MENU COUNTDOWN's seconds less one in
+# these two `mov rN, #9` as the menu's process starts (start_menu_open, hooked). Nothing else uses that object.
+site  start_menu_open        0x0005f930 0xe92d4ff0 0xed2d8b02
+site  start_menu_count       0x004231f8 0xe3a01009 0xe3a02001
+site  start_menu_count_press 0x004238b0 0xe3a02009 0xe58430a8
 # the game applies the picked index's flags again as the game starts: on MODE CHALLENGE the pick is Standard's (the
 # GamePlayModes singleton, its index at +8) and the menu's pick alone makes it the mode's one-ball challenge game
 data  game_play_modes                 0x007b2814

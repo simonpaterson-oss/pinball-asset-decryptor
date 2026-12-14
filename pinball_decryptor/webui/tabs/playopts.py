@@ -28,7 +28,9 @@ INTRO = "Options for how the game itself plays and what it reports. Tick what yo
 #: preview switch that shows co-op play (the Modes tab's)
 SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"),
         ("flipper", "Flipper Techniques", "play"),   # Simon (2026-12-12): under PRACTICE on the start menu
-        ("practice", "Practice menu", "list"))       # Simon (2026-12-13): the PRACTICE folders (practice_menu.py)
+        ("practice", "Practice menu", "list"),       # Simon (2026-12-13): the PRACTICE folders (practice_menu.py)
+        # Simon (2026-12-14): the start menu's countdown
+        ("startmenu", "Start menu", "clock"))
 #: ... and the banner, which says Insider Connected keeps working, says what the co-op pages cost (a game played as one
 #: of them stays off it; PAD-1443) whenever they are shown
 COOP_IC_NOTE = ("Co-op & Teams and Online co-op are the exception: a game played as co-op, a team game or an "
@@ -46,7 +48,7 @@ class PlayOptionsTab(TabService):
         super().__init__(window)
         from ...plugins.stern import mode_project as MP
         self.set(intro=INTRO, keeps_ic=MP.KEEPS_IC_NOTE, keeps_ic_head=MP.KEEPS_IC_HEAD, project="", sub="", subs=[],
-                 online={},
+                 online={}, startmenu={},
                  none_why="Open or extract a Stern Spike 2 card project first (Extract tab): the options are the "
                           "project's.")
 
@@ -72,7 +74,7 @@ class PlayOptionsTab(TabService):
         if sub and sub not in [x["key"] for x in subs]:
             sub = ""
         self.set(project=project, subs=subs, sub=sub, online=self._online(project), flipper=self._flipper(project),
-                 practice=self._practice(project),
+                 practice=self._practice(project), startmenu=self._start_menu(project),
                  coop_ic=COOP_IC_NOTE if any(x["key"] != "handicap" for x in subs) else "")
 
     def _coop_shown(self):
@@ -101,6 +103,11 @@ class PlayOptionsTab(TabService):
                 if not st("hand_shown") and not st("diff_shown"):     # a Stern card's project, as Handicap
                     continue
                 on = bool(self._practice(project).get("folders"))
+            elif key == "startmenu":                    # Simon (2026-12-14): every Spike 2 project
+                if not self._spike2(project):
+                    continue
+                from ...plugins.stern import start_menu as SMn
+                on = SMn.wants(project)
             elif not self._coop_shown() or not st("coop_shown"):
                 continue
             elif key == "coop":
@@ -126,6 +133,58 @@ class PlayOptionsTab(TabService):
                     "help": OC.MENU_HELP}
         except Exception:                                   # noqa: BLE001 - shown as not set up
             return {}
+
+    # ---- Simon (2026-12-14): the Start menu page
+    def _spike2(self, project):
+        try:
+            from ...plugins.stern import coop_play as CP
+            return bool(CP.project_title(project))
+        except Exception:                                   # noqa: BLE001 - no card: no page
+            return False
+
+    def _start_menu(self, project):
+        """The Start menu page: the project's countdown and whether the service menu's MENU COUNTDOWN row is ticked."""
+        if not project:
+            return {}
+        try:
+            from ...plugins.stern import service_menu as SM
+            from ...plugins.stern import start_menu as SMn
+            return {"count": SMn.load(project)["count"], "count_min": SMn.COUNT_MIN, "count_max": SMn.COUNT_MAX,
+                    "count_step": SMn.COUNT_STEP, "game_count": SMn.GAME_COUNT,
+                    "count_row": SMn.COUNT_KEY in SM.on_keys(project), "count_help": SMn.COUNT_HELP,
+                    "count_known": SMn.countdown_known(project)}
+        except Exception:                                   # noqa: BLE001 - shown as the game's own
+            return {}
+
+    @rpc
+    def set_start_menu(self, count):
+        """The start menu's countdown: seconds, or None for the game's own."""
+        modes = self._modes()
+        project = modes.project() if modes is not None else ""
+        if not project:
+            return False
+        from ...plugins.stern import start_menu as SMn
+        try:
+            SMn.save(project, None if count in (None, "") else int(count))
+        except (ValueError, TypeError):
+            return False
+        self.publish()
+        svc = self.window.service("svcmenu")
+        if svc is not None and hasattr(svc, "publish"):
+            try:
+                svc.publish()                               # the row starts at this value
+            except Exception:                               # noqa: BLE001 - it reads it when it is shown
+                pass
+        return True
+
+    @rpc
+    def set_start_menu_row(self, on):
+        """MENU COUNTDOWN on the card or not: the Service menu tab's own row switch."""
+        from ...plugins.stern import start_menu as SMn
+        svc = self.window.service("svcmenu")
+        ok = bool(svc is not None and svc.set_row(SMn.COUNT_KEY, bool(on)))
+        self.publish()
+        return ok
 
     def _flipper(self, project):
         """The Flipper Techniques page (Simon, 2026-12-12): its switch, the technique's name, the clip (or the stand-in

@@ -510,7 +510,8 @@ SETTINGS_CARRY = frozenset({
     "service_menu", "coop_play", "handicap", "difficulty", "colour_blind", "spoken_scores", "prolonged_comp", "game_history",
     "boot_show", "boot_timer", "boot_flip", "editions", "audio_profiles", "picture_settings", "attract_items",
     "online_coop", "score_feed", "idle_pause", "mode_records", "scene_variants", "cab_shows", "stock_modes",
-    "settings", "high_scores", "setting_ranges", "menu_expose_through", "score_colors", "score_colors_written"})
+    "settings", "high_scores", "setting_ranges", "menu_expose_through", "score_colors", "score_colors_written",
+    "start_menu"})                                      # Simon (2026-12-14): the start menu's timing
 #: the project folders a settings bundle carries (the lights' recordings: no picture, clip or sound)
 SETTINGS_DIRS = ("cab_rec",)
 #: the co-op characters' pictures, clips and sounds (plugins/stern/coop_play.PICTURE_DIR): only when the author ticks

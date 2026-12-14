@@ -102,6 +102,7 @@ def wanted(project, honour_off=True):
             jobs.append(E._PracticeSaveMenu(log))
     # Simon (2026-12-03): CO-OP AWARDS, CHARACTER PICK TIME, PROLONGED COMPETITION - ticked, set up
     jobs += E._extra_row_jobs(project, log)
+    jobs += E._start_menu_jobs(project, log)            # Simon (2026-12-14): MENU COUNTDOWN
     if honour_off:
         off = off_keys(project)
         jobs = [j for j in jobs if j.KEY not in off]
@@ -117,7 +118,7 @@ def wanted(project, honour_off=True):
 ENGINE_ORDER = ("music_mode",) + MS.MUSIC_GAINS + (
                 "audio_profile", "edition", "brightness", "contrast", "saturation", "coop_play", "alt_avail", "alt_style", "alt_pick", "difficulty", "handicap", "image_set", "saved_progress", "video_modes", "colour_blind", "spoken_scores",
                 "boot_flip", "boot_show", "boot_timer", "online_coop", "game_history", "mode_select", "practice_save", "coop_awards", "coop_pick_time",
-                "prolonged_comp")
+                "prolonged_comp", "menu_countdown")
 
 
 #: Simon: "in all cases I should be able to add service menu items for these things even if they don't work because
@@ -241,8 +242,11 @@ ALT_SUB_KEYS = ("alt_avail", "alt_style", "alt_pick")
 EXTRA_KEYS = ("coop_awards", "coop_pick_time", "prolonged_comp")
 #: PAD-1909: MODE 1 LOUDNESS .. MODE 8 LOUDNESS, each ticked here on its own (:mod:`.music_gain`)
 GAIN_KEYS = MS.MUSIC_GAINS
+#: Simon (2026-12-14): MENU COUNTDOWN (:mod:`.start_menu`), ticked here only: it needs nothing in the project (it
+#: starts at the Play options page's value)
+SMENU_KEYS = ("menu_countdown",)
 TICK_KEYS = (OFF_KEYS + (FLIP_KEY, SHOW_KEY, TIMER_KEY, ONLINE_KEY, HISTORY_KEY, MSEL_KEY, PSAVE_KEY) + ALT_SUB_KEYS + EXTRA_KEYS
-             + GAIN_KEYS)
+             + GAIN_KEYS + SMENU_KEYS)
 #: the rows that need nothing in the project (the boot menu's)
 BOOT_KEYS = (FLIP_KEY, SHOW_KEY, TIMER_KEY)
 
@@ -293,6 +297,7 @@ DEFAULT_FOLDERS = (
     ("Accessibility", ("colour_blind", "spoken_scores"), ()),
     ("Boot Menu", ("boot_show", "boot_timer"), (("Flipper", ("boot_flip",)),)),
     ("Extras", ("video_modes", "game_history", "mode_select", "practice_save"), ()),
+    ("Start Menu", ("menu_countdown",), ()),                                    # Simon (2026-12-14)
 )
 
 
@@ -318,6 +323,8 @@ EXAMPLE_LAYOUT = {
         {"id": "x_boot", "name": "Boot Menu", "keys": ["boot_show", "boot_timer", "boot_flip"], "under": "machine",
          "in": "x_cc"},
         {"id": "x_extras", "name": "Extras", "keys": ["game_history"], "under": "machine", "in": "x_cc"},
+        {"id": "x_start", "name": "Start Menu", "keys": ["menu_countdown"], "under": "machine",
+         "in": "x_cc"},                                                         # Simon (2026-12-14)
         {"id": "x_alto", "name": "Alt. Mode Options", "keys": ["alt_avail", "alt_pick", "alt_style"], "under": "machine",
          "in": "x_alt"},
         {"id": "x_adjust", "name": "Just a folder here", "keys": ["video_modes"], "under": "adjust"},

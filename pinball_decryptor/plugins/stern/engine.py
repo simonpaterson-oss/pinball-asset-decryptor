@@ -10820,6 +10820,8 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
         from . import online_coop as _OC_m
         online_menu = (_OnlineCoopMenu(log) if not _is_spike3(disk_f) and feed_url
                        and _SvM_f.ONLINE_KEY in _SvM_f.on_keys(assets_dir) and _OC_m.wanted(assets_dir) else None)
+        # Simon (2026-12-14): MENU COUNTDOWN, the start menu's countdown, when ticked
+        smenu_menus = _start_menu_jobs(assets_dir, log) if not _is_spike3(disk_f) else []
         # PAD-1790: GAME HISTORY, the machine's own game history, when ticked
         hist_menu = (_GameHistoryMenu(log) if not _is_spike3(disk_f) and _SvM_f.HISTORY_KEY in _SvM_f.on_keys(assets_dir)
                      else None)
@@ -10836,7 +10838,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             # a row the owner ticked with nothing behind it yet still goes on as a stand-in (0, "not set up yet")
             for _ph in _SvM.placeholder_jobs(assets_dir, {j.KEY for j in (music_menu, profile_menu, edition_menu, image_menu,
                                                                           online_menu, *extra_menus, *alt_menus,
-                                                                          *gain_menus,
+                                                                          *gain_menus, *smenu_menus,
                                                                           diff_menu, hand_menu, cvd_menu, spk_menu,
                                                                           saved_menu,
                                                                           video_menu, flip_menu, show_menu,
@@ -10846,6 +10848,8 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                     online_menu = _ph
                 elif _ph.KEY in _SvM.EXTRA_KEYS:        # Simon (2026-12-03): before awards / a pick are set up
                     extra_menus.append(_ph)
+                elif _ph.KEY in _SvM.SMENU_KEYS:        # Simon (2026-12-14): never one (they need nothing)
+                    smenu_menus.append(_ph)
                 elif _ph.KEY not in ("music_mode", "audio_profile", "edition", "image_set"):
                     standin_menus.append(_ph)           # Simon (2026-12-03): the map's stand-ins
                 elif _ph.KEY == "music_mode":
@@ -10860,7 +10864,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                                               diff_menu, hand_menu,
                                               image_menu, saved_menu, video_menu, cvd_menu, spk_menu, flip_menu,
                                               show_menu, timer_menu, online_menu, hist_menu, msel_menu, psave_menu, *extra_menus,
-                                              *standin_menus], log)
+                                              *smenu_menus, *standin_menus], log)
         menu_job = _MenuJobs(*_menu_list) if _menu_list else None
         picture_cfg = ""
         settings_cfg = ""
@@ -10876,6 +10880,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
         cvd_setting = spk_setting = 0
         flip_cfg = ""
         hist_cfg = ""
+        smenu_cfg = ""                          # Simon (2026-12-14): the start menu's startmenu.cfg
         msel_cfg = ""                           # PAD-2004: MODE SELECT's modeselect.cfg
         if (text_edits or shader_prof is not None or clip_job is not None
                 or menu_job is not None or wifi_menu):
@@ -10924,6 +10929,10 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             if hist_menu is not None and hist_menu.ok:
                 # PAD-1790: GAME HISTORY's value word, for the runtime
                 hist_cfg = _game_history_cfg(hist_menu, grow_work)
+        if not _is_spike3(disk_f):
+            # Simon (2026-12-14): the start menu's countdown, and its row's value word
+            grow_work = grow_work or _work_dir(label, base="spike2_grow_")
+            smenu_cfg = _start_menu_cfg(assets_dir, smenu_menus, grow_work, only=False)
             if msel_menu is not None and msel_menu.ok:
                 # PAD-2004: MODE SELECT's value word; its modes are added once the card's port is known (below)
                 msel_cfg = _mode_select_cfg(msel_menu, grow_work, save_menu=psave_menu)
@@ -11260,7 +11269,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                 and not (_modes_on or _clips_on or sound_modes_cfg or picture_cfg
                          or _attract_on or _coop_on or _idle_on or _wqr_on or _hand_on or _acc_on or _cabs_on
                          or _comp_on or _stime_on or _feed_on or _rec_on or settings_cfg or flip_cfg or hist_cfg
-                         or msel_cfg)):
+                         or msel_cfg or smenu_cfg)):
             # PAD-1235: the earlier Write's runtime files would stay and play the
             # banks this build took the place of
             raise RuntimeError(
@@ -11272,7 +11281,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
         if (_modes_on or _clips_on or sound_modes_cfg or picture_cfg or _attract_on or _coop_on or _idle_on
                 or _wqr_on or _hand_on or _acc_on or _cabs_on or _comp_on or _stime_on or _feed_on or _rec_on or settings_cfg
                 or _scenes_on
-                or flip_cfg or hist_cfg or msel_cfg):
+                or flip_cfg or hist_cfg or msel_cfg or smenu_cfg):
             t0 = time.monotonic()
             if progress:
                 _step("features")
@@ -11298,7 +11307,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                 # BOOT MENU FLIPPER (or shared rows) with no other feature: none of the features names the
                 # game, so the card's own title does (the first Write of the row alone stopped here)
                 _menu_prof = None
-                if (flip_cfg or settings_cfg or hist_cfg or msel_cfg) and not (mode_list or code_list):
+                if (flip_cfg or settings_cfg or hist_cfg or msel_cfg or smenu_cfg) and not (mode_list or code_list):
                     from .clip_variants import project_title as _CV_pt
                     _menu_prof = _CV_pt(assets_dir, probe=True)
                 _mprof = _build_mode_profile(mode_list, code_list, assets_dir, (
@@ -11393,7 +11402,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                     saved=bool(_saved_modes), saved_setting=saved_setting,   # PAD-1402
                     video_setting=video_setting,                       # PAD-1668: VIDEO MODES
                     scenes=scenes_staged, scenes_prof=scenes_prof,    # image sets
-                    menu_prof=_menu_prof or _mprof if (flip_cfg or settings_cfg or hist_cfg or msel_cfg) else None,   # rows alone
+                    menu_prof=_menu_prof or _mprof if (flip_cfg or settings_cfg or hist_cfg or msel_cfg or smenu_cfg) else None,   # rows alone
                     find_scene=lambda _clip: _AIS.element_scene(reader, _mprof.game_dir, _clip),
                     # PAD-723: a random clip in another of the title's bank scenes
                     read_card=lambda _rel: (lambda _n: bytes(reader.read_file_bytes(_n))
@@ -11410,6 +11419,12 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                 mode_plan.settings_file = settings_cfg      # PAD-1382: the shared rows' table
                 mode_plan.flip_file = flip_cfg              # BOOT MENU FLIPPER: where padmenu.so reads the row
                 mode_plan.history_file = hist_cfg           # PAD-1790: GAME HISTORY, for the runtime
+                if smenu_cfg and not (mode_list or code_list):
+                    # Simon (2026-12-14): a card whose start menu countdown is its only change of ours keeps Insider
+                    # Connected, as the service menu's rows alone do
+                    with open(_lp(smenu_cfg), "a", encoding="utf-8", newline="\n") as _sf:
+                        _sf.write("only\n")
+                mode_plan.startmenu_file = smenu_cfg        # Simon (2026-12-14): the start menu's countdown
                 if msel_cfg:                                # PAD-2004: MODE SELECT, with this build's modes
                     msel_cfg = _mode_select_cfg(msel_menu, grow_work, mode_plan.port, only=not (_modes_on or _coop_on),
                                                 game_elf=bytes(reader.read_file_bytes(fw_node)),
@@ -14183,6 +14198,67 @@ def _extra_row_jobs(project, log, comp=None):
     if has and _PCo.ROW_KEY in _SvM.on_keys(project):
         jobs.append(_ExtraRowMenu(_PCo.ROW_KEY, 2, _PCo.ROW_HELP, 2, {"onoff": True}, log))
     return jobs
+
+
+class _StartMenuRowMenu(_MusicModeMenu):
+    """Simon (2026-12-14: "Set the menu countdown 10-60 seconds, no OFF"): MENU COUNTDOWN (10 to 60 seconds, by 5),
+    ticked on the Service menu tab (:mod:`.start_menu`): a row of its own, or one of the MORE SETTINGS rows' settings
+    or a folder's. It starts at the project's own value (the Play options page)."""
+
+    #: (caption, what it does)
+    _WORDS = {"menu_countdown": ("MENU COUNTDOWN", "the seconds the start menu waits before it closes, 10 to 60")}
+
+    def __init__(self, key, project, log):
+        from . import start_menu as _SMn
+        self.KEY = key
+        values, opts = _SMn.COUNT_VALUES, {"from_zero": True, "low": _SMn.COUNT_MIN,
+                                           "default": _SMn.count_row_default(project), "help_text": _SMn.COUNT_HELP}
+        self.opts = opts
+        super().__init__(values, (), log)
+
+    def wanted(self):
+        return self.KEY, self.count, (), dict(self.opts)
+
+    def done(self):
+        if self._placeholder_done():
+            return
+        self.ok = True
+        caption, what = self._WORDS[self.KEY]
+        self.log("Start menu: %s is in the operator menu (%s): %s." % (caption, self.setting.where, what), "info")
+
+    def fail(self, why):
+        if self._placeholder_fail(why):
+            return
+        if self.why or self.ok:
+            return
+        self.why = str(why).rstrip(".") or "unknown"
+        self.log("Start menu: %s could not be added to the operator menu (%s), so the card keeps the Play options "
+                 "page's setting." % (self._WORDS[self.KEY][0], self.why), "warning")
+
+
+def _start_menu_jobs(project, log):
+    """Simon (2026-12-14): the :class:`_StartMenuRowMenu` job of MENU COUNTDOWN when the Service menu tab ticks it
+    (Spike 2)."""
+    from . import service_menu as _SvM
+    from . import start_menu as _SMn
+    on = _SvM.on_keys(project)
+    return [_StartMenuRowMenu(k, project, log) for k in _SMn.ROW_KEYS if k in on]
+
+
+def _start_menu_cfg(project, menus, work, only):
+    """Simon (2026-12-14): ``startmenu.cfg`` in *work* (:func:`.start_menu.cfg_text`) for the project's countdown and
+    the row of *menus* that went on (:class:`_StartMenuRowMenu`), its path; "" when there is nothing."""
+    from . import start_menu as _SMn
+    rows = {m.KEY: m.setting.live for m in menus if m.ok and not m.placeholder}
+    settings = _SMn.load(project)
+    text = _SMn.cfg_text(settings, rows.get(_SMn.COUNT_KEY, 0), only=only)
+    if not text.strip() or text.strip() == "only":
+        return ""
+    os.makedirs(_lp(work), exist_ok=True)
+    path = os.path.join(work, _SMn.CFG_NAME)
+    with open(_lp(path), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return path
 
 
 class _MusicGainMenu(_MusicModeMenu):

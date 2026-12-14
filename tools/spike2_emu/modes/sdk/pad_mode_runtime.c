@@ -24629,6 +24629,127 @@ static int sty_menu_rest_words(unsigned kind, int taken, int phase, char *out, u
     return 1;
 }
 
+/* ---- Simon (2026-12-14): START MENU COUNTDOWN ------------------------------------------------------------------------
+ * Simon: "Set the menu countdown 10-60 seconds, no OFF".
+ *
+ * The countdown is the game's own (Godzilla LE 1.16, emulator + disassembly): the start menu (process 0x5f930) keeps
+ * an input object at sp+336 (made by 0x422f68, read each frame by 0x423768) whose word at +164 is the seconds shown in
+ * the corners. It is set to 9 as the menu opens (0x4231f8 `mov r1, #9`) and again on each flipper press (0x4238b0
+ * `mov r2, #9`); 0x4236fc takes 1 off every second and leaves the menu below 0: ten seconds. Nothing else uses that
+ * object. The port names the two instructions (`site start_menu_count`, `site start_menu_count_press`) and the menu's
+ * own start (`site start_menu_open`), hooked to put the countdown in those two immediates as each menu opens.
+ *
+ * startmenu.cfg (/usr/local/padmode on a card, /games/pad/padmode on Spike 3, /dump in the rig; start_menu.cfg_text):
+ *   count <seconds>          10-60 (none: the game's own 10)
+ *   count_row <value word>   MENU COUNTDOWN's row: the seconds (wins over `count`)
+ *   only                     the card has no modes: the runtime arms this and nothing else */
+#if PM_A64
+static const char *const SMC_CFGS[] = { "/games/pad/padmode/startmenu.cfg", "/dump/startmenu.cfg" };
+#else
+static const char *const SMC_CFGS[] = { "/usr/local/padmode/startmenu.cfg", "/dump/startmenu.cfg" };
+#endif
+#define SMC_COUNT_MIN 10u
+#define SMC_COUNT_MAX 60u
+static struct {
+    int read;                            /* startmenu.cfg read (once) */
+    int only;                            /* its `only` line */
+    unsigned count;                      /* `count` (0: the game's own) */
+    pm_addr count_row;                   /* the row's value word (0: no row) */
+    unsigned put;                        /* the countdown the game's code holds now (0: its own) */
+} smc;
+
+static void smc_load(void)
+{
+    static char raw[256];
+    long n = -1, i, start = 0;
+    unsigned k;
+    smc.read = 1;
+    for (k = 0; k < sizeof SMC_CFGS / sizeof SMC_CFGS[0] && n < 0; k++) n = pm_read_file(SMC_CFGS[k], raw, sizeof raw - 1);
+    if (n <= 0) return;
+    for (i = 0; i <= n; i++)
+        if (i == n || raw[i] == '\n' || raw[i] == '\r') {
+            char *s = raw + start;
+            const char *p;
+            int ok;
+            raw[i] = 0;
+            start = i + 1;
+            while (*s == ' ' || *s == '\t') s++;
+            if (str_starts(s, "count_row ")) {
+                p = s + 10;
+                smc.count_row = (pm_addr)number(&p, &ok);
+                smc.count_row = ok && smc.count_row ? setting_addr(smc.count_row) : 0;
+            } else if (str_starts(s, "count ")) {
+                p = s + 6;
+                smc.count = (unsigned)number(&p, &ok);
+                if (!ok) smc.count = 0;
+            } else if (str_eq(s, "only")) {
+                smc.only = 1;
+            }
+        }
+    if (smc.count_row && !maps_has(smc.count_row, 4, MAP_R)) smc.count_row = 0;
+}
+
+/* the countdown's seconds from a row's value or the card's `count` (0: the game's own), 10-60 (tests lift it verbatim) */
+static unsigned smc_count_of(int row, unsigned v, unsigned card)
+{
+    if (!row) v = card;
+    if (!v) return 0u;
+    return v < SMC_COUNT_MIN ? SMC_COUNT_MIN : v > SMC_COUNT_MAX ? SMC_COUNT_MAX : v;
+}
+
+#if !PM_A64
+/* the countdown into the game's two `mov rN, #9` (the seconds less one: it leaves below 0) */
+static void smc_put_word(struct site *x, unsigned secs)
+{
+    unsigned *p, want;
+    if (!x || !x->ok) return;
+    p = (unsigned *)(unsigned long)x->addr;
+    want = (x->w0 & ~0xffu) | ((secs - 1u) & 0xffu);
+    if (*p == want) return;
+    mprotect((void *)(unsigned long)(x->addr & ~0xfffu), 0x2000, 7);
+    *p = want;
+    __builtin___clear_cache((char *)p, (char *)(p + 1));
+}
+
+static void smc_countdown_put(void)
+{
+    unsigned secs = smc_count_of(smc.count_row != 0, coop_row_word(smc.count_row, 0u), smc.count);
+    if (!secs || secs == smc.put) return;                     /* none: the game's own, left as it is */
+    smc_put_word(site("start_menu_count"), secs);
+    smc_put_word(site("start_menu_count_press"), secs);
+    say("start menu: its countdown is %u second(s)%s", secs, smc.count_row ? " (MENU COUNTDOWN)" : " (the card's)");
+    smc.put = secs;
+}
+
+/* the start menu opens (its process's first instruction): the countdown it will count */
+static void on_smc_open(pm_reg *r)
+{
+    (void)r;
+    smc_countdown_put();
+}
+#endif
+
+static int smc_cfg_only(void) { return smc.read && smc.only; }
+
+static void smc_arm(void)
+{
+    smc_load();
+    if (!smc.count && !smc.count_row) return;
+#if !PM_A64
+    if (fn("start_menu_open") && site("start_menu_count") && site("start_menu_count")->ok
+        && site("start_menu_count_press") && site("start_menu_count_press")->ok) {
+        smc_countdown_put();
+        if (!hook(fn("start_menu_open"), on_smc_open)) say("start menu: its opening cannot be hooked - a MENU COUNTDOWN "
+                                                           "change counts from the next start of the game");
+        else say("start menu: armed - its countdown %s", smc.count_row ? "from MENU COUNTDOWN" : "the card's");
+    } else {
+        say("start menu: the port does not name the menu's countdown - it stays the game's own");
+    }
+#else
+    (void)smc_count_of;                       /* Spike 3: no port names its countdown yet */
+#endif
+}
+
 /* the entry's name message says the step, or what was taken; 0 / `chooser` 0: the game's (or our entry's) words back.
  * `ours` the entry is one of ours: team_menu_frame letters its name on every frame, so there is nothing to put back */
 static void sty_menu_letter(unsigned msg, int chooser, int ours)
@@ -41450,6 +41571,7 @@ static void pad_mode_start(void)
     if (soundlog_arm()) return;               /* PAD-1071: the sound log, and a stock card's stops there */
     mset_arm();                               /* PAD-1382: the settings that share the MORE SETTINGS rows */
     hist_arm();                               /* PAD-1790: GAME HISTORY (after mset_arm: its row may be shared) */
+    smc_arm();                                /* Simon (2026-12-14): the start menu's countdown */
     clipv_arm();                              /* PAD-446: before the score gate - a clip variant scores nothing */
     sndm_arm();                               /* PAD-494: nor does a music mode */
     pic_arm();                                /* PAD-537: nor do the picture settings */
@@ -41465,21 +41587,22 @@ static void pad_mode_start(void)
     cabs_arm();                               /* PAD-1040: nor do the card's expression light shows */
     feed_arm();                               /* PAD-1204: nor does the score feed (it only reads the scores) */
     if (((clipv_only || sndm_only || pic_only || scnv_only || idle_only || wqr_cfg_only() || hand_cfg_only() || comp_cfg_only() || (cabs_only && n_cabs))
-         || feed_cfg_only() || acc_cfg_only() || mset_cfg_only())
+         || feed_cfg_only() || acc_cfg_only() || mset_cfg_only() || smc_cfg_only())
         && !attract_wanted() && !coop_wanted() && !rec_wanted() && !msel_wanted()) {   /* PAD-782: attract items take the whole gate;
                                                                          * PAD-1017: co-op too; PAD-1280: records too */
-        say("armed: %s%s%s%s%s%s%s%s%s%s%s%sonly (%s says the card has no modes) - nothing else is hooked",
+        say("armed: %s%s%s%s%s%s%s%s%s%s%s%s%sonly (%s says the card has no modes) - nothing else is hooked",
             clipv_only ? "clip variants " : "", sndm_only ? "music modes " : "", pic_only ? "picture settings " : "",
             scnv_only ? "image sets " : "",
             idle_only ? "inactivity pausing timers " : "", wqr_cfg_only() ? "phone Wi-Fi QR codes " : "",
             hand_cfg_only() ? "handicaps " : "",
             comp_cfg_only() ? "prolonged competition " : "", cabs_only && n_cabs ? "expression light shows " : "",
             feed_cfg_only() ? "score feed " : "", acc_cfg_only() ? "accessibility " : "",
-            mset_cfg_only() ? "service menu settings " : "",
+            mset_cfg_only() ? "service menu settings " : "", smc_cfg_only() ? "start menu countdown " : "",
             clipv_only ? "clips.cfg" : sndm_only ? "sounds.cfg" : pic_only ? "picture.cfg" : scnv_only ? "scenes.cfg" : idle_only ? "idle.cfg"
             : wqr_cfg_only() ? "wifiqr.cfg"
             : hand_cfg_only() ? "handicap.cfg" : comp_cfg_only() ? "comp.cfg" : feed_cfg_only() ? "scorefeed.cfg"
-            : acc_cfg_only() ? "access.cfg" : mset_cfg_only() ? "settings.cfg" : "cabshow.cfg");
+            : acc_cfg_only() ? "access.cfg" : mset_cfg_only() ? "settings.cfg" : smc_cfg_only() ? "startmenu.cfg"
+            : "cabshow.cfg");
         if (n_cabs || acc.cvd_wanted) lamps_arm();   /* PAD-1040: the shows hold the cabinet's lights on the lamp layer;
                                                       * PAD-1589: the colour-blind inserts the game's */
         if (lv.on) events_arm();              /* PAD-1575: counting only - the live feed's multiball site events */
