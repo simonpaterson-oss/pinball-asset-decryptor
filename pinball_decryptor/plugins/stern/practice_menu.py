@@ -43,7 +43,7 @@ KINDS = ("folder", "hold", "flipper", "modes")
 STYLES = ("step", "back", "list")
 TOPS = ("steps", "one")
 #: the List's rows and the folder ``top`` ``one`` puts every folder in (its name is never shown on the list)
-LIST_ROWS = 5
+LIST_ROWS = 7
 ROOT_NAME = "PRACTICE MENU"
 
 

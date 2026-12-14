@@ -188,7 +188,7 @@ def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering()
     src = _rt()
     for word in ('str_eq(p, "style list")', 'str_eq(p, "style back")', 'str_eq(p, "list_top one")'):
         assert word in src
-    assert "#define FLIST_ROWS 5" in src and PMn.LIST_ROWS == 5
+    assert "#define FLIST_ROWS 7" in src and PMn.LIST_ROWS == 7
     assert "#define FLIST_BACK_MS 1000ul" in src                   # Simon: "Hold both flippers for say 1 second"
     # no font set on the card: the folders step through as before
     assert "int listing = flist_on && frame_path[0] && !leaving && flist_font();" in src
@@ -269,3 +269,16 @@ int main(void)
 """)
     subprocess.check_call([shutil.which("gcc"), "-O0", "-o", str(tmp_path / "t"), str(c)])
     assert subprocess.check_output([str(tmp_path / "t")], text=True).strip() == "0 2 3 1 0 2 2 2"
+
+
+def test_the_list_has_its_icons():
+    """Simon (2026-12-14): no ">" - an icon column (a folder, a game to play, a ring for one not set up yet, BACK's
+    arrow) and arrows when the list scrolls, drawn from the practice menu's font set."""
+    from pinball_decryptor.plugins.stern import mode_select as MSel
+    icons = MSel.list_icons(32)
+    assert [n for n, _im in icons] == ["icon_" + n for n in MSel.LIST_ICONS]
+    assert all(im.size == (32, 32) for _n, im in icons)
+    src = _rt()
+    for n in MSel.LIST_ICONS:
+        assert '"icon_%s"' % n in src
+    assert '"%s  >"' not in src

@@ -18430,7 +18430,7 @@ static int frame_hinted;                    /* the hint line is the folder's (1)
  * (Simon, 2026-12-14); `list_top one`: the folders sit in
  * one folder of their own (practice_menu.arrange), whose name the list's heading leaves out. A card without the font
  * set works as Step through */
-#define FLIST_ROWS 5
+#define FLIST_ROWS 7                            /* Simon (2026-12-14): a panel of 7 rows that scrolls */
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
 static int flist_on, flist_up, flist_back, flist_root;
@@ -18447,7 +18447,7 @@ static int flist_snap_sub;
 static unsigned long flist_snap_ms;
 static int frame_shows_back;                    /* the entry shows the list's BACK row */
 static int flist_font(void);
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds);
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts);
 static void flist_hide(void);
 static int switch_held(unsigned id);               /* the co-op section below */
 static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
@@ -18804,14 +18804,22 @@ static void challenge_menu_frame(pm_reg *r)
         frame_shows_back = back_row;
         if (listing) {                                       /* the folder as a list, the game's lines blank under it */
             const char *nm[N_OWN_CHALLENGE + 1];
-            int kd[N_OWN_CHALLENGE + 1];
+            int kd[N_OWN_CHALLENGE + 1], ct[N_OWN_CHALLENGE + 1], sub_items[N_OWN_CHALLENGE];
+            static char sub_comp[N_OWN_CHALLENGE][40];
+            char sub_path[FRAME_PATH_MAX];
             for (k = 0; k < m; k++) {
                 nm[k] = items[k] >= 0 ? own_challenge[own[items[k]]].name : frame_comp_in[own[-1 - items[k]]];
                 kd[k] = items[k] < 0 ? 1 : own_challenge[own[items[k]]].stock == FRAME_HOLD_STOCK ? 2 : 0;
+                ct[k] = 0;
+                if (items[k] < 0) {                          /* Simon (2026-12-14): a folder says what it holds */
+                    pm_snprintf(sub_path, sizeof sub_path, "%s/%s", frame_path, nm[k]);
+                    ct[k] = challenge_frame_level(n, own, folders, sub_path, sub_items, sub_comp);
+                }
             }
             nm[m] = "BACK";
             kd[m] = 3;
-            flist_show(frame_path, m, frame_sub, nm, kd);
+            ct[m] = 0;
+            flist_show(frame_path, m, frame_sub, nm, kd, ct);
             if (cmsg > 0 && pm_message_set((unsigned)cmsg, " ")) { frame_caption_msg = (unsigned)cmsg; frame_caption_word = " "; }
         } else if (flist_up) flist_hide();
         /* PAD-1715: this frame's press moves the cursor off our entry after this point and the game draws the frame
@@ -40377,6 +40385,43 @@ static const char *flist_help(int kind)
          : "FLIPPERS: UP / DOWN   START: PLAY   HOLD BOTH FLIPPERS: BACK";
 }
 
+/* Simon (2026-12-14, of the List: "functional but doesn't look great ... I don't like the way you are suggesting it
+ * with a ">" sign ... On the Back item can we have a back icon? When scrolling we will need to indicate the list is
+ * scrollable"): a panel over the dimmed start menu - its heading, up to FLIST_ROWS rows that scroll, each with an icon
+ * in the same column (a folder, a game to play, a ring for one not set up yet, BACK's arrow), a folder's row saying how
+ * many it holds, arrows and a bar beside the rows when there is more above or below, and the help line under them.
+ * The icons are pictures of the practice menu's font set (mode_select.LIST_ICONS); a set without them draws the rows
+ * with no icons */
+#define FLIST_X 300.0f                                   /* the panel, on the 1360 x 768 stage: as tall as its rows */
+#define FLIST_W 760.0f
+#define FLIST_ROW_H 56.0f
+static int flist_icon[6];                                /* folder, play, hold, back, up, down (0: none) */
+
+static void flist_icons(void)
+{
+    static int read;
+    static const char *const names[6] = { "icon_folder", "icon_play", "icon_hold", "icon_back", "icon_up", "icon_down" };
+    int k;
+    if (read || !prc_gfx_set) return;
+    read = 1;
+    for (k = 0; k < 6; k++) flist_icon[k] = pm_gfx_picture(prc_gfx_set, names[k]);
+    if (!flist_icon[0]) say("challenge menu: the practice list's icons are not in its lettering - rows with no icons");
+}
+
+static void flist_pic(int pic, float x, float y, float side, unsigned tint)
+{
+    struct pm_quad q = { 0 };
+    unsigned w = 0, h = 0;
+    if (!pic || !pm_gfx_picture_size(pic, &w, &h) || !w) return;
+    q.pic = pic;
+    q.x = x;
+    q.y = y;
+    q.scale_x = q.scale_y = side / (float)w;
+    q.alpha = 1.0f;
+    q.tint = tint;
+    pm_gfx_quad(&q);
+}
+
 /* the first of the `rows` rows shown, of `n`, with `sub` picked: the pick kept mid-list (tests lift it verbatim) */
 static int flist_first(int n, int sub, int rows)
 {
@@ -40385,42 +40430,64 @@ static int flist_first(int n, int sub, int rows)
     return first < 0 ? 0 : first;
 }
 
-/* a row: a folder's name with " >", a placeholder's grey, the BACK row orange on a red bar ("ideally in a different
- * colour") */
-static void flist_row(const char *name, float y, int on, int kind)
+/* a row: its icon, its name, and for a folder how many it holds; the picked row on a bar (BACK's red) */
+static void flist_row(const char *name, float y, int on, int kind, int count)
 {
-    char w[48];
-    float size = 44.0f, wd;
-    unsigned ink = on ? 0xffffffu : kind == 2 ? 0x646a78u : kind == 3 ? 0xff9a3cu : 0x9aa2b4u;
-    pm_snprintf(w, sizeof w, kind == 1 ? "%s  >" : "%s", name);
-    wd = pm_gfx_text_width(prc_gfx_fnt, w, size);
-    if (wd > 1240.0f) { size = size * 1240.0f / wd; wd = 1240.0f; }
-    if (on) pm_gfx_box(680.0f - wd / 2 - 36.0f, y - 12.0f, wd + 72.0f, size + 24.0f, kind == 3 ? 0xb4321eu : 0x1c46c8u,
-                       0.92f, 0);
-    pm_gfx_text(prc_gfx_fnt, w, 680.0f, y, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+    static const int icon_of[4] = { 1, 0, 2, 3 };       /* entry play, folder folder, hold ring, BACK arrow */
+    static const unsigned ink_of[4] = { 0xd8dce8u, 0xd8dce8u, 0x6c7284u, 0xff9a3cu };
+    char w[16];
+    float size = 36.0f, room = FLIST_W - 190.0f, wd = pm_gfx_text_width(prc_gfx_fnt, name, size);
+    unsigned ink = on ? 0xffffffu : ink_of[kind & 3];
+    if (wd > room) size = size * room / wd;
+    if (on) pm_gfx_box(FLIST_X + 14.0f, y - 8.0f, FLIST_W - 52.0f, FLIST_ROW_H - 4.0f,
+                       kind == 3 ? 0xb4321eu : 0x1c46c8u, 0.95f, 0);
+    flist_pic(flist_icon[icon_of[kind & 3]], FLIST_X + 34.0f, y + 2.0f, 32.0f,
+              on ? 0xffffffu : kind == 1 ? 0xffc828u : ink_of[kind & 3]);
+    pm_gfx_text(prc_gfx_fnt, name, FLIST_X + 84.0f, y + (36.0f - size) / 2.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+    if (kind == 1 && count > 0) {                        /* a folder: how many it holds */
+        pm_snprintf(w, sizeof w, "%d", count);
+        wd = pm_gfx_text_width(prc_gfx_fnt, w, 26.0f);
+        pm_gfx_box(FLIST_X + FLIST_W - 78.0f - wd, y + 2.0f, wd + 28.0f, 34.0f, on ? 0x0e2a8au : 0x2a3044u, 0.95f, 0);
+        pm_gfx_text(prc_gfx_fnt, w, FLIST_X + FLIST_W - 64.0f - wd / 2.0f, y + 6.0f, 26.0f, PM_ALIGN_CENTER,
+                    on ? 0xffffffu : 0xb8bccau, 1.0f, 0);
+    }
 }
 
-static void flist_line(const char *w, float y, float size, unsigned ink)
+static void flist_line(const char *w, float x, float y, float size, unsigned ink, int align, float room)
 {
     float wd = pm_gfx_text_width(prc_gfx_fnt, w, size);
-    if (wd > 1300.0f) size = size * 1300.0f / wd;
-    pm_gfx_text(prc_gfx_fnt, w, 680.0f, y, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+    if (wd > room) size = size * room / wd;
+    pm_gfx_text(prc_gfx_fnt, w, x, y, size, align, ink, 1.0f, 0);
 }
 
-/* `m` entries in names[0..m-1], the BACK row names[m]; kinds as flist_help's */
+/* `m` entries in names[0..m-1], the BACK row names[m]; kinds as flist_help's, counts a folder's */
 static char flist_key[96];
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds)
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts)
 {
     const struct pm_mode *was = current;
     char key[96], w[160];
     int k, rows, first, n = m + 1;
     unsigned at = 0, x;
+    float track, thumb, top;
     pm_snprintf(key, sizeof key, "%s#%d#%d", path, sub, m);
     if (flist_up && str_eq(key, flist_key)) return;
     if (!flist_font()) return;
     current = &drawn_owner;
+    flist_icons();                                           /* (the set is the drawing's own: looked up as it) */
+    rows = n < FLIST_ROWS ? n : FLIST_ROWS;
+    {
+        float ph = 100.0f + FLIST_ROW_H * (float)rows + 86.0f;   /* the panel's height, its top, the first row */
+        float py = 384.0f - ph / 2.0f, ptop = py + 100.0f, cw = 0.0f;
     if (pm_gfx_begin()) {
-        pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.6f, 0);
+        pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
+        pm_gfx_box(FLIST_X, py, FLIST_W, ph, 0x10141eu, 0.96f, 0);   /* the panel */
+        pm_gfx_box(FLIST_X, py, FLIST_W, 64.0f, 0x1c2233u, 1.0f, 0);      /* its heading strip */
+        pm_gfx_box(FLIST_X, py + 64.0f, FLIST_W, 3.0f, 0xffc828u, 1.0f, 0);
+        if (sub < m) {                                       /* "2 OF 20" at the heading's right */
+            pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
+            cw = pm_gfx_text_width(prc_gfx_fnt, w, 26.0f);
+            flist_line(w, FLIST_X + FLIST_W - 28.0f, py + 20.0f, 26.0f, 0x9aa2b4u, PM_ALIGN_RIGHT, 200.0f);
+        }
         str_copy(w, sizeof w, "PRACTICE", 9);                /* the heading: PRACTICE / its folders */
         x = 0;
         if (flist_root) {                                    /* `list_top one`: the folders' own folder left out */
@@ -40434,21 +40501,32 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             if (path[x] == '/') x++;
         }
         w[at] = 0;
-        flist_line(w, 205.0f, 44.0f, 0xffc828u);
-        rows = n < FLIST_ROWS ? n : FLIST_ROWS;
+        flist_line(w, FLIST_X + 28.0f, py + 14.0f, 36.0f, 0xffc828u, PM_ALIGN_LEFT, FLIST_W - 80.0f - cw);
         first = flist_first(n, sub, rows);
-        for (k = 0; k < rows; k++) flist_row(names[first + k], 285.0f + 64.0f * (float)k, first + k == sub, kinds[first + k]);
-        if (sub < m) {
-            pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
-            flist_line(w, 612.0f, 26.0f, 0x9aa2b4u);
+        for (k = 0; k < rows; k++)
+            flist_row(names[first + k], ptop + FLIST_ROW_H * (float)k, first + k == sub, kinds[first + k],
+                      counts ? counts[first + k] : 0);
+        if (n > rows) {                                      /* more than fit: arrows and a bar say it scrolls */
+            top = ptop - 8.0f;
+            track = FLIST_ROW_H * (float)rows - 4.0f;
+            thumb = track * (float)rows / (float)n;
+            pm_gfx_box(FLIST_X + FLIST_W - 26.0f, top, 8.0f, track, 0x2a3044u, 1.0f, 0);
+            pm_gfx_box(FLIST_X + FLIST_W - 26.0f, top + (track - thumb) * (float)first / (float)(n - rows), 8.0f, thumb,
+                       0x9aa2b4u, 1.0f, 0);
+            if (first > 0) flist_pic(flist_icon[4], 680.0f - 14.0f, ptop - 32.0f, 28.0f, 0xffc828u);
+            if (first + rows < n)
+                flist_pic(flist_icon[5], 680.0f - 14.0f, ptop + FLIST_ROW_H * (float)rows, 28.0f, 0xffc828u);
         }
-        flist_line(flist_help(kinds[sub]), 690.0f, 30.0f, 0xb8bccau);
+        pm_gfx_box(FLIST_X, py + ph - 56.0f, FLIST_W, 56.0f, 0x1c2233u, 1.0f, 0);   /* the help strip */
+        flist_line(flist_help(kinds[sub]), 680.0f, py + ph - 40.0f, 24.0f, 0xb8bccau, PM_ALIGN_CENTER,
+                   FLIST_W - 40.0f);
         pm_gfx_end();
         if (!flist_up) say("challenge menu: the folder %s is drawn as a list over the start menu", path);
         flist_up = 1;
         frame_hinted = -1;                                   /* the game's hint line blanked */
         str_copy(flist_key, sizeof flist_key, key, sizeof key);
     } else say("challenge menu: the practice list could not be drawn (no room to draw)");
+    }
     current = was;
 }
 
@@ -41107,9 +41185,9 @@ static void ftq_ahead(void) {}
 static void ftq_after_arm(void) {}
 static void prc_bonus_seen(void) {}
 static int flist_font(void) { return 0; }          /* the practice list: 32-bit Spike 2 only (Step through here) */
-static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds)
+static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts)
 {
-    (void)path; (void)m; (void)sub; (void)names; (void)kinds; (void)flist_root;
+    (void)path; (void)m; (void)sub; (void)names; (void)kinds; (void)counts; (void)flist_root;
 }
 static void flist_hide(void) {}
 static void flist_stale(void) {}
