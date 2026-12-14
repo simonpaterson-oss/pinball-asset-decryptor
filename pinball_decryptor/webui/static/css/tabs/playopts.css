@@ -193,3 +193,18 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-zone .pm-edit-wrap { width: 100%; }
 .pm-zone .pm-edit-wrap .sm-input { text-align: center; font-size: 3cqw; }
 .pm-l-help.sm-editable, .pm-l-path.sm-editable { cursor: text; }
+/* Simon (2026-12-14): where a dragged box will land, made obvious - a stronger glow and tint for "inside", a thick bar
+   for above / below, and a label beside the box */
+.pm-board .mm-node.over, .pm-board .mm-tile.over { box-shadow: 0 0 0 4px #4cc47c, 0 0 18px 6px rgba(76, 196, 124, .55);
+  background: color-mix(in srgb, #4cc47c 28%, var(--panel-2, #2a2d33)) !important; }
+.pm-board .mm-node.over-before, .pm-board .mm-tile.over-before,
+.pm-board .mm-node.over-after, .pm-board .mm-tile.over-after { box-shadow: none; }
+.pm-board .mm-node.over-before::before, .pm-board .mm-tile.over-before::before,
+.pm-board .mm-node.over-after::after, .pm-board .mm-tile.over-after::after { content: ""; position: absolute; left: -14px; right: -14px;
+  height: 6px; border-radius: 3px; background: #4cc47c; box-shadow: 0 0 12px 3px rgba(76, 196, 124, .7); pointer-events: none; }
+.pm-board .mm-node.over-before::before, .pm-board .mm-tile.over-before::before { top: -9px; }
+.pm-board .mm-node.over-after::after, .pm-board .mm-tile.over-after::after { bottom: -9px; }
+.pm-board .mm-node.deny-over, .pm-board .mm-tile.deny-over { box-shadow: 0 0 0 4px #e05555, 0 0 16px 4px rgba(224, 85, 85, .55) !important; }
+.pm-drop-tag { position: absolute; z-index: 8; pointer-events: none; white-space: nowrap; padding: 3px 10px; border-radius: 12px;
+  font-size: 13px; font-weight: 700; color: #08210f; background: #4cc47c; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); }
+.pm-drop-tag.bad { color: #fff; background: #e05555; }

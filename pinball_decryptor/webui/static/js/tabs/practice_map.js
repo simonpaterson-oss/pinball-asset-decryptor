@@ -687,6 +687,29 @@ export function PracticeMap({ m }) {
     }
     return best || "root";
   };
+  // Simon (2026-12-14: "Can we "enhance" the effect a little so it is a little more obvious to the user?"): while
+  // something is dragged, a label beside the box it would land by says where it goes - inside it, above it or below
+  // it, or at the end of PRACTICE - or, in red, why it can't go there
+  const dropTag = () => {
+    if (!drag || !over) return null;
+    const to = over.to;
+    let x, y, name;
+    if (to === "root") { x = 0; y = rootY - 30; }
+    else {
+      const q = nodeAt.get(to);
+      const t = q ? null : tiles.find((tt) => tt.node === to);
+      if (!q && !t) return null;
+      x = q ? colX[depthOf(to)] : tileX;
+      y = (q ? q.y : t.y) + (over.how === "after" ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
+      name = to.name;
+    }
+    const why = over.bad ? whyNot(to, over.how) : "";
+    const text = why || (to === "root" ? "At the end of PRACTICE"
+      : over.how === "inside" ? `Inside ${name}`
+      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", at the top level of PRACTICE" : ""}`);
+    return html`<div class=${cx("pm-drop-tag", why && "bad", over.how)} style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>
+      ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
+  };
   const grab = (what) => ({
     onDragStart: (e) => { e.dataTransfer.setData("text/plain", "x"); setDrag(what); },
     onDragEnd: () => { setDrag(null); setOver(null); },
@@ -742,6 +765,7 @@ export function PracticeMap({ m }) {
           <svg class="mm-wires mm-hot" width=${W} height=${H} aria-hidden="true">
             ${lines.filter((l) => hotLines.has(l.key)).map((l) => wire(l, "hot"))}
           </svg>
+          ${dropTag()}
           <div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu: both flipper buttons in attract. Folders dropped here go at the end of PRACTICE."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
