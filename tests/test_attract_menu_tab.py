@@ -37,3 +37,33 @@ def test_the_map_is_the_service_menus():
 
 def test_the_layout_file_kind():
     assert AM.AttractMenuTab.LAYOUT_FILE_KIND == "pad-attract-menu-layout"
+
+
+def test_a_game_modes_name_and_help_go_on_the_card():
+    """Simon (2026-12-14: "the user needs to be able to edit"): the owner's name for one of the game's modes and a help
+    line for any entry of a folder PAD fills, written by the entry's own name"""
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    tree = P.clean([{"name": "GAME MODES", "kind": "modes", "names": {"Battle vs Gigan": "gigan fight"},
+                     "helps": {"BATTLE VS GIGAN": "Fight Gigan.", "BATTLE VS EBIRAH": "|"}},
+                    {"name": "F", "kind": "folder", "items": [{"name": "FT", "kind": "flipper", "names": {"10 MINUTES": "X"},
+                                                               "helps": {"10 MINUTES": "Ten."}}]}])
+    assert tree[0]["names"] == {"BATTLE VS GIGAN": "GIGAN FIGHT"} and tree[0]["helps"] == {"BATTLE VS GIGAN": "Fight Gigan."}
+    assert "names" not in tree[1]["items"][0]                   # the runtime names Flipper Techniques' lengths
+    text = "gfx x\nmode\tA 1\tBattle vs Gigan\nmode\tA 2\tBattle vs Ebirah\nftq_time 10\n"
+    out = P.arrange(text, tree).splitlines()
+    assert "mode\tA 1\tGIGAN FIGHT" in out and "mode\tA 2\tBattle vs Ebirah" in out
+    assert "help GAME MODES/GIGAN FIGHT|Fight Gigan." in out
+    assert "help F/FT/10 MINUTES|Ten." in out
+
+
+def test_the_screen_is_the_games_own_start_menu():
+    """Simon (2026-12-14): "The preview doesn't really look like it does on the table" - the game's own scene drawn
+    with the page's words (only where a Godzilla extraction is on this PC)"""
+    import pytest
+    from pinball_decryptor.plugins.stern import start_screen as SS
+    project = os.path.join(os.environ.get("PAD494_CARDS", ""), "Godzilla PREMIUM ORIGINAL V1.16 EXTRACTION")
+    if not os.path.isfile(os.path.join(project, "images", "scene_textures", "scene_tree.json")):
+        pytest.skip("no Godzilla extraction here")
+    url = SS.picture(project, "PRACTICE", "FLIPPER TRAINING", "USE FLIPPERS TO CHANGE / ACTION TO OPEN", "30")
+    assert url and url.startswith("data:image/jpeg;base64,")
+    assert SS.picture("", "X") is None

@@ -26,9 +26,21 @@ const nameOf = (t, max) => String(t || "").replace(/[/|]/g, " ").split(/\s+/).fi
 const copy = (t) => JSON.parse(JSON.stringify(t || []));
 
 // the entries PAD puts in a filled folder (what the machine lists in it)
+// Simon (2026-12-14): each with the owner's name for it (a game mode's) and its help line, kept on the folder by the
+// entry's own name (practice_menu.clean)
+const kidsMade = new WeakMap();
 function filledKids(node, m) {
-  if (node.kind === "flipper") return m.flipper ? (m.minutes || []).map((n) => ({ name: n, kind: "time" })) : [];
-  if (node.kind === "modes") return (m.modes || []).map((n) => ({ name: n, kind: "mode" }));
+  if (!FILLED[node.kind]) return null;
+  const was = kidsMade.get(node);
+  if (was && was.modes === m.modes && was.minutes === m.minutes && was.flipper === m.flipper) return was.kids;
+  const kids = madeKids(node, m);
+  kidsMade.set(node, { modes: m.modes, minutes: m.minutes, flipper: m.flipper, kids });
+  return kids;
+}
+function madeKids(node, m) {
+  const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node });
+  if (node.kind === "flipper") return m.flipper ? (m.minutes || []).map((n) => dress(n, "time")) : [];
+  if (node.kind === "modes") return (m.modes || []).map((n) => dress(n, "mode"));
   return null;
 }
 // the machine lists only what has something to start or show in it
@@ -70,13 +82,43 @@ const fullName = (tree, path) => path.map((_, j) => atPath(tree, path.slice(0, j
 // flippers to the start menu's own entries }. Simon (2026-12-14): every level goes round at either end, holding both
 // flipper buttons goes back a level (at the top: to the start menu's own entries), Step through with BACK and the List
 // also end every level with BACK
-function StartScreen({ m, tree, nav, setNav, onShow }) {
+// the words the preview sends PAD to draw the game's own screen with (start_screen.py), and the edit in place
+// Simon (2026-12-14): "The preview doesn't really look like it does on the table" and "We can't edit names etc.. like we
+// can in the service menu" - the screen is the game's own start menu drawn by PAD (its fonts, its city behind, the
+// countdown in its corners), and the entry's name and help line are changed by clicking them on it
+function useShot(words) {
+  const [url, setUrl] = useState(null);
+  const key = JSON.stringify(words);
+  useEffect(() => {
+    let live = true;
+    call("attractmenu.screen_picture", words).then((u) => { if (live && u !== undefined) setUrl(u || null); }, () => {});
+    return () => { live = false; };
+  }, [key]);
+  return url;
+}
+
+function EditBox({ text, max, rows = 1, onSave, onClose, cls }) {
+  const [v, setV] = useState(text || "");
+  const done = () => { onClose(); if ((v || "") !== (text || "")) onSave(v); };
+  const props = {
+    class: cx("sm-input pm-edit-in", cls), value: v, maxLength: max, rows,
+    ref: (el) => { if (el && !el.dataset.f) { el.dataset.f = "1"; setTimeout(() => { el.focus(); el.select(); }, 0); } },
+    onInput: (e) => setV(e.target.value), onBlur: done,
+    onKeyDown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { setV(text || ""); onClose(); } e.stopPropagation(); },
+    onClick: (e) => e.stopPropagation(),
+  };
+  return html`<span class="pm-edit-wrap">${rows > 1 ? html`<textarea ...${props}></textarea>` : html`<input type="text" ...${props} />`}
+    <span class="sm-count">${(v || "").length}/${max}</span></span>`;
+}
+
+function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const scr = m.screen || {};
   const opts = m.options || { style: "step", top: "steps" };
   const asList = opts.style === "list";
   const backs = opts.style !== "step";
   const own = (scr.own || []).map((n) => ({ name: n, kind: "own" }));
   const [said, setSaid] = useState("");
+  const [editing, setEditing] = useState(null);      // "name" | "help"
   // List with one PRACTICE entry: the folders sit in a folder of their own
   const root = useRef(null);
   if (!root.current || root.current.items !== tree) root.current = { name: m.root || "PRACTICE MENU", kind: "folder", items: tree, root: true };
@@ -92,6 +134,8 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
   const list = levelOf(nav.folders);
   const i = Math.min(nav.i, Math.max(0, list.length - 1));
   const cur = list[i];
+  const folder = nav.folders.length ? nav.folders[nav.folders.length - 1] : null;
+  useEffect(() => { setEditing(null); }, [cur, nav.folders.length]);
   const up = () => {                                    // one level up, the folder just left picked
     const outer = nav.folders.slice(0, -1);
     return setNav({ folders: outer, i: Math.max(0, levelOf(outer).indexOf(nav.folders[nav.folders.length - 1])) });
@@ -130,16 +174,26 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
       : "Starts a normal game. Start always starts a game.");
   };
-  useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur); }, [cur]);
+  useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur, folder); }, [cur]);
   const key = (e) => {
+    if (e.target.closest && e.target.closest("input, textarea")) return;
     const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), ArrowUp: action, Enter: start, ArrowDown: bothHeld }[e.key];
     if (k) { e.preventDefault(); k(); }
   };
   const top = !cur ? "" : cur.kind === "own" ? cur.name : scr.group;
-  const second = !cur || cur.kind === "own" ? "" : cur.name;
+  const second = !cur ? "" : cur.kind === "own" ? (scr.own_sub || {})[cur.name] || "" : cur.name;
   const hint = !cur ? "" : `${scr.change} / ${opens ? scr.open : cur.kind === "hold" ? scr.hold
     : cur.kind === "back" ? scr.goback || "ACTION TO GO BACK" : scr.pick}`;
-  // the List as runtime draws it (pad_mode_runtime.c flist_show): PRACTICE / folders, 5 rows around the pick
+  const count = String(m.countdown || 10);
+  const shot = useShot(inList ? { dim: true, count } : { entry: top, sub: second, hint, count });
+  const canName = edits && edits.canName(cur), canHelp = edits && edits.canHelp(cur);
+  const lim = m.limits || {};
+  const nameEdit = () => html`<${EditBox} text=${cur.name} max=${cur.kind === "mode" ? 39 : lim.name || 32}
+    onClose=${() => setEditing(null)} onSave=${(v) => edits.rename(cur, folder, v)} />`;
+  const helpEdit = () => html`<${EditBox} text=${cur.help || ""} max=${lim.help || 90} rows=${2} cls="pm-help-edit-in"
+    onClose=${() => setEditing(null)} onSave=${(v) => edits.help(cur, folder, v)} />`;
+  const tipName = canName ? "Click to rename it" : cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself" : "";
+  // the List as runtime draws it (pad_mode_runtime.c flist_show), over the game's dimmed screen
   let listView = null;
   if (inList) {
     const rows = Math.min(list.length, scr.rows || 10);
@@ -150,16 +204,14 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const help = scr.help || {};
     const kindOf = (n) => (n.kind === "back" || n.kind === "hold" ? n.kind : OPENS[n.kind] ? "folder" : "entry");
     const entries = list.length - 1;
-    const anyHelp = list.some((n) => n.help);
-    // Simon (2026-12-14): as pad_mode_runtime.c flist_show draws it - a panel with its heading, an icon column, a
-    // folder's count, arrows and a bar when it scrolls, the picked row's help in its own box, the buttons' help
+    const anyHelp = list.some((n) => n.help) || canHelp;
     const scrolls = list.length > rows;
     const icon = (kd) => (kd === "folder" ? html`<${Icon} name="folder" />` : kd === "entry" ? html`<${Icon} name="play" />`
       : kd === "back" ? html`<${Icon} name="undo" />` : html`<span class="pm-l-ring"></span>`);
     const countOf = (n) => (OPENS[n.kind] ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
-    listView = html`<div class="pm-list" style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
+    listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
       <div class="pm-l-head"><span class="pm-l-path">${["PRACTICE", ...heads].join(" / ")}</span>
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
@@ -167,23 +219,33 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
         <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
           const kd = kindOf(n);
           const c = kd === "folder" ? countOf(n) : 0;
-          return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, first + k === i && "on")}>
-            <span class="pm-l-ic">${icon(kd)}</span><span class="pm-l-name">${n.name}</span>
+          const on = first + k === i;
+          return html`<div key=${k} class=${cx("pm-l-row", "pm-l-" + kd, on && "on")}
+              onClick=${() => { setSaid(""); setNav({ folders: nav.folders, i: first + k }); }}>
+            <span class="pm-l-ic">${icon(kd)}</span>
+            ${on && editing === "name" ? nameEdit()
+              : html`<span class=${cx("pm-l-name", on && canName && "sm-editable")} title=${on ? tipName : ""}
+                  onClick=${(e) => { if (on && canName) { e.stopPropagation(); setEditing("name"); } }}>${n.name}${on && canName ? html`<span class="sm-pencil">✎</span>` : null}</span>`}
             ${c ? html`<span class="pm-l-n">${c}</span>` : null}</div>`;
         })}</div>
         ${scrolls ? html`<div class="pm-l-bar"><div style=${`height:${(100 * rows) / list.length}%;margin-top:${(100 * first) / list.length}%`}></div></div>` : null}
       </div>
       <div class="pm-l-arrow">${scrolls && first + rows < list.length ? html`<${Icon} name="down" />` : null}</div>
-      ${anyHelp ? html`<div class="pm-l-text">${(cur && cur.help) || ""}</div>` : null}
+      ${anyHelp ? (editing === "help" ? html`<div class="pm-l-text">${helpEdit()}</div>`
+        : html`<div class=${cx("pm-l-text", canHelp && "sm-editable")} title=${canHelp ? "Click to write its help line" : ""}
+            onClick=${() => canHelp && setEditing("help")}>${(cur && cur.help) || (canHelp ? html`<span class="pm-l-none">Click to add a help line</span>` : "")}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`) : null}
       <div class="pm-l-help">${help[kindOf(cur)] || ""}</div>
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
-    <div class="pm-screen" tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds both flippers for 1 second.">
-      <div class="pm-s-title">${scr.title}</div>
-      <div class="pm-s-group">${inList ? "" : top}</div>
-      <div class="pm-s-entry">${inList ? "" : second}</div>
-      <div class="pm-s-hint">${inList ? "" : hint}</div>
+    <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds the flippers.">
+      ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
+      <div class="pm-s-title">${shot ? "" : scr.title}</div>
+      <div class="pm-s-group">${inList || shot ? "" : top}</div>
+      ${!inList && editing === "name" ? html`<div class="pm-s-entry pm-s-editing">${nameEdit()}</div>`
+        : html`<div class=${cx("pm-s-entry", !inList && canName && "sm-editable")} title=${!inList ? tipName : ""}
+            onClick=${() => { if (!inList && canName) setEditing("name"); }}>${inList || shot ? "" : second}${!inList && canName ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
+      <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
     <div class="pm-pad">
@@ -198,8 +260,9 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
         ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move between the start menu's entries again.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
-    <div class="pm-said small">${said || " "}</div>
-    <p class="hint">${scr.source === "pad" ? "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words." : "Read from the machine."}</p>
+    <div class="pm-said small">${said || " "}</div>
+    <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click a name or a help line to change it."
+      : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;
 }
 
@@ -288,11 +351,25 @@ const PAD_FOLDERS = [
   { kind: "flipper", name: "FLIPPER TECHNIQUES", tip: "PAD lists Flipper Techniques' lengths in this folder." },
 ];
 
+// the picked box's help line under the screen (the machine shows it under the List's rows; in the other styles it is
+// kept for when the List is chosen), changed in place as on the Service menu tab's screen
+function HelpLine({ sel, max, onSave }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(false), [sel]);
+  return html`<div class="pm-helpline">
+    <span class="small muted">Help line for <b>${sel.name}</b> (shown under the list in the List style)</span>
+    ${on ? html`<${EditBox} text=${sel.help || ""} max=${max} rows=${2} onClose=${() => setOn(false)} onSave=${onSave} />`
+      : html`<div class="pm-helpline-text sm-editable" title="Click to change it" onClick=${() => setOn(true)}>
+          ${sel.help || html`<span class="muted">No help line yet. Click to add one.</span>`}<span class="sm-pencil">✎</span></div>`}
+  </div>`;
+}
+
 export function PracticeMap({ m }) {
   const lim = m.limits || { name: 32, path: 63, entries: 96 };
   const [tree, setTree] = useState(() => copy(m.tree));
   const [hist, setHist] = useState({ undo: [], redo: [] });
-  const [sel, setSel] = useState(null);               // a node of tree
+  const [sel, setSelNow] = useState(null);            // a node of tree, or an entry PAD fills a folder with
+  const selKey = useRef("");                          // its place by name, kept for the next layout
   const [edit, setEdit] = useState(null);             // a node being renamed
   const [drag, setDrag] = useState(null);             // { kind: "node", node } | { kind: "new", what: "folder" | "hold" } | { kind: "pad", what }
   const [over, setOver] = useState(null);             // { to, how, bad }
@@ -394,19 +471,19 @@ export function PracticeMap({ m }) {
     else if (how === "inside") target.items.push(moved);
     else { const g = find(next, target); g.list.splice(how === "before" ? g.i : g.i + 1, 0, moved); }
     commit(next, moved);
-    setSel(moved);
+    pickIn(next, moved);
     if (drag.kind === "new") setEdit(moved);
   };
   const remove = (node) => edit2(node, (t, n) => { const f = find(t, n); f.list.splice(f.i, 1); return null; });
   const rename = (node, text) => {
     const name = nameOf(text, lim.name);
     if (!name || name === node.name) return;
-    edit2(node, (_t, n) => { n.name = name; setSel(n); return null; });
+    edit2(node, (t, n) => { n.name = name; pickIn(t, n); return null; });
   };
   const setHelp = (node, text) => {
     const help = String(text || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, lim.help || 90);
     if (help === (node.help || "")) return;
-    edit2(node, (_t, n) => { if (help) n.help = help; else delete n.help; setSel(n); return null; });
+    edit2(node, (t, n) => { if (help) n.help = help; else delete n.help; pickIn(t, n); return null; });
   };
 
   // ---- where everything sits: the start menu's own entries, then PRACTICE in the machine's order, each folder centred
@@ -429,8 +506,7 @@ export function PracticeMap({ m }) {
         const top = y, c = colourOf(n);
         const kids = filledKids(n, m);
         if (kids) {
-          const shown = kids.length > 4 ? [...kids.slice(0, 3), { name: `+ ${kids.length - 3} more`, kind: "more" }] : kids;
-          shown.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row; });
+          kids.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row; });
         } else putList(n.items || [], n, c);
         if (y === top) y += MAP.row;
         nodes.push({ node: n, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, parent, c });
@@ -471,17 +547,51 @@ export function PracticeMap({ m }) {
   };
 
   // ---- the machine screen follows the picked box
-  const onShow = (cur) => { if (cur && find(tree, cur)) setSel(cur); };
-  useEffect(() => { if (sel && pathOf(tree, sel)) show(sel, true); else setNav({ folders: [], i: 0 }); }, [tree]);
-  const show = (node, quiet) => {
-    setSel(node);
+  // a picked box: a node of the tree, or one of the entries PAD fills a folder with ({orig, of: its folder})
+  const keyOf = (x) => (!x ? "" : x.of ? fullOf(x.of) + "#" + x.orig : fullOf(x));
+  function setSel(x) { selKey.current = x ? keyOf(x) : ""; setSelNow(x); }
+  function pickIn(t, n) { selKey.current = fullName(t, pathOf(t, n) || []); setSelNow(n); }   // a box of a new layout
+  const isSel = (x) => !!selKey.current && selKey.current === keyOf(x);
+  const onShow = (cur) => { if (cur && (cur.of ? find(tree, cur.of) : find(tree, cur))) setSel(cur); };
+  useEffect(() => {                                   // after a change: the same box in the new layout
+    const was = selKey.current;
+    if (!was) return;
+    let again = null;
+    (function walk(list) { for (const n of list) { if (fullOf(n) === was) again = n; const k = filledKids(n, m); if (k) for (const g of k) if (keyOf(g) === was) again = g; walk(n.items || []); } })(tree);
+    if (again) show(again, true, true); else { setSel(null); setNav({ folders: [], i: 0 }); }
+  }, [tree]);
+  // Simon (2026-12-14: "I don't see the lists in the preview?"): a folder clicked on the map opens on the screen, so its
+  // list (or its first step) shows; an entry shows picked in its folder
+  const show = (x, quiet, keep) => {
+    setSel(x);
+    const node = x.of || x;
     const p = pathOf(tree, node);
     if (!p) return;
     const fs = p.slice(0, -1).map((_, j) => atPath(tree, p.slice(0, j + 1)));
-    const parentList = fs.length ? kidsOf(fs[fs.length - 1], m).filter((n) => listed(n, m)) : [...own.map((n) => ({ name: n, kind: "own" })), ...tree.filter((n) => listed(n, m))];
-    const i = parentList.indexOf(node);
-    if (i >= 0) setNav({ folders: fs, i });
+    if (x.of) setNav({ folders: [...fs, x.of], i: Math.max(0, kidsOf(x.of, m).indexOf(x)) });
+    else if (OPENS[x.kind] && !keep) setNav({ folders: [...fs, x], i: 0 });
+    else {
+      const parentList = fs.length ? kidsOf(fs[fs.length - 1], m).filter((n) => listed(n, m)) : [...own.map((n) => ({ name: n, kind: "own" })), ...tree.filter((n) => listed(n, m))];
+      const i = parentList.indexOf(node);
+      if (i >= 0) setNav({ folders: fs, i });
+    }
     if (!quiet) jumpTo(".pm-hero");
+  };
+  // Simon (2026-12-14): "We can't edit names etc.. like we can in the service menu" - a name or help line changed on the
+  // map or on the screen; a game mode's name and an entry's help kept on its folder by the entry's own name
+  const renameGen = (g, text) => {
+    const name = String(text || "").replace(/[/|]/g, " ").split(/\s+/).filter(Boolean).join(" ").toUpperCase().slice(0, 39);
+    edit2(g.of, (_t, n) => { n.names = { ...(n.names || {}) }; if (!name || name === g.orig) delete n.names[g.orig]; else n.names[g.orig] = name; return null; });
+  };
+  const helpGen = (g, text) => {
+    const help = String(text || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, lim.help || 90);
+    edit2(g.of, (_t, n) => { n.helps = { ...(n.helps || {}) }; if (help) n.helps[g.orig] = help; else delete n.helps[g.orig]; return null; });
+  };
+  const edits = {
+    canName: (c) => !!c && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes"].includes(c.kind))),
+    canHelp: (c) => !!c && !c.root && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
+    rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
+    help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
   };
 
   // ---- drag and drop
@@ -564,7 +674,7 @@ export function PracticeMap({ m }) {
             const n = q.node, d = depthOf(n), bad = problems[fullOf(n)];
             const count = kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length;
             return html`<div key=${"p" + fullOf(n)} draggable=${edit !== n}
-                class=${cx("mm-node mm-page", d > 1 && "mm-sub", ring(n), flash === n && "flash", sel === n && "pm-picked", bad && "pm-bad", !listed(n, m) && "pm-unlisted")}
+                class=${cx("mm-node mm-page", d > 1 && "mm-sub", ring(n), flash === n && "flash", isSel(n) && "pm-picked", bad && "pm-bad", !listed(n, m) && "pm-unlisted")}
                 style=${{ left: colX[d] + "px", top: q.y + "px", width: colW[d] + "px", "--pc": q.c }}
                 title=${bad || (!listed(n, m) ? "Not shown on the machine: there is nothing in it." : KIND_TIP[n.kind])}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
@@ -580,11 +690,21 @@ export function PracticeMap({ m }) {
             const style = { left: tileX + "px", top: t.y + "px", width: MAP.tW + "px", "--pc": t.parent ? t.c : ROOT_COLOUR };
             if (t.own) return html`<div key=${t.id} class="mm-tile fixed" style=${{ ...style, cursor: "default" }} title="The game's own entry. PAD leaves it as it is.">
               <${Icon} name="lock" /><span class="mm-name">${t.own}</span></div>`;
-            if (t.gen) return html`<div key=${t.id} class="mm-tile fixed mm-blank" style=${{ ...style, cursor: "default", opacity: 0.7 }}
-              title=${t.gen.kind === "more" ? "More of the game's modes." : "PAD puts this here."}><span class="mm-name">${t.gen.name}</span></div>`;
+            if (t.gen) {
+              const g = t.gen;
+              return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked")} style=${{ ...style, cursor: "pointer" }}
+                  title=${g.kind === "mode" ? "One of the game's own modes: PAD lists it here. Click the name to rename it." : "PAD lists Flipper Techniques' lengths here and names them itself."}
+                  onClick=${() => show(g)} ...${hoverOn({ node: t.parent })}>
+                <${Icon} name="play" />
+                ${g.kind === "mode" ? html`<${MapName} value=${g.name} placeholder=${g.name} max=${39} editing=${edit === keyOf(g)}
+                    onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
+                  : html`<span class="mm-name">${g.name}</span>`}
+                ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
+              </div>`;
+            }
             const n = t.node, bad = problems[fullOf(n)];
             return html`<div key=${t.id} draggable=${edit !== n}
-                class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), sel === n && "pm-picked", bad && "pm-bad")}
+                class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), isSel(n) && "pm-picked", bad && "pm-bad")}
                 style=${style} title=${bad || KIND_TIP.hold}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
@@ -623,17 +743,8 @@ export function PracticeMap({ m }) {
     <${Card} cls="sm-hero pm-hero" title="On the machine"
         extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Scroll back up to the map, where you arrange the menu">↑ Back to the map<//>`}>
       <div class="pm-hero-row">
-        <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} />
-        <div class="pm-picked-box">
-          <div class="mm-pool-hd"><b>${sel ? sel.name : "Nothing picked"}</b></div>
-          ${sel ? html`<label class="small muted">Help line</label>
-            <textarea key=${fullOf(sel)} class="pm-help-in" rows="3" maxlength=${lim.help || 90} defaultValue=${sel.help || ""}
-              placeholder=${`What ${sel.name} is`} onBlur=${(e) => setHelp(sel, e.currentTarget.value)}
-              title="Shown in a box under the rows when this is picked, in the List style. Up to two lines."></textarea>
-            <span class="small muted">${(sel.help || "").length} / ${lim.help || 90}. Shown under the list in the List style.</span>`
-            : html`<p class="small muted">Click a box on the map, or step to it on the screen, to give it a help line.</p>`}
-          ${hold === "none" ? null : html`<p class="small muted">Hold ${{ both: "both flippers", left: "the left flipper", right: "the right flipper" }[hold]} to go back a level.</p>`}
-        </div>
+        <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
+        ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} onSave=${(v) => edits.help(sel, null, v)} />` : null}
       </div>
     <//>
   </div>`;

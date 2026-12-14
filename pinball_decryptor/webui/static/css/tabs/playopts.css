@@ -158,9 +158,31 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .mm-usage .mm-new.pm-new-entry, .mm-pool .mm-new.pm-new-entry { position: static; width: 100%; cursor: grab; --pc: #e05555;
   background: color-mix(in srgb, var(--pc) 18%, var(--panel-2, #2a2d33)); border: 2px dashed var(--pc); color: var(--ink, #eee); }
 .pm-hero-row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
-.pm-hero-row .pm-screen-wrap { flex: 1 1 520px; min-width: 0; }
+.pm-hero-row .pm-screen-wrap { flex: none; min-width: 0; max-width: 1100px; }
 .pm-picked-box { flex: 0 0 240px; box-sizing: border-box; padding: 10px; border: 1px solid var(--line-2, #555); border-radius: 8px;
   display: flex; flex-direction: column; gap: 6px; }
 .pm-picked-box textarea { font: inherit; font-size: 13px; resize: vertical; background: var(--panel, #1e2126); color: inherit;
   border: 1px solid var(--line-2, #555); border-radius: 4px; padding: 4px 6px; }
 .pm-picked-box p { margin: 0; }
+/* Simon (2026-12-14): the game's own start menu as the screen (start_screen.py), names and help changed on it */
+.pm-board .mm-scroll { max-height: 72vh; overflow: auto; }
+.pm-screen.pm-real { background: #000; }
+.pm-s-shot { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; pointer-events: none; }
+.pm-screen.pm-real .pm-s-entry { position: absolute; left: 15%; right: 15%; top: 49%; height: 11%; z-index: 1; }
+.pm-screen.pm-real .pm-s-title, .pm-screen.pm-real .pm-s-group, .pm-screen.pm-real .pm-s-hint { visibility: hidden; }
+.pm-list.pm-list-real { background: transparent; }
+.pm-s-editing { display: flex; justify-content: center; align-items: center; background: none; color: #fff; filter: none; }
+.pm-edit-wrap { display: inline-flex; flex-direction: column; gap: .3cqw; width: 100%; }
+.pm-edit-wrap .sm-input { font-family: "Segoe UI", sans-serif; font-weight: 700; font-size: 2.2cqw; text-transform: uppercase; }
+.pm-edit-wrap .pm-help-edit-in { text-transform: none; font-weight: 400; font-size: 1.7cqw; }
+.pm-edit-wrap .sm-count { align-self: flex-end; font-size: 1.4cqw; color: #cfcfcf; }
+.pm-l-none { opacity: .5; font-style: italic; }
+.pm-hero-row { flex-direction: column; align-items: stretch; }
+.pm-helpline { display: flex; flex-direction: column; gap: 4px; max-width: 900px; }
+.pm-helpline-text { padding: 6px 8px; border: 1px dashed var(--line-2, #555); border-radius: 6px; min-height: 22px; }
+.pm-helpline .pm-edit-wrap .sm-input { font-size: 13px; text-transform: none; font-weight: 400; }
+.pm-helpline .pm-edit-wrap .sm-count { font-size: 11px; }
+.pm-hero-row .pm-screen-wrap > * { flex-shrink: 0; }
+.pm-hero-row .pm-screen { width: 100%; height: auto; }
+.pm-hero-row .pm-screen-wrap { display: block; width: 100%; }
+.pm-hero-row .pm-screen-wrap > * + * { margin-top: 8px; }

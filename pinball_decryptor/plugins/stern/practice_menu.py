@@ -42,6 +42,7 @@ HELP_MAX = 90
 #: the start menu's own entries the runtime can hold (N_OWN_CHALLENGE)
 ENTRIES_MAX = 96
 KINDS = ("folder", "hold", "flipper", "modes")
+FILLED_KINDS = ("flipper", "modes")                 # the folders PAD fills
 #: Simon (2026-12-13): the menu's style and the List's setting, each with its default first. Simon (2026-12-14): Step
 #: through with BACK (``back``) beside them; no setting for the ends any more (they always go round)
 STYLES = ("step", "back", "list")
@@ -129,7 +130,20 @@ def clean(tree):
         name = name_of(node.get("name"))
         if not name:
             continue
-        out.append(_n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help"))))
+        made = _n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help")))
+        # Simon (2026-12-14: "We need to have a way of displaying ALL of those items because the user needs to be able
+        # to edit"): a folder PAD fills keeps the owner's names for the game's modes (the machine's line carries the
+        # name; Flipper Techniques' lengths are named by the runtime) and a help line for any of its entries, both by
+        # the entry's own name
+        if kind in FILLED_KINDS:
+            names = {entry_key(k): name_of(v) for k, v in (node.get("names") or {}).items()
+                     if kind == "modes" and entry_key(k) and name_of(v) and name_of(v) != entry_key(k)}
+            helps = {entry_key(k): help_of(v) for k, v in (node.get("helps") or {}).items() if entry_key(k) and help_of(v)}
+            if names:
+                made["names"] = names
+            if helps:
+                made["helps"] = helps
+        out.append(made)
     return out
 
 
@@ -304,11 +318,21 @@ def arrange(text, tree, start=None, log=None, opts=None):
         elif kind == "flipper" and times and not used_times:
             out.append("ftq_folder %s" % full)
             out += times
+            for ln in times:
+                shown = _time_words(ln)
+                if shown and node.get("helps", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
+                    out.append("help %s/%s|%s" % (full, shown, node["helps"][shown]))
             entries += len(times)
             used_times = True
         elif kind == "modes" and modes and not used_modes:
             out.append("modes_folder %s" % full)
-            out += modes
+            names = node.get("names") or {}
+            for ln in modes:
+                orig = _mode_name(ln)
+                shown = names.get(orig, orig)
+                out.append(_mode_renamed(ln, shown) if shown != orig else ln)
+                if node.get("helps", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
+                    out.append("help %s/%s|%s" % (full, shown, node["helps"][orig]))
             entries += len(modes)
             used_modes = True
     if times and not used_times:
@@ -320,6 +344,31 @@ def arrange(text, tree, start=None, log=None, opts=None):
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"
+
+
+def entry_key(text):
+    """An entry of a folder PAD fills, as the page and the card name it before the owner's name for it: capitals, one
+    space between words, at most 39 characters (:func:`game_modes`)."""
+    return " ".join(str(text or "").split()).upper()[:39]
+
+
+def _mode_name(line):
+    """A ``mode`` line's name as the page lists it (``mode<TAB>route n<TAB>name``, :func:`entry_key`)."""
+    return entry_key(line.split("\t")[-1]) if "\t" in line else ""
+
+
+def _mode_renamed(line, name):
+    """*line* with the owner's *name* for its mode."""
+    return line.rsplit("\t", 1)[0] + "\t" + name
+
+
+def _time_words(line):
+    """An ``ftq_time`` line's entry as the machine names it: 10 MINUTES, 1 MINUTE."""
+    try:
+        from . import flipper_techniques as FT
+        return FT.entry_words(int(line.split()[1]))
+    except (IndexError, ValueError):
+        return ""
 
 
 def summary(tree, opts=None):
@@ -347,6 +396,8 @@ SPIKE2_SCREEN = {
     "source": "pad",
     "title": "CHOOSE YOUR MODE OF PLAY",
     "own": ["STANDARD", "COMPETITION", "CHALLENGE"],
+    # the line under each of the game's own entries (Godzilla 1.16, emulator)
+    "own_sub": {"STANDARD": "NORMAL PLAY", "COMPETITION": "ALL RANDOMNESS REMOVED"},
     "group": "PRACTICE",
     "change": "USE FLIPPERS TO CHANGE",
     "open": "ACTION TO OPEN",

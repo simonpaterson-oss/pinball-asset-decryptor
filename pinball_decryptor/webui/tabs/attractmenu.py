@@ -78,6 +78,20 @@ class AttractMenuTab(TabService):
         po = self._po()
         return self._after(bool(po is not None and po.set_practice_tree(tree)))
 
+    # ---- Simon (2026-12-14: "The preview doesn't really look like it does on the table"): the game's own start menu,
+    # drawn by PAD with the words the machine shows at this step (plugins/stern/start_screen.py)
+    @rpc
+    def screen_picture(self, words):
+        """A data URL of the start menu as the game draws it with *words* (entry, sub, hint, count, dim); None when PAD
+        can't draw this game's (the page then draws its own)."""
+        project = self._project()
+        if not project or not isinstance(words, dict):
+            return None
+        from ...plugins.stern import start_screen as SS
+        return SS.picture(project, entry=str(words.get("entry") or ""), sub=str(words.get("sub") or ""),
+                          hint=str(words.get("hint") or ""), count=str(words.get("count") or ""),
+                          dim=bool(words.get("dim")))
+
     # ---- Simon (2026-12-14: "we MUST be as consistent as possible across as many areas as possible"): the Service menu
     # tab's Save layout / Load layout / Clear, for this menu
     LAYOUT_FILE_KIND = "pad-attract-menu-layout"
