@@ -7,14 +7,17 @@ His answers: FLIPPER SKILLS 1 is the folder of Flipper Techniques' lengths, BATT
 are placeholders, and GAME MODES stays. Simon (2026-12-13): "Start always starts a normal game": Start on a folder or a
 placeholder begins the game's plain game.
 
-The menu has two styles (:data:`STYLES`; Simon: "it is essential the modder can make it work as it does now ... but
-be able to put it into a new system with a list"): ``step``, one entry at a time on the game's own start menu screen,
-and ``list``, an open folder drawn by PAD as a scrolling list with a BACK row. The list's own settings: ``top`` (the
-folders as steps beside STANDARD, or ``one`` PRACTICE step that opens a list of them) and ``ends`` (``stop``: the bar
-stops at the ends; ``back``: a press past either end goes up a level).
+The menu has three styles (:data:`STYLES`; Simon, 2026-12-14: "we will offer three systems: The current flicking text
+list and the only option is hold both flippers to go back / The current flicking text list with hold both flippers to
+go back and a "back" selection / The new list mode which will always have both methods automatically"): ``step``, one
+entry at a time on the game's own start menu screen; ``back``, the same with a BACK step at the end of every level;
+and ``list``, an open folder drawn by PAD as a scrolling list with a BACK row. In every style the steps go round at
+either end ("Sub menu items should always cycle ... no option for changing that") and holding both flipper buttons
+for a second goes back a level - at the top, back to the start menu's own entries. The List's own setting: ``top``
+(the folders as steps beside STANDARD, or ``one`` PRACTICE step that opens a list of them).
 
-The project keeps its layout in the sidecar under :data:`STAGED_KEY` as ``{"tree": [node, ...], "style", "top",
-"ends"}`` (no entry: the
+The project keeps its layout in the sidecar under :data:`STAGED_KEY` as ``{"tree": [node, ...], "style", "top"}``
+(no entry: the
 plain menu, GAME MODES and FLIPPER TECHNIQUES as before). A node is ``{"name", "kind", "items"}``:
 
 - ``folder``: a folder of its ``items``;
@@ -35,10 +38,10 @@ NAME_MAX = 32
 #: the start menu's own entries the runtime can hold (N_OWN_CHALLENGE)
 ENTRIES_MAX = 96
 KINDS = ("folder", "hold", "flipper", "modes")
-#: Simon (2026-12-13): the menu's style and the List's settings, each with its default first
-STYLES = ("step", "list")
+#: Simon (2026-12-13): the menu's style and the List's setting, each with its default first. Simon (2026-12-14): Step
+#: through with BACK (``back``) beside them; no setting for the ends any more (they always go round)
+STYLES = ("step", "back", "list")
 TOPS = ("steps", "one")
-ENDS = ("stop", "back")
 #: the List's rows and the folder ``top`` ``one`` puts every folder in (its name is never shown on the list)
 LIST_ROWS = 5
 ROOT_NAME = "PRACTICE MENU"
@@ -99,11 +102,10 @@ def load(project):
 
 
 def clean_options(raw):
-    """``{"style", "top", "ends"}`` from *raw*, each a known value (else its default)."""
+    """``{"style", "top"}`` from *raw*, each a known value (else its default)."""
     raw = raw if isinstance(raw, dict) else {}
     return {"style": raw.get("style") if raw.get("style") in STYLES else STYLES[0],
-            "top": raw.get("top") if raw.get("top") in TOPS else TOPS[0],
-            "ends": raw.get("ends") if raw.get("ends") in ENDS else ENDS[0]}
+            "top": raw.get("top") if raw.get("top") in TOPS else TOPS[0]}
 
 
 def options(project):
@@ -133,12 +135,12 @@ def save(project, tree):
 
 
 def save_options(project, **changes):
-    """Change the project's menu style / List settings (``style``, ``top``, ``ends``); returns them all. Kept beside
+    """Change the project's menu style / List setting (``style``, ``top``); returns them all. Kept beside
     the layout (the plain menu's when there is none yet)."""
     from ...core import staged_changes
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
-    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "ends")}))
+    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     staged_changes.save(project, data)
@@ -167,8 +169,8 @@ def card_tree(tree, opts=None):
 
 def arrange(text, tree, start=None, log=None, opts=None):
     """``modeselect.cfg`` *text* (:func:`.mode_select.cfg_text` and Flipper Techniques' lines) laid out as *tree*:
-    its other lines first, then ``start``, the menu style's lines (*opts*, :func:`clean_options`: ``style list``,
-    ``list_ends stop``, ``list_top one``) and the tree's entries in order, with the ``ftq_time`` lines under the
+    its other lines first, then ``start``, the menu style's lines (*opts*, :func:`clean_options`: ``style back``,
+    ``style list``, ``list_top one``) and the tree's entries in order, with the ``ftq_time`` lines under the
     ``flipper`` folder and the ``mode`` lines under the ``modes`` folder. What the tree has no place for keeps the
     runtime's own folders (FLIPPER TECHNIQUES, GAME MODES) at the end. *log*: ``(text, level)``."""
     say = log or (lambda *_a: None)
@@ -183,10 +185,10 @@ def arrange(text, tree, start=None, log=None, opts=None):
     out = list(head)
     if start:
         out.append("start %d" % int(start))
+    if opts["style"] == "back":
+        out.append("style back")
     if opts["style"] == "list":
         out.append("style list")
-        if opts["ends"] == "stop":
-            out.append("list_ends stop")
         if opts["top"] == "one":
             out.append("list_top one")
     used_modes = used_times = False
@@ -235,11 +237,11 @@ def summary(tree, opts=None):
             parts.append("%s (%d)" % (node["name"], n))
         else:
             parts.append(node["name"])
-    if opts["style"] != "list":
-        return ", ".join(parts) + " (stepped through one at a time)"
-    return ", ".join(parts) + " (as a list%s%s)" % (
-        ", in one PRACTICE folder" if opts["top"] == "one" else "",
-        ", the bar stops at the ends" if opts["ends"] == "stop" else ", a press past either end goes up a level")
+    if opts["style"] == "step":
+        return ", ".join(parts) + " (stepped through one at a time; both flipper buttons held go back)"
+    if opts["style"] == "back":
+        return ", ".join(parts) + " (stepped through one at a time, with a BACK step; both flipper buttons held go back)"
+    return ", ".join(parts) + " (as a list%s)" % (", in one PRACTICE folder" if opts["top"] == "one" else "")
 
 
 #: what PAD draws for the game's start menu on the Practice menu page (Simon, 2026-12-13: "a mockup of the game screen -
@@ -255,6 +257,7 @@ SPIKE2_SCREEN = {
     "open": "ACTION TO OPEN",
     "pick": "START TO SELECT",
     "hold": "NOT SET UP YET",
+    "goback": "ACTION TO GO BACK",                      # Simon (2026-12-14): a BACK step
     # Simon (2026-12-13): the List (pad_mode_runtime.c flist_show / flist_help)
     "rows": LIST_ROWS,
     "back": "BACK",

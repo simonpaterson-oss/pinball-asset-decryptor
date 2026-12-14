@@ -99,8 +99,9 @@ def test_the_frame_walks_the_folder_and_action_on_it_opens_it():
     frame = _lift(src, "static void challenge_menu_frame(")
     # folders only where the Action button is known (co-op's, else modeselect.cfg's), not a `moved` (Spike 3) menu
     assert "folders = !moved && frame_act_id() != 0u;" in frame
-    assert "frame_sub = challenge_frame_step(listing ? m + 1 : m, frame_sub, lp, rp, &eat);" in frame   # (List: + BACK)
-    assert "frame_path[cut] = 0;" in frame                                     # past either end: one level up
+    # Simon (2026-12-14): the steps go round (a BACK step last in two styles); BACK climbs one level
+    assert "else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);" in frame
+    assert "frame_path[cut] = 0;" in frame                                     # BACK: one level up
     assert "name = back_row ? \"BACK\" : item >= 0 ? own_challenge[own[item]].name" in frame   # (List: its BACK row)
     assert "own_pending = back_row || item < 0 || frame_shows_hold ? -1 : own[item];" in frame   # a folder picks no mode
     assert "frame_folder = -1;                                   /* PAD-1715: off the entry" in frame

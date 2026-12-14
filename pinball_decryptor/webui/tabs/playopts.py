@@ -182,12 +182,12 @@ class PlayOptionsTab(TabService):
 
     @rpc
     def set_practice_options(self, changes):
-        """Simon (2026-12-13): the menu style (Step through / List) and the List's settings (top level, ends)."""
+        """Simon (2026-12-13): the menu style (Step through / Step through with BACK / List) and the List's top level."""
         from ...plugins.stern import practice_menu as PMn
         project = self._project()
         if not project or not isinstance(changes, dict):
             return False
-        PMn.save_options(project, **{k: changes[k] for k in ("style", "top", "ends") if k in changes})
+        PMn.save_options(project, **{k: changes[k] for k in ("style", "top") if k in changes})
         self.publish()
         return True
 

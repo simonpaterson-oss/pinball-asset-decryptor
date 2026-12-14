@@ -3,6 +3,10 @@ Write makes of it (plugins/stern/practice_menu.py, engine._mode_select_cfg)."""
 
 import json
 import os
+import shutil
+import subprocess
+
+import pytest
 
 from pinball_decryptor.plugins.stern import practice_menu as PMn
 
@@ -120,8 +124,9 @@ def test_the_page_saves_the_maps_layout(tmp_path, monkeypatch):
 def test_the_map_steps_the_screen_as_the_runtime_does():
     js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
-    # past either end of a folder climbs one level, the top wraps (pad_mode_runtime.c challenge_frame_edge)
-    assert "if (!nav.folders.length) return setNav({ folders: [], i: (j + list.length) % list.length });" in js
+    # Simon (2026-12-14): every level goes round at either end; BACK (both held, or a BACK step) climbs one level
+    assert "if (nav.folders.length) return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });" in js
+    assert 'setSaid("The flipper buttons move between the start menu\'s entries again.");' in js
     assert "const outer = nav.folders.slice(0, -1);" in js
     assert 'call("playopts.set_practice_tree", next);' in js
     assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted
@@ -138,8 +143,8 @@ def _rt():
 
 def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
     project = str(tmp_path)
-    assert PMn.options(project) == {"style": "step", "top": "steps", "ends": "stop"}
-    assert PMn.save_options(project, style="list", ends="back") == {"style": "list", "top": "steps", "ends": "back"}
+    assert PMn.options(project) == {"style": "step", "top": "steps"}
+    assert PMn.save_options(project, style="list", ends="back") == {"style": "list", "top": "steps"}   # no ends any more
     assert PMn.load(project) == PMn.clean(PMn.PLAIN)          # the settings kept beside the plain menu's layout
     PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
     assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(PMn.EXAMPLE)
@@ -150,23 +155,23 @@ def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
 
 def test_step_through_writes_the_same_lines_as_before():
     tree = PMn.clean(PMn.EXAMPLE)
-    assert PMn.arrange(CFG, tree, 36) == PMn.arrange(CFG, tree, 36, opts={"style": "step", "top": "one", "ends": "back"})
+    assert PMn.arrange(CFG, tree, 36) == PMn.arrange(CFG, tree, 36, opts={"style": "step", "top": "one"})
     assert "style " not in PMn.arrange(CFG, tree, 36)
 
 
 def test_the_list_writes_its_settings():
     tree = PMn.clean(PMn.EXAMPLE)
     got = PMn.arrange(CFG, tree, 36, opts={"style": "list"}).splitlines()
-    assert got[got.index("start 36") + 1:got.index("start 36") + 3] == ["style list", "list_ends stop"]
-    assert "list_top one" not in got
-    got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one", "ends": "back"}).splitlines()
-    assert "list_ends stop" not in got and "list_top one" in got
+    assert got[got.index("start 36") + 1] == "style list"
+    assert "list_top one" not in got and not any(ln.startswith("list_ends") for ln in got)
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one"}).splitlines()
+    assert "list_top one" in got
     # one PRACTICE step: every folder inside PRACTICE MENU
     assert "hold PRACTICE MENU/BASIC TRAINING|TARGET PRACTICE" in got
     assert "ftq_folder PRACTICE MENU/FLIPPER TRAINING/FLIPPER SKILLS 1" in got
     assert "modes_folder PRACTICE MENU/GAME MODES" in got
     # an earlier Write's style lines never doubled
-    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one", "ends": "back"})
+    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one"})
     assert again.count("style list") == 1
     assert "PRACTICE MENU" in PMn.summary(tree, {"style": "list", "top": "one"}) or "one PRACTICE folder" in \
         PMn.summary(tree, {"style": "list", "top": "one"})
@@ -181,7 +186,7 @@ def test_one_practice_step_counts_its_folder_in_the_room():
 
 def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():
     src = _rt()
-    for word in ('str_eq(p, "style list")', 'str_eq(p, "list_ends stop")', 'str_eq(p, "list_top one")'):
+    for word in ('str_eq(p, "style list")', 'str_eq(p, "style back")', 'str_eq(p, "list_top one")'):
         assert word in src
     assert "#define FLIST_ROWS 5" in src and PMn.LIST_ROWS == 5
     assert "#define FLIST_BACK_MS 1000ul" in src                   # Simon: "Hold both flippers for say 1 second"
@@ -218,5 +223,49 @@ def test_the_page_saves_the_style(tmp_path, monkeypatch):
     monkeypatch.setattr(tab, "_project", lambda: str(tmp_path), raising=False)
     monkeypatch.setattr(tab, "publish", lambda: None, raising=False)
     assert tab.set_practice_options({"style": "list", "top": "one", "junk": 1})
-    assert PMn.options(str(tmp_path)) == {"style": "list", "top": "one", "ends": "stop"}
+    assert PMn.options(str(tmp_path)) == {"style": "list", "top": "one"}
     assert tab._practice(str(tmp_path))["options"]["style"] == "list"
+
+
+# ---- Simon (2026-12-14): three styles, the ends always go round, both flippers held go back -------------------------
+
+def test_step_through_with_back_writes_its_line():
+    tree = PMn.clean(PMn.EXAMPLE)
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "back"}).splitlines()
+    assert got[got.index("start 36") + 1] == "style back" and "style list" not in got
+    assert PMn.STYLES == ("step", "back", "list")
+    assert "BACK step" in PMn.summary(tree, {"style": "back"})
+
+
+def test_the_runtime_goes_round_and_backs_out_in_every_style():
+    src = _rt()
+    frame = src[src.index("static void challenge_menu_frame(pm_reg *r)"):src.index("/* the hint line under the menu")]
+    assert "else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);" in frame
+    assert "frame_released = 1;" in frame                     # BACK at the top: the start menu's entries again
+    assert "static int frame_backs(void) { return flist_on || fback_on; }" in src
+    i = src.index("static int challenge_frame_edge(unsigned id, int press)")
+    edge = src[i:src.index("\n}\n", i)]
+    assert "if (id && (id == flist_l || id == flist_r)) {" in edge   # both held: every style, not the List only
+    assert '"USE FLIPPERS TO CHANGE / ACTION TO GO BACK"' in src and PMn.screen("")["goback"] == "ACTION TO GO BACK"
+
+
+@pytest.mark.skipif(not shutil.which("gcc") or os.name == "nt", reason="needs a C compiler (WSL or Linux)")
+def test_the_wrap_step(tmp_path):
+    src = _rt()
+    i = src.index("static int frame_wrap_step(")
+    fn = src[i:src.index("\n}\n", i) + 3]
+    c = tmp_path / "t.c"
+    c.write_text("#include <stdio.h>\n" + fn + r"""
+int main(void)
+{
+    unsigned e;
+    int a = frame_wrap_step(4, 3, 0, 1, &e), b, c1, d;
+    printf("%d %u ", a, e);
+    b = frame_wrap_step(4, 0, 1, 0, &e); printf("%d %u ", b, e);
+    c1 = frame_wrap_step(1, 0, 0, 1, &e); printf("%d %u ", c1, e);
+    d = frame_wrap_step(4, 1, 0, 1, &e); printf("%d %u\n", d, e);
+    return 0;
+}
+""")
+    subprocess.check_call([shutil.which("gcc"), "-O0", "-o", str(tmp_path / "t"), str(c)])
+    assert subprocess.check_output([str(tmp_path / "t")], text=True).strip() == "0 2 3 1 0 2 2 2"

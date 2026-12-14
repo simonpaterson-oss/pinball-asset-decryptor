@@ -65,22 +65,27 @@ function pathOf(tree, target, base = []) {
 const fullName = (tree, path) => path.map((_, j) => atPath(tree, path.slice(0, j + 1)).name).join("/");
 
 // ------------------------------------------------------------------ the start menu as the machine shows it
-// nav: { folders: [the open folders, outermost first], i: the picked row }
+// nav: { folders: [the open folders, outermost first], i: the picked row, free: BACK at the top of PRACTICE handed the
+// flippers to the start menu's own entries }. Simon (2026-12-14): every level goes round at either end, holding both
+// flipper buttons goes back a level (at the top: to the start menu's own entries), Step through with BACK and the List
+// also end every level with BACK
 function StartScreen({ m, tree, nav, setNav, onShow }) {
   const scr = m.screen || {};
-  const opts = m.options || { style: "step", top: "steps", ends: "stop" };
+  const opts = m.options || { style: "step", top: "steps" };
   const asList = opts.style === "list";
+  const backs = opts.style !== "step";
   const own = (scr.own || []).map((n) => ({ name: n, kind: "own" }));
   const [said, setSaid] = useState("");
   // List with one PRACTICE entry: the folders sit in a folder of their own
   const root = useRef(null);
   if (!root.current || root.current.items !== tree) root.current = { name: m.root || "PRACTICE MENU", kind: "folder", items: tree, root: true };
   const topTree = asList && opts.top === "one" ? [root.current] : tree;
+  const backRow = { name: scr.back || "BACK", kind: "back" };
   const levelOf = (folders) => {
-    if (!folders.length) return [...own, ...topTree.filter((n) => listed(n, m))];
+    if (!folders.length) return [...own, ...topTree.filter((n) => listed(n, m)), ...(backs ? [backRow] : [])];
     const f = folders[folders.length - 1];
     const kids = kidsOf(f, m).filter((n) => !n.kind || n.kind === "time" || n.kind === "mode" || listed(n, m));
-    return asList ? [...kids, { name: scr.back || "BACK", kind: "back" }] : kids;   // every list ends with BACK
+    return backs ? [...kids, backRow] : kids;           // Step through with BACK and the List: every level ends with BACK
   };
   const inList = asList && nav.folders.length > 0;
   const list = levelOf(nav.folders);
@@ -90,22 +95,33 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     const outer = nav.folders.slice(0, -1);
     return setNav({ folders: outer, i: Math.max(0, levelOf(outer).indexOf(nav.folders[nav.folders.length - 1])) });
   };
+  const back = () => {                                  // BACK: up a level; at the top, the start menu's own entries
+    if (nav.folders.length) return up();
+    if (cur && cur.kind === "own") return null;
+    setSaid("The flipper buttons move between the start menu's entries again.");
+    return setNav({ folders: [], i, free: true });
+  };
   const step = (d) => {
     setSaid("");
-    let j = i + d;
-    if (j >= 0 && j < list.length) return setNav({ folders: nav.folders, i: j });
-    if (!nav.folders.length) return setNav({ folders: [], i: (j + list.length) % list.length });
-    if (inList && opts.ends === "stop") return null;    // the bar stops at the list's ends
-    return up();                                        // past either end climbs one level (the runtime's way)
+    if (nav.folders.length) return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });   // round
+    const ours = list.length - own.length;              // PRACTICE's steps, after the game's own entries
+    if (cur && cur.kind !== "own" && !nav.free) {        // on PRACTICE: its steps go round
+      return setNav({ folders: [], i: own.length + ((i - own.length + d + ours) % ours) });
+    }
+    if (cur && cur.kind !== "own") return setNav({ folders: [], i: d > 0 ? 0 : own.length - 1 });   // handed back
+    const j = i + d;                                    // the game's own entries, PRACTICE last, round
+    if (j >= 0 && j < own.length) return setNav({ folders: [], i: j });
+    const real = ours - (backs ? 1 : 0);                // arriving: the first of PRACTICE, or its last from after it
+    return setNav({ folders: [], i: d > 0 ? own.length : own.length + Math.max(0, real - 1) });
   };
   const opens = !!cur && OPENS[cur.kind];
   const action = () => {
     setSaid("");
-    if (cur && cur.kind === "back") return up();
+    if (cur && cur.kind === "back") return back();
     if (opens) setNav({ folders: [...nav.folders, cur], i: 0 });
     return null;
   };
-  const bothHeld = () => { setSaid(""); if (inList) up(); };
+  const bothHeld = () => { setSaid(""); back(); };
   const start = () => {
     if (!cur) return;
     setSaid(cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
@@ -120,7 +136,8 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
   };
   const top = !cur ? "" : cur.kind === "own" ? cur.name : scr.group;
   const second = !cur || cur.kind === "own" ? "" : cur.name;
-  const hint = !cur ? "" : `${scr.change} / ${opens ? scr.open : cur.kind === "hold" ? scr.hold : scr.pick}`;
+  const hint = !cur ? "" : `${scr.change} / ${opens ? scr.open : cur.kind === "hold" ? scr.hold
+    : cur.kind === "back" ? scr.goback || "ACTION TO GO BACK" : scr.pick}`;
   // the List as runtime draws it (pad_mode_runtime.c flist_show): PRACTICE / folders, 5 rows around the pick
   let listView = null;
   if (inList) {
@@ -143,8 +160,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
     </div>`;
   }
   return html`<div class="pm-screen-wrap">
-    <div class="pm-screen" tabindex="0" onKeyDown=${key} title=${"Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start."
-      + (asList ? " Down holds both flippers for 1 second." : "")}>
+    <div class="pm-screen" tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds both flippers for 1 second.">
       <div class="pm-s-title">${scr.title}</div>
       <div class="pm-s-group">${inList ? "" : top}</div>
       <div class="pm-s-entry">${inList ? "" : second}</div>
@@ -158,34 +174,32 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
       <${Button} size="sm" onClick=${start} title="The Start button: starts what is shown. On a folder, BACK or an entry that is not set up yet, it starts a normal game.">Start<//>
       <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "The right flipper button: the row below." : "The right flipper button: the next entry."}>Right flipper<//>
     </div>
-    ${asList ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!inList}
-      title=${inList ? "Both flipper buttons held for 1 second: back up a level." : "Works inside a list only. Open a folder first."}>Hold both flippers<//></div>` : null}
+    <div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur || cur.kind === "own"}
+      title=${!cur || cur.kind === "own" ? "Works on PRACTICE only." : nav.folders.length
+        ? "Both flipper buttons held for 1 second: back up a level."
+        : "Both flipper buttons held for 1 second: the flipper buttons move between the start menu's entries again."}>Hold both flippers<//></div>
     <div class="pm-said small">${said || " "}</div>
     <p class="hint">${scr.source === "pad" ? "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words." : "Read from the machine."}</p>
   </div>`;
 }
 
-// the menu's style and the List's settings
+// the menu's style and the List's setting. Simon (2026-12-14): three styles, the ends always go round
 function StyleBar({ m }) {
-  const opts = m.options || { style: "step", top: "steps", ends: "stop" };
+  const opts = m.options || { style: "step", top: "steps" };
   const set = (k, v) => call("playopts.set_practice_options", { [k]: v });
   const off = opts.style !== "list";
   const why = "Only for the List style.";
   return html`<div class="pm-style">
     <div class="pm-style-row"><span class="pm-style-k">Menu style</span>
       <${Seg} value=${opts.style} onChange=${(v) => set("style", v)} options=${[
-        { value: "step", label: "Step through", title: "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder, Action opens a folder." },
+        { value: "step", label: "Step through", title: "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder and go round at its ends. Action opens a folder. Holding both flipper buttons for 1 second goes back a level." },
+        { value: "back", label: "Step through with BACK", title: "The same, with a BACK step at the end of every folder. Action on BACK goes back a level, and so does holding both flipper buttons for 1 second." },
         { value: "list", label: "List", title: "An open folder shows as a list of 5 rows over the dimmed start menu. The last row is BACK. Holding both flipper buttons for 1 second also goes back a level." },
       ]} /></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Folders on the start menu</span>
       <${Seg} value=${opts.top} disabled=${off} onChange=${(v) => set("top", v)} options=${[
         { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step beside STANDARD, COMPETITION and CHALLENGE. Action opens it as a list." },
         { value: "one", label: "One PRACTICE step", title: off ? why : "One PRACTICE step beside STANDARD. Action on it opens a list of the folders." },
-      ]} /></div>
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">At the ends of a list</span>
-      <${Seg} value=${opts.ends} disabled=${off} onChange=${(v) => set("ends", v)} options=${[
-        { value: "stop", label: "The bar stops", title: off ? why : "The bar stops at the first and last rows. BACK or both flipper buttons held go back a level." },
-        { value: "back", label: "Back up a level", title: off ? why : "A flipper press past the first or last row goes back a level." },
       ]} /></div>
   </div>`;
 }

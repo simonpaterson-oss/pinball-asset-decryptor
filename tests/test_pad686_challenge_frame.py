@@ -163,8 +163,9 @@ def test_the_hint_line_holds_while_mode_challenge_steps():
     ours, putting the chooser's hint up for a frame. A press that is a step of ours keeps the cursor where it is."""
     src = _rt()
     keeps = _lift(src, "static int challenge_frame_keeps(")
-    assert "cursor != frame_ours_g" in keeps and "challenge_frame_step(frame_m_g, frame_sub, lp, rp, &eat)" in keeps
-    assert "return eat != 0 || frame_path[0];" in keeps
+    # Simon (2026-12-14): the steps go round - every press on the entry is its own until BACK at its top
+    assert "cursor != frame_ours_g" in keeps and "|| frame_released) return 0;" in keeps
+    assert "return 1;" in keeps
     team = _lift(src, "static void team_menu_frame(")
     assert "challenge_frame_keeps((unsigned)r[creg]" in team
     assert team.index("challenge_frame_keeps(") < team.index("comp_frame_cursor((unsigned)r[creg]")
