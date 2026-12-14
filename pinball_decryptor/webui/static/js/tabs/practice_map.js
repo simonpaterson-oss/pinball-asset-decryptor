@@ -205,7 +205,7 @@ function StartScreen({ m, tree, nav, setNav, onShow }) {
 // the menu's style, the List's setting, and (Simon, 2026-12-14) the controls and the List's colours
 function StyleBar({ m }) {
   const opts = m.options || { style: "step", top: "steps", hold: "both", hold_ms: 1000, action: "play", colors: {} };
-  const set = (k, v) => call("playopts.set_practice_options", { [k]: v });
+  const set = (k, v) => call("attractmenu.set_practice_options", { [k]: v });
   const off = opts.style !== "list";
   const why = "Only for the List style.";
   const holdWords = { both: "Both flippers", left: "Left flipper", right: "Right flipper", none: "No hold" };
@@ -261,12 +261,12 @@ function StyleBar({ m }) {
         onChange=${(e) => set("text", Number(e.currentTarget.value))}>
         ${(m.texts || [100]).map((t) => html`<option value=${String(t)}>Text ${t}%</option>`)}
       </select></div>
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colours</span>
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colors</span>
       <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>
         <input type="color" disabled=${off} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
         <span class="small">${words}</span></label>`)}
         <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
-          title="Back to PAD's colours.">Reset<//></div></div>
+          title="Back to PAD's colors.">Reset<//></div></div>
   </div>`;
 }
 
@@ -291,7 +291,7 @@ export function PracticeMap({ m }) {
     setHist({ undo: [...hist.undo, copy(tree)].slice(-50), redo: [] });
     setTree(next);
     sent.current = JSON.stringify(next);
-    call("playopts.set_practice_tree", next);
+    call("attractmenu.set_practice_tree", next);
   };
   const back = (from, to) => {
     if (!hist[from].length) return;
@@ -299,7 +299,7 @@ export function PracticeMap({ m }) {
     setHist({ [from]: hist[from].slice(0, -1), [to]: [...hist[to], copy(tree)] });
     setTree(was); setSel(null); setNav({ folders: [], i: 0 });
     sent.current = JSON.stringify(was);
-    call("playopts.set_practice_tree", was);
+    call("attractmenu.set_practice_tree", was);
   };
   useEffect(() => {
     const k = (e) => {
@@ -431,9 +431,9 @@ export function PracticeMap({ m }) {
         <span class="pm-gap"></span>
         <${Button} size="sm" icon="undo" disabled=${!hist.undo.length} onClick=${() => back("undo", "redo")} title="Undo the last change (Ctrl+Z).">Undo<//>
         <${Button} size="sm" icon="redo" disabled=${!hist.redo.length} onClick=${() => back("redo", "undo")} title="Redo what was undone (Ctrl+Y).">Redo<//>
-        <${Button} size="sm" onClick=${() => call("playopts.set_practice_layout", true)} cls=${cx(m.example && "pm-on")}
+        <${Button} size="sm" onClick=${() => call("attractmenu.set_practice_layout", true)} cls=${cx(m.example && "pm-on")}
           title="Basic, Flipper and Function Training, then GAME MODES. Replaces this layout.">Example layout<//>
-        <${Button} size="sm" onClick=${() => call("playopts.set_practice_layout", false)} disabled=${!m.folders}
+        <${Button} size="sm" onClick=${() => call("attractmenu.set_practice_layout", false)} disabled=${!m.folders}
           title="GAME MODES and FLIPPER TECHNIQUES only, as before any layout.">Plain menu<//>
       </div>
       <div class="pm-count small">${entries} of ${lim.entries} entries the machine can show. Drag a box to move it. Drop on the middle of a folder to put it inside. Double-click a name to rename it.</div>

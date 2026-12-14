@@ -128,7 +128,7 @@ def test_the_map_steps_the_screen_as_the_runtime_does():
     assert "if (nav.folders.length) return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });" in js
     assert 'setSaid("The flipper buttons move between the start menu\'s entries again.");' in js
     assert "const outer = nav.folders.slice(0, -1);" in js
-    assert 'call("playopts.set_practice_tree", next);' in js
+    assert 'call("attractmenu.set_practice_tree", next);' in js
     assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted
 
 

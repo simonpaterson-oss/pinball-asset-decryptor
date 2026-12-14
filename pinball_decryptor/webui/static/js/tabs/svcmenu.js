@@ -42,7 +42,7 @@ const GOTO = {
   boot_show: { tab: "multiboot", sel: ".mb-menu" },
   boot_timer: { tab: "multiboot", sel: ".mb-menu" },
   boot_flip: { tab: "multiboot", sel: ".mb-menu" },
-  menu_countdown: { tab: "playopts", sub: "startmenu", sel: ".goto-start-menu" },     // Simon (2026-12-14)
+  menu_countdown: { tab: "attractmenu", sel: ".goto-start-menu" },     // Simon (2026-12-14)
 };
 
 function GoTo({ k }) {

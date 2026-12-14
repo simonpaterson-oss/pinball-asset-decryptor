@@ -28,9 +28,7 @@ INTRO = "Options for how the game itself plays and what it reports. Tick what yo
 #: preview switch that shows co-op play (the Modes tab's)
 SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"),
         ("flipper", "Flipper Techniques", "play"),   # Simon (2026-12-12): under PRACTICE on the start menu
-        ("practice", "Practice menu", "list"),       # Simon (2026-12-13): the PRACTICE folders (practice_menu.py)
-        # Simon (2026-12-14): the start menu's countdown
-        ("startmenu", "Start menu", "clock"))
+        )   # Simon (2026-12-14): the Practice menu and Start menu pages are the Attract menu tab now (attractmenu.py)
 #: ... and the banner, which says Insider Connected keeps working, says what the co-op pages cost (a game played as one
 #: of them stays off it; PAD-1443) whenever they are shown
 COOP_IC_NOTE = ("Co-op & Teams and Online co-op are the exception: a game played as co-op, a team game or an "

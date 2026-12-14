@@ -11,7 +11,6 @@
 // row; Awards, Characters, Save and Load moved here from the Modes tab).
 import { html, useState, PageHead, Card, Button, Check, Note, Empty, Select, Icon, Field, call, cx, tip, mediaUrl } from "../core/ui.js";
 import { useNs } from "../core/store.js";
-import { PracticeMap } from "./practice_map.js";
 import { HandicapLevelsDialog, CoopAwardsDialog, CoopCharsDialog } from "./modes_dialogs.js";
 
 // the co-op dialogs' styles are the Modes tab's (Simon, 2026-12-02: they moved here from it)
@@ -47,8 +46,6 @@ const SUB_DOES = {
   coop: "2-4 players share one game, or play as teams; the styles each game offers and the service menu's co-op rows.",
   online: "Co-op with players on other machines, toward one shared goal.",
   flipper: "Flipper skills to practise under PRACTICE on the start menu, with a clip of the technique on the screen.",
-  practice: "The folders under PRACTICE on the start menu.",
-  startmenu: "How long the start menu waits before it closes.",
 };
 
 function Overview({ p, s, setLevels }) {
@@ -366,50 +363,11 @@ function FlipperPage({ p }) {
   </div>`;
 }
 
-// ---------------------------------------------------------------- Simon (2026-12-14): the start menu's countdown
-function StartMenuPage({ p }) {
-  const m = p.startmenu || {};
-  const counts = [{ value: "", label: `The game's own (${m.game_count || 10} seconds)` }];
-  for (let c = m.count_min || 10; c <= (m.count_max || 60); c += m.count_step || 5) counts.push({ value: String(c), label: `${c} seconds` });
-  const noCount = "PAD does not know where this game keeps its start menu countdown yet, so this would change nothing.";
-  return html`<div class="po-sub-grid">
-    <div class="po-col">
-      <${Card} cls="po-opt goto-start-menu" title="Countdown">
-        <p class="po-does">How long the start menu waits before it closes. The numbers in its corners count down, and
-          start again at each flipper press.</p>
-        <${Select} value=${m.count == null ? "" : String(m.count)} options=${counts} disabled=${!m.count_known}
-          title=${m.count_known ? "" : noCount} onChange=${(v) => call("playopts.set_start_menu", v === "" ? null : Number(v))} />
-        ${!m.count_known ? html`<span class="small muted">${noCount}</span>` : null}
-      <//>
-    </div>
-    <div class="po-col">
-      <${Card} cls="po-opt" title="Service menu">
-        <p class="po-does">Lets the operator change the countdown at the machine. The row starts at the value set here.</p>
-        <${Check} checked=${!!m.count_row} wrap label="Menu Countdown in the service menu" disabled=${!m.count_known && !m.count_row}
-          title=${m.count_known ? m.count_help : noCount} onChange=${(v) => call("playopts.set_start_menu_row", v)} />
-      <//>
-    </div>
-  </div>`;
-}
-
-// ---------------------------------------------------------------- Practice menu (Simon, 2026-12-13)
-// the map and the start menu screen are practice_map.js
-function PracticePage({ p }) {
-  const m = p.practice || {};
-  return html`<div class="pm-page">
-    ${!m.practice ? html`<${Note} kind="warn">It needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the start menu.
-      <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
-    ${m.tree ? html`<${PracticeMap} m=${m} />` : null}
-  </div>`;
-}
-
 const SUB_HEAD = {
   handicap: ["Handicap", "How hard the game is for everyone, and a handicap for each player so players of different skill can play one game fairly."],
   coop: ["Co-op & Teams", "Which co-op and team games the card offers, in which styles, and what the operator can change in the service menu."],
   online: ["Online co-op", "Co-op with players on other machines."],
   flipper: ["Flipper Techniques", "Practise a flipper skill for 10, 5 or 1 minute, with a clip of it on the screen."],
-  practice: ["Practice menu", "The folders under PRACTICE on the start menu. The player opens a folder with Action and starts an entry with Start."],
-  startmenu: ["Start menu", "The menu both flipper buttons open in attract: how long it waits before it closes."],
 };
 
 export default function PlayOptionsTab() {
@@ -429,8 +387,6 @@ export default function PlayOptionsTab() {
       : sub === "coop" ? html`<${CoopPage} s=${s} />`
       : sub === "online" ? html`<${OnlinePage} p=${p} />`
       : sub === "flipper" ? html`<${FlipperPage} p=${p} />`
-      : sub === "practice" ? html`<${PracticePage} p=${p} />`
-      : sub === "startmenu" ? html`<${StartMenuPage} p=${p} />`
       : html`<${Overview} p=${p} s=${s} setLevels=${setLevels} />`}
     ${levels ? html`<${HandicapLevelsDialog} s=${s} kind=${levels === "presets" ? "presets" : "levels"} onClose=${() => setLevels(false)} />` : null}
   </div>`;
