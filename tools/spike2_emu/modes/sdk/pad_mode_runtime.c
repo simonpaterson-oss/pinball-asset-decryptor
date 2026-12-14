@@ -18754,7 +18754,11 @@ static void challenge_menu_frame(pm_reg *r)
                     flist_snap_ms = pm_ms() | 1ul;
                 }
                 if (both) eat = 0;
-                else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);   /* BACK last */
+                else if ((lp && flist_r && switch_held(flist_r)) || (rp && flist_l && switch_held(flist_l))) {
+                    eat = 3;                                 /* the other flipper is down: a both-press, no step (3:
+                                                              * taken, the cursor stays) */
+                    r[breg] &= ~(lbit | rbit);
+                } else frame_sub = frame_wrap_step(m + (frame_backs() ? 1 : 0), frame_sub, lp, rp, &eat);   /* BACK last */
             }
             if (both && !frame_path[0]) {                    /* the top: the start menu has the flippers again */
                 frame_released = 1;
