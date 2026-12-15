@@ -431,4 +431,34 @@ def test_the_runtime_reads_the_own_entries_lines():
 def test_the_page_may_save_the_own_entries_text():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "pinball_decryptor/webui/tabs/playopts.py").read_text(encoding="utf-8")
-    assert '"own_hide", "own_text")' in src                            # set_practice_options lets it through
+    assert '"own_hide", "own_text", "step_text")' in src              # set_practice_options lets them through
+
+
+def test_co_ops_own_words_change_only_when_the_owner_changes_them():
+    """Simon (2026-12-15, stage C): co-op's steps and entries worded by the owner, else co-op's own."""
+    assert PMn.coop_step_words("style/CO-OP/ENHANCED", "YOUR GODZILLA TEAM") == \
+        ["CO-OP ENHANCED", "POWERS UP YOUR GODZILLA TEAM", "ACTION SELECTS"]
+    assert PMn.coop_step_words("shape/2 VS 1")[:2] == ["TEAMS 2 VS 1", "3 PLAYERS, 2 AGAINST 1"]
+    o = PMn.clean_options({"step_text": {
+        "style/CO-OP/CHARACTERS": {"name": "pick a hero", "phrases": ["no powers"], "phrase_secs": [3, 4],
+                                   "help": "flippers change, action picks"},
+        "coop/1": {"phrases": ["bring a friend"], "name": "ignored", "help": "ignored"}, "nope": {"name": "x"}}})
+    assert o["step_text"] == {"style/CO-OP/CHARACTERS": {"name": "PICK A HERO", "help": "flippers change, action picks",
+                                                         "phrases": ["NO POWERS"], "phrase_secs": [3, 4]},
+                              "coop/1": {"phrases": ["BRING A FRIEND"], "phrase_secs": [2, 2]}}
+    out = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines()
+    assert "sname @style/CO-OP/CHARACTERS|PICK A HERO" in out
+    assert "phrase @style/CO-OP/CHARACTERS|3000|NO POWERS|4000" in out
+    assert "help @style/CO-OP/CHARACTERS|flippers change, action picks" in out
+    assert "phrase @coop/1|2000|BRING A FRIEND|2000" in out
+    assert PMn.arrange("\n".join(out), PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines().count(
+        "sname @style/CO-OP/CHARACTERS|PICK A HERO") == 1
+
+
+def test_the_runtime_puts_the_owners_words_in_front_of_co_ops():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
+    assert 'str_starts(p, "sname ")' in src
+    assert "if (!sty_owner_words(w, sizeof w, &say_it)) {" in src      # an IF in front; co-op's three lines unchanged
+    assert "    if (smn.open && smn.shaping) sty_menu_shape_words(smn.shape_at, phase, w, sizeof w), say_it = 1;" in src
+    assert '"@style/%s/%s"' in src and '"@shape/%s"' in src and '"@coop/%u"' in src

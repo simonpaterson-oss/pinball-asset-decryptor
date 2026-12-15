@@ -18753,6 +18753,37 @@ static const char *own_help_shown(int open)
     }
     return cut;
 }
+/* Simon (2026-12-15: "the alternate cyclable phrases ARE the help text"; "All timers wherever possible should be
+ * editable"): co-op's own start menu words - its entries' (`@coop/<kind>`), TEAMS' team games' (`@shape/<2 VS 2>`) and
+ * each style's (`@style/<CO-OP|STANDARD|2 VS 2..>/<NORMAL|CHARACTERS|ENHANCED>`) - the owner's in place of co-op's
+ * when modeselect.cfg names them: `sname <key>|<the line's first words>`, `phrase <key>|...`, `help <key>|...` */
+#define SNAMES_N 32
+static struct { char key[40]; char words[40]; } snames[SNAMES_N];
+static int snames_n;
+static void sname_line(const char *p)
+{
+    unsigned l = 0, e;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || !l || l >= sizeof snames[0].key || snames_n >= SNAMES_N) return;
+    for (e = l + 1; p[e] && p[e] != '\r' && p[e] != '\n'; e++) ;
+    str_copy(snames[snames_n].key, sizeof snames[0].key, p, l);
+    str_copy(snames[snames_n].words, sizeof snames[0].words, p + l + 1, e - l - 1);
+    snames_n++;
+}
+static const char *sname_of(const char *key)
+{
+    int k;
+    for (k = 0; k < snames_n; k++)
+        if (str_eq(snames[k].key, key)) return snames[k].words;
+    return 0;
+}
+static int phrase_has(const char *key)
+{
+    int k;
+    for (k = 0; k < phrases_n; k++)
+        if (str_eq(phrases[k].key, key)) return 1;
+    return 0;
+}
 static int frame_released;                      /* the entry's top was backed out of: the start menu has the flippers */
 /* Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
  * just better if you only have a couple of options to be able to navigate without going to a list"): modeselect.cfg
@@ -25239,6 +25270,34 @@ static void smc_arm(void)
 #endif
 }
 
+/* Simon (2026-12-15): the key of co-op's start menu step up now (sname_line), 0 none: a style or team game shown, or
+ * co-op's own entry with nothing taken */
+static const char *sty_owner_key(void)
+{
+    static char key[48];
+    if (smn.open && smn.shaping) pm_snprintf(key, sizeof key, "@shape/%s", sty_label(TEAM_SHAPES[((smn.shape_at % 3) + 3) % 3]));
+    else if (smn.open) pm_snprintf(key, sizeof key, "@style/%s/%s", sty_label(smn.kind), STY_NAMES[((smn.at % 3) + 3) % 3]);
+    else if (!smn.taken && tm.pending && tm.kind < 10u) pm_snprintf(key, sizeof key, "@coop/%u", tm.kind);
+    else return 0;
+    return key;
+}
+/* ... and its words now when the owner set them: 1 with *say_it (1: `w` goes on the line; 0: the entry's own name),
+ * else 0 - co-op's own words (sty_menu_letter, unchanged) */
+static int sty_owner_words(char *w, unsigned cap, int *say_it)
+{
+    const char *key = sty_owner_key(), *p, *nm;
+    if (!key || (!phrase_has(key) && !sname_of(key))) return 0;
+    p = phrase_now("", key);
+    nm = sname_of(key);
+    if (p != key) str_copy(w, cap, p, cap);               /* one of the owner's phrases (or the gap) */
+    else if (nm) str_copy(w, cap, nm, cap);              /* the owner's name for it */
+    else if (smn.open && smn.shaping) pm_snprintf(w, cap, "TEAMS %s", sty_label(TEAM_SHAPES[((smn.shape_at % 3) + 3) % 3]));
+    else if (smn.open) pm_snprintf(w, cap, "%s %s", sty_label(smn.kind), STY_NAMES[((smn.at % 3) + 3) % 3]);
+    else { *say_it = 0; return 1; }                     /* co-op's entry: its own name */
+    *say_it = 1;
+    return 1;
+}
+
 /* the entry's name message says the step, or what was taken; 0 / `chooser` 0: the game's (or our entry's) words back.
  * `ours` the entry is one of ours: team_menu_frame letters its name on every frame, so there is nothing to put back */
 static void sty_menu_letter(unsigned msg, int chooser, int ours)
@@ -25252,9 +25311,11 @@ static void sty_menu_letter(unsigned msg, int chooser, int ours)
         smn.msg = 0;
         return;
     }
+    if (!sty_owner_words(w, sizeof w, &say_it)) {           /* Simon (2026-12-15): the owner's words, if any */
     if (smn.open && smn.shaping) sty_menu_shape_words(smn.shape_at, phase, w, sizeof w), say_it = 1;
     else if (smn.open) sty_menu_words(smn.kind, smn.at, phase, coop_team_words, w, sizeof w), say_it = 1;
     else say_it = sty_menu_rest_words(smn.taken_kind, smn.taken, phase, w, sizeof w);
+    }
     if (!say_it) {
         if (smn.msg && !ours) pm_message_restore(smn.msg);
         smn.msg = 0;
@@ -25625,6 +25686,10 @@ static void sty_menu_hint(int chooser)
     if (!chooser) {
         if (sty_hint_on) pm_message_restore(STY_HINT_ID);
         sty_hint_on = 0;
+        return;
+    }
+    if (smn.open && sty_owner_key() && flist_help_of("", sty_owner_key())) {   /* Simon (2026-12-15): a step's help */
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, flist_help_of("", sty_owner_key()))) sty_hint_on = 1;
         return;
     }
     if (!smn.open && !smn.taken && tm.pending && tm.kind < 10u && coop_hint[tm.kind][0]) {   /* Simon (2026-12-15) */
@@ -40579,6 +40644,8 @@ static void msel_arm(void)
                 pw_line(p + 5);
             } else if (str_starts(p, "fword ")) {           /* Simon (2026-12-15): a folder's own */
                 fword_line(p + 6);
+            } else if (str_starts(p, "sname ")) {           /* Simon (2026-12-15): co-op's step's first words */
+                sname_line(p + 6);
             } else if (str_starts(p, "ownword ")) {         /* Simon (2026-12-15): a game's own entry's line */
                 own_text_line(p + 8);
             } else if (str_starts(p, "phrase ")) {          /* ... and the phrases a name line swaps with */

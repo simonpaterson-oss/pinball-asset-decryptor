@@ -288,3 +288,5 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .mm-pool .pm-new-alt, .pm-board .mm-pool .pm-new-help { position: relative; left: auto; top: auto; }
 .pm-new-alt { border: 1px dashed #e8862a; color: #f3c08e; }
 .pm-new-help { border: 1px dashed #4aa3df; color: #a9d4f1; margin-top: 6px; }
+/* Simon (2026-12-15): co-op's own words, not changed yet */
+.pm-board .pm-loz.pm-loz-def { border-style: dashed; opacity: .75; font-style: italic; }
