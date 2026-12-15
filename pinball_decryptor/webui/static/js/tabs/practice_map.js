@@ -346,9 +346,16 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "The entry's name." }
     : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
   // a read-only branch (practice_menu.own_branches): every line locked, its tooltip says where it is set
+  // Simon (2026-12-15: "We still have a lot of greyed out stuff"): a step's or a challenge's name and help are changed
+  // here too; its big word is the game's or co-op's own
+  const roIt = cur && cur.ro && cur.key ? its.step[cur.key] : null;
   const zones = !shot || inList ? [] : cur && cur.ro ? [
-    { id: "title", top: 17, h: 13, locked: cur.tip || "" }, { id: "big", top: 36, h: 13, locked: cur.tip || "" },
-    { id: "sub", top: 49.5, h: 11.5, locked: cur.tip || "" }, { id: "hint", top: 65, h: 13, locked: cur.tip || "" },
+    { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
+    { id: "big", top: 36, h: 13, locked: `${cur.caption || "Its"} big word is the game's own here: it can't be changed.` },
+    { id: "sub", top: 49.5, h: 11.5, ...(roIt ? { text: roIt.name, max: lim.name || 32, tip: "The name it shows", save: (v) => edits.rename(roIt, null, v) }
+      : { locked: cur.tip || "" }) },
+    { id: "hint", top: 65, h: 13, ...(roIt ? { text: roIt.help || "", max: room, tip: "Its help line, in small letters", save: (v) => edits.help(roIt, null, v) }
+      : { locked: cur.tip || "" }) },
   ] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
@@ -546,7 +553,7 @@ const MAP = { rootW: 190, fX: 300, fW: 230, sW: 210, tW: 240, tileH: 30, row: 38
 const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
 const LOZ_H = 22;                                     // a help / alternative text lozenge under a map box
-const RO_COLOUR = "#8a8f98";                          // the greyed branches (what the start menu's fixed entries open)
+const RO_COLOUR = "#f0f0f0";                          // what the start menu's fixed entries open (as their entries' own lines)
 const POOL_COLOUR = "#e05555";
 const OFF_COLOUR = "#7a7f88";
 const FOLDER_CHROME = 200, TILE_CHROME = 170;     // a folder box: icon, count, ×, and its style chip
