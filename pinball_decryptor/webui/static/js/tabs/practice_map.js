@@ -20,6 +20,7 @@ const KIND_TIP = {
   hold: "Shown on the start menu, but not set up yet. Start on it begins a normal game.",
   flipper: "PAD puts Flipper Techniques' lengths in this folder. Move or rename it. It can't be removed.",
   modes: "PAD puts the game's own modes in this folder. Move or rename it. It can't be removed.",
+  coop: "A co-op game. Start on it plays the co-op or team game picked here, at the style picked here.",
 };
 
 const nameOf = (t, max) => String(t || "").replace(/[/|]/g, " ").split(/\s+/).filter(Boolean).join(" ").toUpperCase().slice(0, max);
@@ -51,7 +52,7 @@ function madeKids(node, m) {
 }
 // the machine lists only what has something to start or show in it
 function listed(node, m) {
-  if (node.kind === "hold") return true;
+  if (node.kind === "hold" || node.kind === "coop") return true;
   const kids = filledKids(node, m);
   if (kids) return kids.length > 0;
   return (node.items || []).some((n) => listed(n, m));
@@ -185,6 +186,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     setSaid(cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
       : cur.kind === "time" ? `Starts Flipper Techniques for ${cur.name.toLowerCase()}.`
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
+      : cur.kind === "coop" ? `Starts ${((scr.coop_games || []).find(([k]) => k === cur.game) || [0, "a co-op game"])[1]}, ${
+        cur.coop_style && cur.coop_style !== "ask" ? `at ${cur.coop_style}` : "the style asked at ball 1"}.`
       : "Starts a normal game. Start always starts a game.");
   };
   useEffect(() => { if (onShow && cur && cur.kind !== "back" && !cur.root) onShow(cur, folder); }, [curKey]);
@@ -205,7 +208,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const title = said_(scr.title || "");
   // a co-op entry as the machine draws it (emulator, 2026-12-14): co-op's word big, the entry's name under it
   const coopE = cur && cur.kind === "own" ? (scr.coop_entries || []).find((e) => !e.hidden && e.name === cur.name) : null;
-  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : cur.kind === "own" ? said_(cur.name) : scr.group;
+  // Simon (2026-12-15): one of the map's co-op games is lettered as co-op's own (pad_mode_runtime.c frame_coop_caption)
+  const coopWord = cur && cur.kind === "coop" ? (cur.game === "coop" ? "CO-OP" : cur.game === "standard" ? "" : "TEAMS") : "";
+  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord || (cur.kind === "own" ? said_(cur.name) : scr.group);
   const second0 = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
@@ -458,6 +463,21 @@ const PAD_FOLDERS = [
 // just better if you only have a couple of options to be able to navigate without going to a list"): a folder's own
 // style, picked on its box; PRACTICE's chip is the menu's style, which every folder without one of its own follows
 // Simon (2026-12-14): an entry's lengths - a clock chip on its box; click to type them, minutes with commas between
+// Simon (2026-12-15: "expose "coop play" fully for editing"): a co-op entry's game and style, picked on its box
+function CoopPick({ n, scr, onPick }) {
+  const stop = (e) => e.stopPropagation();
+  return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
+    <select class="mm-val" value=${n.game || "coop"} title="The co-op or team game Start on it plays."
+      onChange=${(e) => onPick("game", e.currentTarget.value)}>
+      ${(scr.coop_games || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
+    </select>
+    <select class="mm-val" value=${n.coop_style || "ask"}
+      title=${"The style it plays at.\nAsk at ball 1: co-op's own style card asks the player.\nIf the operator has switched a style off, the game plays at one that is allowed."}
+      onChange=${(e) => onPick("coop_style", e.currentTarget.value)}>
+      ${(scr.coop_styles || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
+    </select></span>`;
+}
+
 // Simon (2026-12-15: "on the right dock a timer setting and allow that to be dragged onto a valid item as a choice and
 // then let the user edit it"): a chip shows only on what has a timer; a Timer dropped from the dock opens it to edit
 function TimeChip({ times, onSave, tip, open, onOpened, canClear }) {
@@ -692,7 +712,7 @@ export function PracticeMap({ m }) {
       walk(n.items || []);
     }
   })(tree);
-  const entries = (function count(list) { return list.reduce((a, n) => a + (n.kind === "hold" ? 1 : filledKids(n, m) ? filledKids(n, m).length : count(n.items || [])), 0); })(tree);
+  const entries = (function count(list) { return list.reduce((a, n) => a + (n.kind === "hold" || n.kind === "coop" ? 1 : filledKids(n, m) ? filledKids(n, m).length : count(n.items || [])), 0); })(tree);
   const depthOf = (n) => { const p = pathOf(tree, n); return p ? p.length : 1; };
   const heightOf = (n) => (n.kind === "folder" ? 1 + Math.max(0, ...(n.items || []).filter((q) => q.kind === "folder").map(heightOf)) : 1);
   const problems = m.problems || {};
@@ -710,12 +730,12 @@ export function PracticeMap({ m }) {
     if (drag.kind === "coopoff") return "";
     if (drag.kind === "genoff") return find(tree, drag.of) ? "" : `Put ${drag.of.name} back on the map first.`;
     const src = drag.kind === "node" || drag.kind === "unused" ? drag.node : null;
-    const isEntry = drag.kind === "new" ? drag.what === "hold" : src ? src.kind === "hold" : false;
+    const isEntry = drag.kind === "new" ? drag.what === "hold" || drag.what === "coop" : src ? src.kind === "hold" || src.kind === "coop" : false;
     if (to === "root") return isEntry ? "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder." : "";
     if (src && drag.kind === "node" && (src === to || within(src, to))) return "A folder can't go inside itself.";
     if (how === "inside") {
       if (FILLED[to.kind]) return `PAD fills ${to.name} itself, so nothing else goes in it.`;
-      if (to.kind === "hold") return "An entry can't hold anything. Drop it on a folder.";
+      if (to.kind === "hold" || to.kind === "coop") return "An entry can't hold anything. Drop it on a folder.";
     } else if (isEntry && depthOf(to) === 1) {
       return "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder.";
     }
@@ -731,6 +751,7 @@ export function PracticeMap({ m }) {
       return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
     }
     if (to.kind === "flipper") return "Flipper Techniques always has its lengths. Click its ⏱ to change them.";
+    if (to.kind === "coop") return "A co-op game can't have a timer.";
     if (to.kind !== "hold") return "A folder can't have a timer. Drop it on an entry inside it.";
     return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
   };
@@ -778,7 +799,8 @@ export function PracticeMap({ m }) {
     } else moved = null;
     const target = to === "root" ? null : atPath(next, pathOf(tree, to));
     const listOf = target ? (how === "inside" ? target.items : find(next, target).list) : next;
-    if (!moved) moved = { name: fresh(drag.what === "folder" ? "NEW FOLDER" : "NEW ENTRY", listOf), kind: drag.what, items: [] };
+    if (!moved) moved = { name: fresh(drag.what === "folder" ? "NEW FOLDER" : drag.what === "coop" ? "CO-OP GAME" : "NEW ENTRY", listOf), kind: drag.what, items: [] };
+    if (moved.kind === "coop" && !moved.game) { moved.game = "coop"; moved.coop_style = "ask"; }
     if (!target) next.push(moved);
     else if (how === "inside") target.items.push(moved);
     else { const g = find(next, target); g.list.splice(how === "before" ? g.i : g.i + 1, 0, moved); }
@@ -946,12 +968,12 @@ export function PracticeMap({ m }) {
     edit2(g.of, (_t, n) => { n.helps = { ...(n.helps || {}) }; if (help) n.helps[g.orig] = help; else delete n.helps[g.orig]; return null; });
   };
   const edits = {
-    canName: (c) => !!c && !c.len && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes"].includes(c.kind))),
-    canHelp: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
+    canName: (c) => !!c && !c.len && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind))),
+    canHelp: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
     rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
     help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
     // Simon (2026-12-15): the phrases a name line swaps with, and a folder's own helper text
-    canPhrase: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
+    canPhrase: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
     phrases: (c, list, secs) => (c.of
       ? edit2(c.of, (_t, n) => {
         n.entry_phrases = { ...(n.entry_phrases || {}) }; n.entry_phrase_secs = { ...(n.entry_phrase_secs || {}) };
@@ -1060,6 +1082,19 @@ export function PracticeMap({ m }) {
     onEdit=${(on) => setEdit(on ? n : null)} onSave=${(v) => rename(n, v)} />${pre}`;
 
   const hold = (m.options || {}).hold || "both";
+  // Simon (2026-12-15: "please check that we can duplicate its current functions and then edit them as needed"): co-op's
+  // start menu entries as this card has them today, copied onto the map as folders and co-op games
+  const coopOn = (scr.coop_entries || []).length > 0;
+  const copyCoopToday = () => {
+    const next = copy(tree);
+    let first = null;
+    for (const f of copy(scr.coop_today || [])) {
+      f.name = fresh(f.name, next);
+      next.push(f);
+      first = first || f;
+    }
+    if (first) commit(next, first);
+  };
   return html`<div>
     <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
       extra=${html`<div class="row sm-jump">
@@ -1203,11 +1238,12 @@ export function PracticeMap({ m }) {
             const n = t.node, bad = problems[fullOf(n)];
             return html`<div key=${t.id} draggable=${edit !== n}
                 class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), isSel(n) && "pm-picked", bad && "pm-bad")}
-                style=${style} title=${bad || ((n.times || []).length ? "A timed practice: a game with a ball save for the time picked." : KIND_TIP.hold)}
+                style=${style} title=${bad || (n.kind === "coop" ? KIND_TIP.coop : (n.times || []).length ? "A timed practice: a game with a ball save for the time picked." : KIND_TIP.hold)}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
+              ${n.kind === "coop" ? html`<${CoopPick} n=${n} scr=${scr} onPick=${(k, v) => edit2(n, (_t, x) => { x[k] = v; return null; })} />` : null}
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
@@ -1238,6 +1274,23 @@ export function PracticeMap({ m }) {
                 ...${grab({ kind: "pad", what: f.kind })}>
               <${FolderIcon} /><span class="mm-name">${f.name}</span></div>`)}
             ${padFree.length ? html`<p class="small muted">PAD's own folders not on the map show at the end of PRACTICE.</p>` : null}
+          </div>
+          <div class=${cx("mm-pool", !coopOn && "pm-off-box")}
+              title=${coopOn ? "" : "Co-op Play is off for this card. Switch it on in Play options > Co-op & Teams."}>
+            <div class="mm-pool-hd"><b>Co-op</b></div>
+            <div class=${cx("mm-node mm-new pm-new-coop", drag && drag.kind === "new" && drag.what === "coop" && "dragging")} draggable=${coopOn}
+                title=${coopOn ? "Drag onto a folder to add a co-op game. Pick its game and style on its box." : "Co-op Play is off for this card."}
+                ...${coopOn ? grab({ kind: "new", what: "coop" }) : {}}>
+              <span class="mm-grip" aria-hidden="true">⠿</span> + Add co-op game
+            </div>
+            <${Button} size="sm" disabled=${!coopOn || !(scr.coop_today || []).length} onClick=${copyCoopToday}
+              title=${coopOn ? "Adds folders that play co-op's games the way its own start menu entries offer them today, with co-op's own words. Change anything after." : "Co-op Play is off for this card."}>Copy co-op as it is today<//>
+            <label class="small pm-coop-own" title=${"Co-op's own entries on the start menu.\nHidden: only your co-op games show. The games stay on, so your entries still play them."}>
+              Co-op's own entries:
+              <select class="mm-val" value=${scr.coop_own || "shown"} disabled=${!coopOn}
+                onChange=${(e) => call("attractmenu.set_practice_options", { coop_own: e.currentTarget.value })}>
+                <option value="shown">Shown</option><option value="off">Hidden</option>
+              </select></label>
           </div>
           <div class="mm-pool">
             <div class="mm-pool-hd"><b>Timer</b></div>

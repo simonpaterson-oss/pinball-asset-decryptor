@@ -18371,12 +18371,30 @@ static int frame_wrap_step(int n, int sub, int left, int right, unsigned *eat)
  * free practice (a placeholder given a time: a normal game with the ball save); one of the game's modes keeps its
  * stock and only gains the ball save (ftq kind 2) */
 #define FRAME_FREE_STOCK (-10001)
+/* Simon (2026-12-15: "expose "coop play" fully for editing - please check that we can duplicate its current functions
+ * and then edit them as needed"): a co-op entry - modeselect.cfg `coopgame <folder path>|<name>|<kind>|<style>` - plays
+ * one of co-op's games (kind 1 CO-OP, 2 ENHANCED STANDARD, 3 2 VS 1, 4 2 VS 2, 5 3 VS 1) at a style (1 NORMAL,
+ * 2 CHARACTERS, 3 ENHANCED; 0 the chooser asks at ball 1). Start begins the game's plain game, as on a placeholder; as
+ * that game begins, co-op's own start menu state is set as its own entry would have set it (frame_coop_begin), and
+ * co-op runs it from there exactly as from its own entry. Its stock: FRAME_COOP_STOCK - (kind * 4 + style) */
+#define FRAME_COOP_STOCK (-10100)
+#define FRAME_IS_COOP(s) ((s) <= FRAME_COOP_STOCK && (s) > FRAME_COOP_STOCK - 28)
+#define FRAME_SPECIAL(s) ((s) == FRAME_HOLD_STOCK || (s) == FRAME_FREE_STOCK || FRAME_IS_COOP(s))
+/* ... and modeselect.cfg `coop_own hidden`: co-op's own entries are left off the start menu (the practice menu's co-op
+ * entries stand in for them); the games stay on, so those entries still play them */
+static int msel_coop_own_hidden;
+/* the co-op entry the menu showed last, and when (a game beginning just after was begun on it: frame_coop_begin) */
+static struct { unsigned kind, style; unsigned long ms; } fcoop;
+#define FRAME_COOP_START_MS 2000ul
+/* a folder step is lettered by its first entry's stock, but a folder whose first entry is a co-op game is PRACTICE's */
+#define FRAME_FOLDER_STOCK(s) (FRAME_IS_COOP(s) ? FRAME_HOLD_STOCK : (s))
 static unsigned char own_minutes[96];
 static char frame_path[FRAME_PATH_MAX];     /* the open folder's path, "" the top */
 static char frame_comp_top[N_OWN_CHALLENGE][40];   /* a folder step's name at the top, by own_challenge index */
 static char frame_comp_in[N_OWN_CHALLENGE][40];    /* ... inside the open folder */
 static unsigned frame_msel_action;          /* modeselect.cfg `action` (no co-op) */
 static int frame_shows_hold;                /* the entry shows a placeholder */
+static int frame_shows_coop;                /* Simon (2026-12-15): ... a co-op entry (its stock; 0 none) */
 
 /* a mode's folder `path` against the open folder `open`: 2 the mode is a step of that folder, 1 it is in a folder
  * inside it (its name to `comp`), 0 neither (tests lift it verbatim) */
@@ -18864,11 +18882,18 @@ static const char *frame_caption_word;       /* PAD-2004: the words it has now (
 /* PAD-2004: letter the entry's caption message *cmsg* for the item it shows (*stock*: one of the game's own modes
  * PRACTICE MODE put there, PRACTICE; a pack's challenge, the game's CHALLENGE), or put the game's words back (*back*) */
 static void ftq_ahead(void);                 /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
+static const char *team_kind_caption(unsigned);     /* PAD-1449 round 3, below */
+static const char *frame_coop_caption(int stock)
+{
+    return team_kind_caption((unsigned)(FRAME_COOP_STOCK - stock) / 4u);
+}
 static void frame_caption(long cmsg, int stock, int back, int arriving)
 {
     long cap = pm_port_value("challenge_menu_caption", 0);
-    if (stock < 0 && stock != FRAME_HOLD_STOCK && stock != FRAME_FREE_STOCK && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
-    const char *w = back ? 0 : stock ? pw_word(PW_GROUP, "PRACTICE") : cap > 0 ? message_text((unsigned)cap) : 0;
+    if (stock < 0 && !FRAME_SPECIAL(stock) && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
+    const char *w = back ? 0 : FRAME_IS_COOP(stock) && frame_coop_caption(stock) ? frame_coop_caption(stock)   /* Simon
+                     * (2026-12-15): a co-op entry is lettered as co-op's own: CO-OP or TEAMS */
+                   : stock ? pw_word(PW_GROUP, "PRACTICE") : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
     if (flist_up && !back) return;                                   /* Simon (2026-12-13): the list's blank stays */
     if (!w && frame_caption_msg) {
@@ -19033,6 +19058,13 @@ static void challenge_menu_frame(pm_reg *r)
         frame_shows_folder = !back_row && item < 0 ? -1 - item : -1;   /* PAD-1715: Action on it opens it */
         frame_folder_name = !back_row && item < 0 ? name : "";
         frame_shows_hold = !back_row && item >= 0 && own_challenge[own[item]].stock == FRAME_HOLD_STOCK;
+        frame_shows_coop = !back_row && item >= 0 && FRAME_IS_COOP(own_challenge[own[item]].stock)
+                         ? own_challenge[own[item]].stock : 0;
+        if (frame_shows_coop) {                              /* Simon (2026-12-15): Start on it begins it */
+            fcoop.kind = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) / 4u;
+            fcoop.style = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) % 4u;
+            fcoop.ms = pm_ms() | 1ul;
+        } else fcoop.ms = 0;
         frame_shows_back = back_row;
         if (listing) {                                       /* the folder as a list, the game's lines blank under it */
             const char *nm[N_OWN_CHALLENGE + 1];
@@ -19069,17 +19101,18 @@ static void challenge_menu_frame(pm_reg *r)
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
         if (!back_row)
-            frame_caption(cmsg, item < 0 ? own_challenge[own[-1 - item]].stock : own_challenge[own[item]].stock, leaving, 0);
+            frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
         if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay || !str_eq(prev_path, frame_path))
             say("challenge menu: MODE CHALLENGE shows %s%s (%d of %d%s%s%s)", name,
                 back_row ? " - Action goes up a level" : item < 0 ? ", a folder - Action opens it"
-                : frame_shows_hold ? ", a placeholder - Start begins a normal game" : "",
+                : frame_shows_hold ? ", a placeholder - Start begins a normal game"
+                : frame_shows_coop ? ", a co-op entry - Start begins it" : "",
                 frame_sub + 1, m, frame_path[0] ? " in " : "", frame_path, listing ? ", as a list" : "");
         frame_resay = 0;
         str_copy(prev_path, sizeof prev_path, frame_path, sizeof frame_path);
         /* Simon (2026-12-13): "Start always starts a normal game" - on a folder, a placeholder or BACK no mode is
          * picked, so Start begins the game's plain game (the pick below) */
-        own_pending = back_row || item < 0 || frame_shows_hold ? -1 : own[item];
+        own_pending = back_row || item < 0 || frame_shows_hold || frame_shows_coop ? -1 : own[item];
         frame_pick = own_pending >= 0;
         /* the menu applied the entry LIVE as the cursor came (the game-play mode's index, then its flags), and the
          * game's start applies that index's flags again: left on King of the Monsters, the game starts its battle with
@@ -19109,6 +19142,8 @@ static void challenge_menu_frame(pm_reg *r)
         prev_path[0] = 0;
         frame_shows_folder = -1;
         frame_shows_hold = 0;
+        frame_shows_coop = 0;
+        fcoop.ms = 0;
         frame_shows_back = 0;
         /* this frame's press moves the cursor after this point: onto ours from before it, or from after it (a wrap) */
         if (!moved && (r[breg] & rbit) && (cursor + 1 == ours_at || (ours_at == 0 && cursor + 1 == cnt)))
@@ -19122,10 +19157,13 @@ static void challenge_menu_frame(pm_reg *r)
         frame_moving = arriving && frame_sub >= 0 && frame_sub < mt;
         if (frame_moving) frame_shows_folder = top[frame_sub] < 0 ? -1 - top[frame_sub] : -1;   /* its hint line too */
         if (frame_moving) frame_shows_hold = top[frame_sub] >= 0 && own_challenge[own[top[frame_sub]]].stock == FRAME_HOLD_STOCK;
+        if (frame_moving) frame_shows_coop = top[frame_sub] >= 0 && FRAME_IS_COOP(own_challenge[own[top[frame_sub]]].stock)
+                                           ? own_challenge[own[top[frame_sub]]].stock : 0;
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
         if (frame_moving)
-            frame_caption(cmsg, own_challenge[own[top[frame_sub] < 0 ? -1 - top[frame_sub] : top[frame_sub]]].stock, 0, 1);
+            frame_caption(cmsg, top[frame_sub] < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - top[frame_sub]]].stock)
+                                                    : own_challenge[own[top[frame_sub]]].stock, 0, 1);
         if (frame_moving && msg > 0)
             pm_message_set((unsigned)msg, top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
                                                              : own_challenge[own[top[frame_sub]]].name);
@@ -19224,6 +19262,8 @@ static void challenge_frame_stale(void)
     frame_path[0] = 0;
     frame_shows_folder = -1;
     frame_shows_hold = 0;
+    frame_shows_coop = 0;
+    fcoop.ms = 0;
     frame_shows_back = 0;
 }
 
@@ -23105,6 +23145,7 @@ static unsigned team_menu_kinds(unsigned *kinds);
 static unsigned team_menu_kinds_shown(unsigned *kinds)
 {
     unsigned n = team_menu_kinds(kinds), i, j = 0;
+    if (msel_coop_own_hidden) return 0;                       /* Simon (2026-12-15): the practice menu's stand in */
     for (i = 0; i < n; i++)
         if (kinds[i] == 2u || sty_grid_count(kinds[i] == TEAM_TEAMS ? 4u : kinds[i]) > 0u) kinds[j++] = kinds[i];
     return j;
@@ -25455,11 +25496,47 @@ static void sty_menu_frame(unsigned c, int teams, int ours, unsigned std_msg, un
     sty_menu_hint(kind != 0u);
 }
 
+/* Simon (2026-12-15: "expose "coop play" fully for editing"): the co-op entry the practice menu shows is kept with its
+ * game and style (fcoop, each frame); a game that begins while it shows was begun on it with Start, and as it begins
+ * the state co-op's own entry leaves at a Start is set from it - the menu's TEAM PLAY pick (tm) and the style Start
+ * took (smn.go_*) - and co-op runs on from there unchanged. The operator's rows still rule: a game the grid gives no
+ * style is not begun as co-op (a plain game), and the style is the one the grid allows (sty_grid_style) */
+static void frame_coop_begin(void)
+{
+    unsigned kinds[TEAM_KIND_LAST], kind = fcoop.kind, style = fcoop.style;
+    unsigned long at = fcoop.ms;
+    fcoop.ms = 0;
+    if (!at || pm_ms() - (at & ~1ul) >= FRAME_COOP_START_MS) return;   /* the menu showed it as the game began */
+    say("co-op entry: Start on the practice menu's %s (%s)", team_kind_name(kind), style ? STY_NAMES[style - 1]
+        : "style asked at ball 1");
+    if (!team_menu_kinds(kinds) || !sty_grid_count(kind)) {
+        say("co-op entry: %s is switched off on this machine - a plain game", team_kind_name(kind));
+        return;
+    }
+    tm.kind = kind;
+    tm.pending = 1;
+    tm.seen_ms = pm_ms();
+    tm.own = 0;
+    smn.go_kind = kind;
+    smn.go_team = kind == 3u || kind == 4u || kind == 5u ? kind : 0u;
+    if (style) {
+        if (coop_regular_only()) style = 1;                   /* ALTERNATIVE MODES On - NORMAL */
+        smn.go_style = sty_grid_style(kind, style);           /* a style the grid allows */
+        smn.go_ms = pm_ms() | 1ul;
+    } else {
+        smn.go_ms = 0;                                        /* none: the chooser asks at ball 1 */
+        smn.team = smn.go_team;
+    }
+    say("co-op entry: the game begins as %s%s%s", team_kind_name(kind), style ? " " : "", style ? STY_NAMES[smn.go_style - 1] : "");
+}
+
 /* from the game start (coop_start_game_wrap), before the game begins: never waits. The menu's Start (just now, or
  * before the Home Team screen came between) keeps its pick for this game; the steps are over */
 static void sty_menu_begin(void)
 {
-    unsigned long go = smn.go_ms;
+    unsigned long go;
+    frame_coop_begin();                                       /* Simon (2026-12-15): if a co-op entry was started */
+    go = smn.go_ms;
     smn.go_ms = 0;
     smn.preset = 0;
     sty_menu_reset("a game begins");
@@ -40012,6 +40089,7 @@ static void msel_picked(int k)
 {
     unsigned i = (unsigned)own_challenge[k].stock - 1u;
     if (own_challenge[k].stock == FRAME_HOLD_STOCK) return;   /* a placeholder */
+    if (FRAME_IS_COOP(own_challenge[k].stock)) return;     /* Simon (2026-12-15): a co-op entry - co-op's own start */
     if (own_challenge[k].stock == FRAME_FREE_STOCK) {         /* a timed free practice */
         if (own_minutes[k] && startm_hook()) ftq_begin_kind(own_minutes[k], 1);
         return;
@@ -40138,6 +40216,35 @@ static void msel_hold(const char *p)
     own_challenge[k].stock = FRAME_HOLD_STOCK;
 }
 
+/* Simon (2026-12-15): `coopgame <folder path>|<name>|<kind>|<style>` - a co-op entry (FRAME_COOP_STOCK) */
+static void msel_coop(const char *p)
+{
+    char path[FRAME_PATH_MAX], name[40];
+    unsigned i = 0, j = 0, kind = 0, style = 0;
+    int k;
+    while (*p && *p != '|' && i + 1 < sizeof path) path[i++] = *p++;
+    path[i] = 0;
+    if (*p != '|') return;
+    p++;
+    while (*p && *p != '|' && j + 1 < sizeof name) name[j++] = *p++;
+    name[j] = 0;
+    if (*p != '|' || !j) return;
+    p++;
+    while (*p >= '0' && *p <= '9') kind = kind * 10u + (unsigned)(*p++ - '0');
+    if (*p != '|') return;
+    p++;
+    while (*p >= '0' && *p <= '9') style = style * 10u + (unsigned)(*p++ - '0');
+    if (kind < 1u || kind > 5u || style > 3u) return;
+    for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
+    if (k >= N_OWN_CHALLENGE) return;
+    own_challenge[k].fn = msel_take;
+    own_challenge[k].by = 0;
+    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, name, sizeof name);
+    own_challenge[k].launch = 0;
+    str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
+    own_challenge[k].stock = FRAME_COOP_STOCK - (int)(kind * 4u + style);
+}
+
 static void prc_arm(void);              /* PAD-2004 round 2, below */
 static void msel_arm(void)
 {
@@ -40236,6 +40343,10 @@ static void msel_arm(void)
                              sizeof flist_helps[0].text);
                     flist_n_helps++;
                 }
+            } else if (str_starts(p, "coopgame ")) {        /* Simon (2026-12-15): a co-op entry */
+                msel_coop(p + 9);
+            } else if (str_starts(p, "coop_own hidden")) {  /* ... co-op's own entries off the start menu */
+                msel_coop_own_hidden = 1;
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
                 msel_hold(p + 5);
             } else if (str_starts(p, "left ") || str_starts(p, "right ") || str_starts(p, "action ")) {
@@ -41813,8 +41924,7 @@ static void ftq_after_arm(void)
     int k, n = 0;
     if (!ftq.armed) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && own_challenge[k].stock < 0 && own_challenge[k].stock != FRAME_HOLD_STOCK
-            && own_challenge[k].stock != FRAME_FREE_STOCK) {
+        if (own_challenge[k].fn && own_challenge[k].stock < 0 && !FRAME_SPECIAL(own_challenge[k].stock)) {
             ftq_entry_words(own_challenge[k].name, sizeof own_challenge[k].name, (unsigned)-own_challenge[k].stock,
                             frame_act_id() != 0);
             n++;

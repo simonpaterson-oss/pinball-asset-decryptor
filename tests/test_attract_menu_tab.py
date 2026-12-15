@@ -299,3 +299,53 @@ def test_the_dock_has_a_timer_to_drag_onto_an_entry():
     assert "TIMER_START = [10, 5, 1]" in pm and "setTimerOpen(keyOf(to))" in pm   # starts at 10, 5, 1 and opens
     assert "canClear" in pm and "Take the timer off" in pm               # an x takes it off
     assert "(n.times || []).length ? html`<${TimeChip}" in pm          # no empty chip on an entry with no timer
+
+
+# Simon (2026-12-15: "expose "coop play" fully for editing - please check that we can duplicate its current functions
+# and then edit them as needed")
+def test_coop_games_are_kept_and_go_on_the_card():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    t = P.clean([{"name": "co-op", "kind": "folder", "items": [
+        {"name": "co-op normal", "kind": "coop", "game": "coop", "coop_style": "normal"},
+        {"name": "teams", "kind": "coop", "game": "2v1", "coop_style": "nonsense"},
+        {"name": "x", "kind": "coop", "game": "nonsense"}]}])
+    assert [(n["game"], n["coop_style"]) for n in t[0]["items"]] == [("coop", "normal"), ("2v1", "ask"), ("coop", "ask")]
+    out = P.arrange("", t, opts={"coop_own": "off"}).splitlines()
+    assert "coopgame CO-OP|CO-OP NORMAL|1|1" in out and "coopgame CO-OP|TEAMS|3|0" in out
+    assert "coop_own hidden" in out
+    assert "coop_own hidden" not in P.arrange("", t).splitlines()          # co-op's own entries shown by default
+    loose = P.clean([{"name": "solo", "kind": "coop"}])
+    assert not any(ln.startswith("coopgame") for ln in P.arrange("", loose).splitlines())   # outside a folder: off
+
+
+def test_coop_as_it_is_today_is_made_of_folders_and_coop_games(monkeypatch):
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    from pinball_decryptor.plugins.stern import coop_play as CP
+    monkeypatch.setattr(CP, "load", lambda p: True)
+    monkeypatch.setattr(CP, "load_characters", lambda p: ["x"])
+    monkeypatch.setattr(CP, "load_grid", lambda p: CP.grid_bit("coop", "normal") | CP.grid_bit("coop", "enhanced")
+                        | CP.grid_bit("teams", "characters"))
+    t = P.coop_today("project")
+    assert [n["name"] for n in t] == ["CO-OP PLAY", "TEAM PLAY"]
+    assert [(n["game"], n["coop_style"]) for n in t[0]["items"]] == [("coop", "normal"), ("coop", "enhanced")]  # the grid's
+    assert [f["name"] for f in t[1]["items"]] == ["TEAMS 2 VS 2", "TEAMS 2 VS 1", "TEAMS 3 VS 1"]
+    assert t[1]["items"][0]["items"][0]["game"] == "2v2" and t[1]["items"][0]["phrases"] == ["4 PLAYERS, 2 PER TEAM"]
+    assert t[0]["items"][0]["phrases"] == ["THE GAME AS IT IS"]                # co-op's own words
+    monkeypatch.setattr(CP, "load_characters", lambda p: [])
+    assert [n["game"] for n in P.coop_today("project")[1]["items"]] == ["2v2", "2v1", "3v1"]   # no style step
+
+
+def test_the_runtime_starts_coop_from_a_coop_game():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert 'str_starts(p, "coopgame ")' in src and "msel_coop(p + 9)" in src
+    assert "frame_coop_begin();" in src.split("static void sty_menu_begin(void)")[1][:300]   # as the game begins
+    assert "fcoop.ms = pm_ms() | 1ul;" in src and "frame_coop_edge" not in src
+    assert "if (msel_coop_own_hidden) return 0;" in src                     # co-op's own entries off the menu only
+    assert "!team_menu_kinds(kinds) || !sty_grid_count(kind)" in src         # the operator's rows still rule
+
+
+def test_the_page_has_coop_games():
+    pm = _js("practice_map.js")
+    assert "function CoopPick" in pm and "pm-new-coop" in pm and "copyCoopToday" in pm
+    assert "Copy co-op as it is today" in pm and "Co-op's own entries" in pm
