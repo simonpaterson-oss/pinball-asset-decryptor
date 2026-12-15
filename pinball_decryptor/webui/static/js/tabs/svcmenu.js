@@ -399,7 +399,7 @@ export function FolderIcon() {
 
 let editEnded = 0;
 
-export function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
+export function MapName({ value, placeholder, max, editing, onEdit, onSave, tip }) {
   if (editing) {
     // Simon (2026-12-03: "When I try and edit this - I cant although I can retype?"): the box opens with the name as it
     // shows, to edit - not empty with the name greyed in; left as PAD's own name, it stays PAD's (no name of the owner's)
@@ -411,7 +411,7 @@ export function MapName({ value, placeholder, max, editing, onEdit, onSave }) {
       onSave=${(v) => { editEnded = Date.now(); onSave(v === placeholder && !value ? "" : v); onEdit(false); }} /></span>`;
   }
   // Simon (2026-12-02): "Click in the panels in all cases to let the user rename"
-  return html`<span class="mm-name" title=${`${value || placeholder}: click to rename`} onClick=${(e) => { e.stopPropagation(); onEdit(true); }}>
+  return html`<span class="mm-name" title=${tip || `${value || placeholder}: click to rename`} onClick=${(e) => { e.stopPropagation(); onEdit(true); }}>
     ${value || placeholder}</span>`;
 }
 
