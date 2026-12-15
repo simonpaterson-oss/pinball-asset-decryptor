@@ -82,19 +82,29 @@ function itemsOf(m, shown) {
     x.edit = x.owned || !x.defaults ? x : { ...x, phrases: x.defaults.slice(1), phrase_secs: [] };
     return x;
   };
-  for (const name of scr.own_game || []) own[name] = { ownKey: name, name: shown(name), kind: "own", ...(t[name] || {}) };
+  // Simon (2026-12-15: "These aren't done"): every box shows the help line the machine shows for it today - the game's
+  // own hint, or co-op's where its style step is on that entry (`defHelp`, by `defBy`) - until the owner writes one
+  const GAME_HINT_LINE = shown("USE FLIPPERS TO CHANGE / START TO SELECT");
+  const chooserOn = new Set(ownEntries(scr).filter((o) => o.items.some((k) => k.key && k.key.startsWith("style/"))).map((o) => o.name));
+  const helpDef = (x, def, by) => { x.defHelp = def; x.defBy = by; x.helpEdit = x.help ? x : { ...x, help: def }; return x; };
+  for (const name of scr.own_game || []) {
+    own[name] = helpDef({ ownKey: name, name: shown(name), kind: "own", ...(t[name] || {}) },
+      chooserOn.has(name) ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : GAME_HINT_LINE, chooserOn.has(name) ? "co-op" : "game");
+  }
   for (const e of scr.coop_entries || []) {
     if (e.hidden) continue;
     const s = st["coop/" + COOP_KIND[e.key]] || {};
-    own[e.name] = withEdit({ coopKey: e.key, name: e.name, kind: "own", help: hints[e.key] || "", phrases: s.phrases,
-      phrase_secs: s.phrase_secs, defaults: [e.name, "ACTION TO CHOOSE"] });
+    own[e.name] = helpDef(withEdit({ coopKey: e.key, name: e.name, kind: "own", help: hints[e.key] || "", phrases: s.phrases,
+      phrase_secs: s.phrase_secs, defaults: [e.name, "ACTION TO CHOOSE"] }), "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE", "co-op");
   }
   (function walk(list) {
     for (const n of list) {
       if (n.key) {
         const s = st[n.key] || {};
-        step[n.key] = withEdit({ stepKey: n.key, name: s.name || (n.words ? n.words[0] : n.name), ownerName: s.name, kind: "step", help: s.help || "",
-          phrases: s.phrases, phrase_secs: s.phrase_secs, defaults: n.words, caption: n.caption });
+        const chal = n.key.startsWith("chal/");
+        step[n.key] = helpDef(withEdit({ stepKey: n.key, name: s.name || (n.words ? n.words[0] : n.name), ownerName: s.name, kind: "step", help: s.help || "",
+          phrases: s.phrases, phrase_secs: s.phrase_secs, defaults: n.words, caption: n.caption }),
+          chal ? GAME_HINT_LINE : "USE FLIPPERS TO CHANGE / ACTION TO SELECT", chal ? "game" : "co-op");
       }
       walk(n.items || []);
     }
@@ -916,7 +926,7 @@ export function PracticeMap({ m }) {
   // lozenge below the folder which can be clicked in and the text edited ... a similar look and feel with alternate text
   // (but differentiate somehow because both might exist)"): the dock's two text items, dropped on a box
   const LOZ = { addhelp: "help", addalt: "alt" };
-  const hasLoz = (x, what) => (what === "help" ? !!x.help : (x.phrases || []).length > 0 || !!x.defaults || !!x.ownerName);
+  const hasLoz = (x, what) => (what === "help" ? !!(x.help || x.defHelp) : (x.phrases || []).length > 0 || !!x.defaults || !!x.ownerName);
   const lozWhy = (to, what) => {
     const word = what === "help" ? "help text" : "alternative text";
     if (to === "root" || to === "unused" || typeof to === "string") return `Drop it on a folder or an entry to give it ${word}.`;
@@ -1424,12 +1434,14 @@ export function PracticeMap({ m }) {
   const lozEls = (x, left, top, w) => lozOf(x).map((what, k) => {
     const key = keyOf(x), open = loz && loz.key === key && loz.what === what;
     const cyc = what === "alt" ? (cycleOf(x) || [[x.name, 2]]) : null;
-    const coopOwn = what === "alt" && x.defaults && !x.owned;   // co-op's own words, not changed yet
+    const helpDef = what === "help" && !x.help && x.defHelp;   // the game's or co-op's own help line, not changed yet
+    const coopOwn = (what === "alt" && x.defaults && !x.owned) || !!helpDef;   // their own words, not changed yet
     const text = what === "alt" ? (coopOwn ? "co-op's own: " : "") + cyc.map(([p, t]) => `${p} ${t}s`).join("  ·  ")
-      : x.help || "";
+      : helpDef ? `${x.defBy === "game" ? "game's" : "co-op's"} own: ${x.defHelp}` : x.help || "";
     return html`<div key=${"z" + what + key} class=${cx("pm-loz", "pm-loz-" + what, open && "on", coopOwn && "pm-loz-def")}
         style=${{ left: left + "px", top: top + k * LOZ_H + "px", width: w + "px" }}
-        title=${(coopOwn ? "Co-op's own words, as the machine shows them today. Click to change them: once changed, each phrase has its own time.\n" + text
+        title=${(helpDef ? "The help line the machine shows for it today. Click to write your own.\n" + text
+          : coopOwn ? "Co-op's own words, as the machine shows them today. Click to change them: once changed, each phrase has its own time.\n" + text
           : what === "alt" ? "Alternative text: the name line takes turns with these phrases, each for its own time, half a second blank between.\n" + text
           : "Help text, in small letters on the machine:\n" + text) + "\nClick to change it."}
         onClick=${(e) => { e.stopPropagation(); setLoz(open ? null : { key, what }); }}>
@@ -1457,7 +1469,7 @@ export function PracticeMap({ m }) {
         ? html`<${PhraseBox} sel=${x.edit || x} max=${x.kind === "mode" ? 39 : lim.name || 32} most=${sc.phrases_max || 2}
             swaps=${sc.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${sc.phrase_gap_ms || 500}
             onRename=${(v) => edits.rename(x, null, v)} onSave=${(list, secs) => edits.phrases(x, list, secs)} />`
-        : html`<${HelpLine} sel=${x} max=${x.stepKey || x.coopKey ? sc.hint_room || 42 : lim.help || 90} room=${sc.hint_room || 42}
+        : html`<${HelpLine} sel=${x.helpEdit || x} max=${x.stepKey || x.coopKey ? sc.hint_room || 42 : lim.help || 90} room=${sc.hint_room || 42}
             startOpen=${!x.help} onSave=${(v) => edits.help(x, null, v)} />`}
       <div class="row"><${Button} size="sm" onClick=${() => setLoz(null)}>Done<//></div>
     </div>`;
