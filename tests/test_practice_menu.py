@@ -361,3 +361,43 @@ def test_the_text_size_keeps_the_list_on_the_screen():
     src = _rt()
     assert 'str_starts(p, "list_text ")' in src and "static int flist_rows_fit(int help)" in src
     assert "if (rows > flist_rows_fit(1)) rows = flist_rows_fit(1);" in src
+
+
+def _coop(monkeypatch, chooser, mask, challenges=("King of the Monsters",)):
+    from pinball_decryptor.plugins.stern import coop_play as CP
+    monkeypatch.setattr(CP, "load", lambda _p: True)
+    monkeypatch.setattr(CP, "load_characters", lambda _p: ["x"] if chooser else [])
+    monkeypatch.setattr(CP, "load_grid", lambda _p: mask)
+    monkeypatch.setattr(PMn, "game_challenges", lambda _p: [c.upper() for c in challenges])
+
+
+def test_the_fixed_entries_branches_follow_co_ops_grid(monkeypatch):
+    """Simon (2026-12-15): the greyed, read-only branches under the start menu's fixed entries on the Attract menu map."""
+    from pinball_decryptor.plugins.stern import coop_play as CP
+    every = sum(CP.grid_bit(g, st) for g in CP.GRID_GROUPS for st in CP.STYLES_DEFAULT)
+    _coop(monkeypatch, True, every)
+    got = PMn.own_branches("p")
+    names = lambda nodes: [n["name"] for n in nodes]          # noqa: E731
+    assert names(got["STANDARD"]) == ["NORMAL", "CHARACTERS", "ENHANCED"]
+    assert names(got["CHALLENGE"]) == ["KING OF THE MONSTERS"]
+    assert names(got["CHALLENGE"][0]["items"]) == ["NORMAL", "CHARACTERS", "ENHANCED"]
+    assert names(got["CO-OP PLAY"]) == ["NORMAL", "CHARACTERS", "ENHANCED"]
+    assert names(got["TEAM PLAY"]) == ["TEAMS 2 VS 2", "TEAMS 2 VS 1", "TEAMS 3 VS 1"]
+    assert names(got["TEAM PLAY"][0]["items"]) == ["NORMAL", "CHARACTERS", "ENHANCED"]
+    assert "COMPETITION" not in got
+    assert all(n["tip"] for v in got.values() for n in v)
+
+
+def test_no_style_step_without_characters_or_with_one_style(monkeypatch):
+    from pinball_decryptor.plugins.stern import coop_play as CP
+    normal = sum(CP.grid_bit(g, "normal") for g in CP.GRID_GROUPS)
+    _coop(monkeypatch, True, normal)
+    got = PMn.own_branches("p")
+    assert set(got) == {"CHALLENGE", "TEAM PLAY"}               # one style each: no step; the team games still listed
+    assert "items" not in got["CHALLENGE"][0] and "items" not in got["TEAM PLAY"][0]
+    _coop(monkeypatch, False, normal, challenges=())
+    assert PMn.own_branches("p") == {}
+
+
+def test_the_screen_carries_the_branches():
+    assert PMn.screen(None)["own_branches"] == {}

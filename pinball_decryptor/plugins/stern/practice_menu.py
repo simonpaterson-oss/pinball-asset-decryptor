@@ -737,6 +737,75 @@ def coop_today(project):
     return _captioned(out)
 
 
+def game_challenges(project):
+    """The names of the game's own challenges (CHALLENGE's list on the start menu), from the project's port, in the
+    machine's capitals ([] when PAD has no port for the game)."""
+    try:
+        from . import coop_play as CP
+        from . import mode_project as MP
+        prof = CP.project_title(project) if project else None
+        if prof is None:
+            return []
+        return [" ".join(str(n).split()).upper() for n in MP._challenges(MP.read_port(MP.port_path(prof)))]
+    except Exception:                                   # noqa: BLE001 - no port: no list
+        return []
+
+
+#: the tooltips of the read-only branches (plain words, CLAUDE.md "Words the user reads")
+BRANCH_TIPS = {
+    "style": "Co-op's style step: the player picks how to play. Which styles show is set on Play options > Co-op & "
+             "Teams. The operator can narrow them in the service menu.",
+    "challenge": "One of the game's own challenges. Stern made it: PAD can't change it.",
+    "shape": "One of co-op's team games. Which ones show is set on Play options > Co-op & Teams.",
+}
+
+
+def own_branches(project, opts=None, entries=None):
+    """Simon (2026-12-15, the greyed entries on the Attract menu map: "expose all the menu even if it can't be edited"):
+    ``{entry name: [node]}`` - what each of the start menu's fixed entries opens on the machine, each node ``{name, tip,
+    caption, items?}``, read only. STANDARD: co-op's styles when its style step covers Standard; CHALLENGE: the game's
+    own challenges (with co-op's styles when its step covers challenges); CO-OP PLAY: its styles; TEAM PLAY: the three
+    team games, each with its styles. An entry that opens nothing is left out."""
+    styles, chooser = (lambda _g: []), False
+    try:
+        from . import coop_play as CP
+        if project and CP.load(project):
+            chooser = bool(CP.load_characters(project))
+            mask = CP.load_grid(project)
+            names = dict(zip(CP.STYLES_DEFAULT, [s[0] for s in CP.STYLES]))
+            styles = lambda g: [names[st] for st in CP.STYLES_DEFAULT if mask & CP.grid_bit(g, st)]   # noqa: E731
+    except Exception:                                   # noqa: BLE001 - co-op unreadable: no style steps
+        pass
+    leaf = lambda name, kind, cap: {"name": name, "tip": BRANCH_TIPS[kind], "caption": cap}   # noqa: E731
+    # a style step only where the player has more than one style to pick (co-op's characters on the card)
+    step = lambda g, cap: [leaf(s, "style", cap) for s in styles(g)] if chooser and len(styles(g)) > 1 else []   # noqa: E731
+    out = {}
+    if step("standard", "STANDARD"):
+        out["STANDARD"] = step("standard", "STANDARD")
+    ch = []
+    for name in game_challenges(project):
+        node = leaf(name, "challenge", "CHALLENGE")
+        if step("challenge", "CHALLENGE"):
+            node["items"] = step("challenge", name)
+        ch.append(node)
+    if ch:
+        out["CHALLENGE"] = ch
+    for e in entries if entries is not None else coop_entries(project, opts):
+        if e["hidden"] or not chooser:
+            continue
+        if e["key"] == "coop" and step("coop", "CO-OP"):
+            out[e["name"]] = step("coop", "CO-OP")
+        elif e["key"] == "teams" and styles("teams"):
+            shapes = []
+            for w in ("2 VS 2", "2 VS 1", "3 VS 1"):
+                node = leaf("TEAMS " + w, "shape", "TEAMS")
+                if step("teams", "TEAMS"):
+                    node["items"] = step("teams", w)
+                shapes.append(node)
+            out[e["name"]] = shapes
+    return out
+
+
 def _captioned(folders):
     """Co-op's folders lettered as co-op's own entries are: CO-OP or TEAMS big over the name."""
     for f in folders:
@@ -793,6 +862,7 @@ def screen(project=None, opts=None):
     if o["coop_own"] == "off":                       # hidden from the start menu: not drawn on it
         coop = []
     more.update(own_game=own_shown(o), own_hidden=list(o["own_hide"]))   # Simon (2026-12-15): the game's own entries
+    more["own_branches"] = own_branches(project, o, entries)       # what they open, drawn greyed on the map
     return dict(SPIKE2_SCREEN, own=own_shown(o) + coop, coop=coop, coop_entries=entries, **more, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),

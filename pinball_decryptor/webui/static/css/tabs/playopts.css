@@ -268,3 +268,8 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-coop-pick select { font-size: 10px; max-width: 92px; }
 .pm-board .pm-coop-pick + .mm-x { margin-left: 6px; }
 .pm-board .pm-chip.pm-chip-cap { border-color: #e8862a; color: #ffb066; }
+/* Simon (2026-12-15): what the start menu's fixed entries open, greyed and read only */
+.pm-board .pm-ro { opacity: .6; border-style: dashed; border-color: #8a8f98; background: var(--panel-2, #2a2d33); cursor: pointer; }
+.pm-board .pm-ro:hover { opacity: .85; }
+.pm-board .pm-ro .mm-name { font-style: italic; }
+.pm-board .mm-wire.pm-ro-wire { stroke-dasharray: 4 4; opacity: .6; }

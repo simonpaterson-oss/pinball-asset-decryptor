@@ -50,16 +50,32 @@ function madeKids(node, m) {
   if (node.kind === "modes") return (m.modes || []).filter((n) => !off.has(n)).map((n) => dress(n, "mode"));
   return null;
 }
+// Simon (2026-12-15): the start menu's fixed entries (the game's own and co-op's), each with what it opens on the
+// machine (practice_menu.own_branches): read-only nodes, drawn greyed on the map and stepped into on the screen. One set
+// of objects per screen reading, so the map and the screen point at the same ones
+const ownMade = new WeakMap();
+function ownEntries(scr) {
+  const was = ownMade.get(scr);
+  if (was) return was;
+  const br = scr.own_branches || {};
+  const ro = (n) => { const items = (n.items || []).map(ro); return { ...n, items, kind: items.length ? "rofolder" : "roentry", ro: true, style: "step" }; };
+  const out = (scr.own || []).map((name) => ({ name, kind: "own", items: (br[name] || []).map(ro), style: "step" }));
+  ownMade.set(scr, out);
+  return out;
+}
+// an entry of the start menu's own (or a branch of one) that opens something on the machine
+const roOpens = (n) => !!n && (n.kind === "own" || n.ro) && (n.items || []).length > 0;
+
 // the machine lists only what has something to start or show in it
 function listed(node, m) {
-  if (node.kind === "hold" || node.kind === "coop") return true;
+  if (node.kind === "hold" || node.kind === "coop" || node.ro) return true;
   const kids = filledKids(node, m);
   if (kids) return kids.length > 0;
   return (node.items || []).some((n) => listed(n, m));
 }
 // an entry with several lengths opens, on the machine, as a folder of them (pad_mode_runtime.c tim_lengths)
 const timedFolder = (n) => !!n && (n.kind === "hold" || n.kind === "mode") && (n.times || []).length > 1;
-const opensAt = (n) => !!n && (OPENS[n.kind] || timedFolder(n));
+const opensAt = (n) => !!n && (OPENS[n.kind] || timedFolder(n) || roOpens(n));
 function kidsOf(node, m) {
   if (timedFolder(node)) return node.times.map((t) => ({ name: minutesWords(t), kind: "time", len: true }));
   const k = filledKids(node, m);
@@ -127,7 +143,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const opts = m.options || { style: "step", top: "steps" };
   const asList = opts.style === "list";
   const backs = opts.style !== "step";
-  const own = (scr.own || []).map((n) => ({ name: n, kind: "own" }));
+  const own = ownEntries(scr);
   const [said, setSaid] = useState("");
   const [editing, setEditing] = useState(null);      // "name" | "help"
   // List with one PRACTICE entry: the folders sit in a folder of their own
@@ -183,7 +199,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const bothHeld = () => { setSaid(""); back(); };
   const start = () => {
     if (!cur) return;
-    setSaid(cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
+    setSaid(cur.ro ? `Starts ${cur.caption.toLowerCase()}: ${cur.name.toLowerCase()}. This part of the menu can't be changed here.`
+      : cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
       : cur.kind === "time" ? `Starts Flipper Techniques for ${cur.name.toLowerCase()}.`
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
       : cur.kind === "coop" ? `Starts ${((scr.coop_games || []).find(([k]) => k === cur.game) || [0, "a co-op game"])[1]}, ${
@@ -213,10 +230,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // Simon (2026-12-15: "COOP was implemented before Practice"): a folder at the top of the menu may have a big word of
   // its own over its name (pad_mode_runtime.c fcaption), else the menu's word
   const topFolder = !!cur && !cur.of && !cur.root && OPENS[cur.kind] && !nav.folders.length;
-  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord
+  const top = !cur ? "" : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord
     || (cur.kind === "own" ? said_(cur.name) : topFolder && cur.caption ? cur.caption : scr.group);
-  const second0 = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
-  const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
+  const second0 = !cur ? "" : cur.ro ? cur.name : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  const hintKind = !cur ? "" : opens && cur.kind !== "own" ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
   const wf = nav.folders.filter((f) => f && !f.root && OPENS[f.kind]);
   const wordHere = (k) => wordAt(k, wf, m);
@@ -225,7 +242,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const room = scr.hint_room || 42;
   const ownHelp = !inList && cur && !coopE && cur.kind !== "own" && cur.kind !== "back" && !cur.root && cur.help ? hintCut(cur.help, room) : "";
   const coopHints = (m.options || {}).coop_hints || {};
-  const hint = !cur ? "" : coopE ? (coopHints[coopE.key] || "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE") : ownHelp ? ownHelp : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
+  const hint = !cur ? "" : cur.ro ? (opens ? hints.open || "" : said_(GAME_HINT)) : coopE ? (coopHints[coopE.key] || "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE") : ownHelp ? ownHelp : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
     : wordHere("hint_" + hintKind)[0] || hints[hintKind] || "";
   // Simon (2026-12-15: "The preview window will also need to reflect the cycling"; "The gap of "nothing" between
   // phrases ... say 0.5 secs. The only timer we need is one for each phrase"): the name line shows the name and each
@@ -267,7 +284,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     tip: `${what}${fHere ? `, in ${fHere.name} and the folders in it` : ""}. Leave it empty for ${fHere ? "its parent's" : "PAD's own"}. The Helper text box below lists them all.` });
   const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "The entry's name." }
     : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
-  const zones = !shot || inList ? [] : [
+  // a read-only branch (practice_menu.own_branches): every line locked, its tooltip says where it is set
+  const zones = !shot || inList ? [] : cur && cur.ro ? [
+    { id: "title", top: 17, h: 13, locked: cur.tip || "" }, { id: "big", top: 36, h: 13, locked: cur.tip || "" },
+    { id: "sub", top: 49.5, h: 11.5, locked: cur.tip || "" }, { id: "hint", top: 65, h: 13, locked: cur.tip || "" },
+  ] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
       : topFolder ? { text: cur.caption || "", max: 16, save: (v) => edits.caption(cur, v),
@@ -463,6 +484,7 @@ export function StyleBar({ m }) {
 const MAP = { rootW: 190, fX: 300, fW: 230, sW: 210, tW: 240, tileH: 30, row: 38, groupGap: 30, pageH: 36 };
 const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
+const RO_COLOUR = "#8a8f98";                          // the greyed branches (what the start menu's fixed entries open)
 const POOL_COLOUR = "#e05555";
 const OFF_COLOUR = "#7a7f88";
 const FOLDER_CHROME = 200, TILE_CHROME = 170;     // a folder box: icon, count, ×, and its style chip
@@ -671,6 +693,7 @@ export function PracticeMap({ m }) {
   const [flash, setFlash] = useState(null);
   const [warning, setWarning] = useState(null);
   const [nav, setNav] = useState({ folders: [], i: 0 });
+  const [roPick, setRoPick] = useState(null);         // a greyed branch the screen shows
   // Simon (2026-12-14: "removing to make it dormant - invisible to the user. As with the service menu"): the Not used
   // list - folders and entries kept off the card, to put back
   const [unused, setUnused] = useState(() => copy(m.unused || []));
@@ -909,14 +932,19 @@ export function PracticeMap({ m }) {
   const scr = m.screen || {};
   const words = (m.options || {}).words || {};
   const group = scr.group || "PRACTICE";
-  const deepest = Math.max(1, ...folders.map(depthOf));
+  // Simon (2026-12-15): what the start menu's fixed entries open, greyed and read only (practice_menu.own_branches)
+  const ownObjs = ownEntries(scr);
+  const roFolders = [];                                 // [depth, node]: a branch that opens more, at its depth
+  (function walk(list, d) { for (const n of list) if (n.items.length) { roFolders.push([d, n]); walk(n.items, d + 1); } })(ownObjs.flatMap((o) => o.items), 1);
+  const deepest = Math.max(1, ...folders.map(depthOf), ...roFolders.map(([d]) => d));
   const gtx = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
   const colW = [0, Math.max(widest([group], MAP.sW, 200),
     widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, MAP.fX];
   for (let d = 1; d <= deepest; d++) {
     // (Flipper Techniques' box also holds its timer chip)
     colW[d + 1] = Math.max(widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME),
-      widest(folders.filter((f) => depthOf(f) === d && f.kind === "flipper").map((f) => f.name), MAP.sW, FOLDER_CHROME + 90));
+      widest(folders.filter((f) => depthOf(f) === d && f.kind === "flipper").map((f) => f.name), MAP.sW, FOLDER_CHROME + 90),
+      widest(roFolders.filter(([dd]) => dd === d).map(([, n]) => n.name), MAP.sW, FOLDER_CHROME));
     colX[d + 1] = colX[d] + colW[d] + COL_GAP;
   }
   const colOf = (n) => depthOf(n) + 1;
@@ -925,7 +953,24 @@ export function PracticeMap({ m }) {
   let y = 0;
   // Simon (2026-12-14: "Why are we not showing the built in ones?"): the game's own entries are boxes beside the
   // start menu, in the same column as PRACTICE, locked
-  const ownNodes = own.map((n) => { const q = { own: n, y }; y += MAP.pageH + 10; return q; });
+  // ... each with what it opens beside it, greyed: its branches in the folder columns, their entries in the last
+  const roNodes = [], roTiles = [];
+  const putRo = (list, parent, d, path, root) => list.forEach((n, k) => {
+    const p = [...path, k], key = root.name + "/" + p.join("/");
+    if (n.items.length) {
+      const top = y;
+      putRo(n.items, n, d + 1, p, root);
+      roNodes.push({ node: n, d, parent, path: p, root, key, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2 });
+    } else { roTiles.push({ node: n, parent, path: p, root, key, y }); y += MAP.row; }
+  });
+  const ownNodes = ownObjs.map((o) => {
+    if (!o.items.length) { const q = { own: o.name, obj: o, y }; y += MAP.pageH + 10; return q; }
+    const top = y;
+    putRo(o.items, o, 1, [], o);
+    const q = { own: o.name, obj: o, y: Math.max(top, top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2) };
+    y += 10;
+    return q;
+  });
   if (own.length) y += MAP.groupGap;
   const pracTop = y;
   const putList = (list, parent, colour) => {
@@ -948,7 +993,7 @@ export function PracticeMap({ m }) {
   const pracY = Math.min(pracTop + (y - pracTop - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, pracTop + 140);
   const H = Math.max(y, 90);
   // each entry's box as wide as the longest name in the column needs (as on the Service menu map)
-  const tW = widest(tiles.map((t) => (t.gen ? t.gen.name : t.node.name)), MAP.tW, TILE_CHROME);
+  const tW = widest([...tiles.map((t) => (t.gen ? t.gen.name : t.node.name)), ...roTiles.map((t) => t.node.name)], MAP.tW, TILE_CHROME);
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
   const rootY = Math.max(0, ((ownNodes.length ? ownNodes[0].y : pracY) + pracY + MAP.pageH) / 2 - 40);   // between its entries
@@ -959,13 +1004,19 @@ export function PracticeMap({ m }) {
   lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
   for (const q of ownNodes) lines.push({ key: "wown" + q.own, from: [MAP.rootW, rootY + 40], x: colX[1], y: q.y + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
   for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[colOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
+  // the greyed branches' lines, from the entry (or branch) they hang from
+  const ownAt = new Map(ownNodes.map((q) => [q.obj, q])), roAt = new Map(roNodes.map((q) => [q.node, q]));
+  const roFrom = (par) => (par.kind === "own" ? [colX[1] + colW[1], ownAt.get(par).y + MAP.pageH / 2]
+    : [colX[roAt.get(par).d + 1] + colW[roAt.get(par).d + 1], roAt.get(par).y + MAP.pageH / 2]);
+  for (const q of roNodes) lines.push({ key: "rn" + q.key, from: roFrom(q.parent), x: colX[q.d + 1], y: q.y + MAP.pageH / 2, c: RO_COLOUR, node: null, parent: "ro", ro: true });
+  for (const t of roTiles) lines.push({ key: "rt" + t.key, from: roFrom(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: RO_COLOUR, node: null, parent: "ro", ro: true });
   for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent && t.parent !== "start" ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
   // the hovered box's line and the lines up to the start menu, and for a folder the lines to all it holds
   const hotLines = new Set();
   if (hot && !drag) {
     const up = (n) => { for (let p = n; p; p = (find(tree, p) || {}).parent) hotLines.add("w" + fullOf(p)); };
     if (hot === "root") lines.forEach((l) => hotLines.add(l.key));
-    else if (hot === "prac") lines.forEach((l) => { if (l.parent !== "start" || l.key === "wprac") hotLines.add(l.key); });
+    else if (hot === "prac") lines.forEach((l) => { if ((l.parent !== "start" && !l.ro) || l.key === "wprac") hotLines.add(l.key); });
     else {
       const h = hot.node;
       const line = lines.find((l) => l.node === h);
@@ -981,7 +1032,7 @@ export function PracticeMap({ m }) {
   });
   const wire = (l, more) => {
     const [x1, y1] = l.from; const mx = (x1 + l.x) / 2;
-    return html`<path key=${(more ? "h" : "") + l.key} class=${cx("mm-wire", flash && l.node === flash && "lit", more)} stroke=${l.c} style=${{ color: l.c }}
+    return html`<path key=${(more ? "h" : "") + l.key} class=${cx("mm-wire", flash && l.node === flash && "lit", l.ro && "pm-ro-wire", more)} stroke=${l.c} style=${{ color: l.c }}
       d=${`M${x1},${y1} C${mx},${y1} ${mx},${l.y} ${l.x},${l.y}`} />`;
   };
 
@@ -991,7 +1042,18 @@ export function PracticeMap({ m }) {
   function setSel(x) { selKey.current = x ? keyOf(x) : ""; setSelNow(x); }
   function pickIn(t, n) { selKey.current = fullName(t, pathOf(t, n) || []); setSelNow(n); }   // a box of a new layout
   const isSel = (x) => !!selKey.current && selKey.current === keyOf(x);
-  const onShow = (cur) => { if (cur && (cur.of ? find(tree, cur.of) : find(tree, cur))) setSel(cur); };
+  const onShow = (cur) => { setRoPick(cur && cur.ro ? cur : null); if (cur && !cur.ro && (cur.of ? find(tree, cur.of) : find(tree, cur))) setSel(cur); };
+  // a greyed branch clicked: the screen steps into its entry (a branch that opens more: opened)
+  const roShow = (q) => {
+    const fs = [q.root];
+    let list = q.root.items;
+    for (const k of q.path.slice(0, -1)) { fs.push(list[k]); list = list[k].items; }
+    const last = q.path[q.path.length - 1];
+    setSel(null);
+    setNav(list[last].items.length ? { folders: [...fs, list[last]], i: 0 } : { folders: fs, i: last });
+    setRoPick(list[last]);
+    jumpTo(".pm-hero");
+  };
   useEffect(() => {                                   // after a change: the same box in the new layout
     const was = selKey.current;
     if (!was) return;
@@ -1234,8 +1296,9 @@ export function PracticeMap({ m }) {
             if (ce) {
               return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own pm-coop" draggable=${edit !== "coop:" + ce.key}
                   style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
-                  title=${"A co-op entry: co-op is on for this card, and its styles cycle on the machine. Its place is co-op's own. Click the name to rename it; drag it to Not used to hide it. It is set up on Play options > Co-op & Teams."}
-                  onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}
+                  title=${"A co-op entry: co-op is on for this card. Co-op is a part of PAD: set it up on Play options > Co-op & Teams. Click the name to rename it. Drag it to Not used to hide it."
+                    + (q.obj.items.length ? "\nThe greyed boxes beside it show what it opens on the machine. They can't be changed here." : "")}
+                  onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                   ...${grab({ kind: "coop", key: ce.key })}>
                 <${Icon} name="coop" />
                 <${MapName} value=${ce.name} placeholder=${ce.pad} max=${24} editing=${edit === "coop:" + ce.key}
@@ -1251,13 +1314,25 @@ export function PracticeMap({ m }) {
                 draggable=${game}
                 title=${(scr.coop || []).includes(q.own)
                   ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
-                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Drag it onto another of the game's entries to move it, or to Not used to hide it. Its words can be changed on the screen below.`}
-                onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}
+                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Drag it onto another of the game's entries to move it, or to Not used to hide it. Its words can be changed on the screen below.`
+                    + (q.obj.items.length ? "\nThe greyed boxes beside it show what it opens on the machine. They can't be changed here." : "")}
+                onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                 ...${game ? grab({ kind: "gown", name: q.own }) : {}} ...${game ? ownTarget(q.own) : {}}>
               ${game ? html`<span class="mm-grip" aria-hidden="true">⠿</span>` : html`<${Icon} name="lock" />`}<span class="mm-name">${gtx(q.own)}</span>
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
             </div>`;
           })}
+          ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", roPick === q.node && "pm-picked")}
+              style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": RO_COLOUR }}
+              title=${q.node.tip} onClick=${() => roShow(q)}>
+            <${Icon} name="lock" /><span class="mm-name">${q.node.name}</span>
+            <span class="small mm-count">${q.node.items.length}</span>
+          </div>`)}
+          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile fixed pm-ro", roPick === t.node && "pm-picked")}
+              style=${{ left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": RO_COLOUR }}
+              title=${t.node.tip} onClick=${() => roShow(t)}>
+            <${Icon} name="lock" /><span class="mm-name">${t.node.name}</span>
+          </div>`)}
           ${nodes.map((q) => {
             const n = q.node, d = depthOf(n), col = colOf(n), bad = problems[fullOf(n)];
             const count = kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length;
