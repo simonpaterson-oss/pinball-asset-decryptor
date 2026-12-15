@@ -295,3 +295,5 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-ro.pm-ed { opacity: 1; border-style: solid; }
 .pm-board .pm-ro.pm-ed .mm-name { font-style: normal; }
 .pm-board .pm-ro.pm-ed .icon { opacity: .55; }
+/* Simon (2026-12-15): the dock's BACK item */
+.pm-new-back { border: 1px dashed #c9c04a; color: #e6df8a; }

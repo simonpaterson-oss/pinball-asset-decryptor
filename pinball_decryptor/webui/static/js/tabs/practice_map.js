@@ -839,7 +839,7 @@ export function PracticeMap({ m }) {
   // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
   const whyNot = (to, how) => {
     if (!drag) return "";
-    if (drag.kind === "timer" || LOZ[drag.kind]) return dragWhy(to);
+    if (DOCK(drag.kind)) return dragWhy(to);
     // Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own entries move among themselves, go to Not
     // used and come back; one always stays
     if (drag.kind === "gown") return to === "unused" ? ((scr.own_game || []).length <= 1 ? "One of the game's own entries must stay on the menu." : "")
@@ -906,17 +906,35 @@ export function PracticeMap({ m }) {
   // a box that takes the dock's text items: its ring while one is dragged
   const lozRing = (it) => (!drag || !LOZ[drag.kind] ? "" : over && over.to && keyOf(over.to) === keyOf(it) ? (over.bad ? "deny-over" : "over") : dragWhy(it) ? "full" : "can");
   const STEP_TIP = "\nIts place is fixed. Its words can be changed: click its ⟳ tag, or drag Help text or Alternative text onto it.";
-  const dragWhy = (to) => (drag.kind === "timer" ? timerWhy(to) : LOZ[drag.kind] ? lozWhy(to, LOZ[drag.kind]) : "");
-  const dragPut = (to) => (drag.kind === "timer" ? putTimer(to) : putLoz(to, LOZ[drag.kind]));
+  // Simon (2026-12-15: "add the BACK button as a dock item"): dropped on a folder (or on PRACTICE itself) that level ends
+  // with a BACK step - the folder's style Step through with BACK (pad_mode_runtime.c frame_backs)
+  const backWhy = (to) => {
+    const menu = (m.options || {}).style || "step";
+    const has = (st, name) => `${name} already ends with BACK (its style is ${st === "list" ? "List: a BACK row" : "Step+BACK"}).`;
+    if (to === "root") return menu === "step" ? "" : has(menu, group);
+    if (!to || typeof to === "string" || !OPENS[to.kind] || to.of || to.ro || to.ownKey || to.coopKey || to.stepKey)
+      return `BACK goes on a folder. Drop it on a folder, or on ${group}.`;
+    const st = to.style || menu;
+    return st === "step" ? "" : has(st, to.name);
+  };
+  const putBack = (to) => {
+    const why = backWhy(to);
+    if (why) { warn(to === "root" ? "root" : typeof to === "string" ? to : keyOf(to), why); return; }
+    if (to === "root") call("attractmenu.set_practice_options", { style: "back" });
+    else edit2(to, (_t, x) => { x.style = "back"; return x; });
+  };
+  const DOCK = (k) => k === "timer" || k === "addback" || !!LOZ[k];   // the dock's items dropped on a box
+  const dragWhy = (to) => (drag.kind === "timer" ? timerWhy(to) : drag.kind === "addback" ? backWhy(to) : LOZ[drag.kind] ? lozWhy(to, LOZ[drag.kind]) : "");
+  const dragPut = (to) => (drag.kind === "timer" ? putTimer(to) : drag.kind === "addback" ? putBack(to) : putLoz(to, LOZ[drag.kind]));
   // a game mode's box takes only the Timer and the text items (it can't be moved)
   const timerTarget = (g) => ({
     onDragOver: (e) => {
-      if (!drag || !(drag.kind === "timer" || LOZ[drag.kind])) return;
+      if (!drag || !DOCK(drag.kind)) return;
       e.preventDefault(); e.stopPropagation();
       const bad = !!dragWhy(g);
       if (!over || over.to !== g || over.bad !== bad) setOver({ to: g, how: "inside", bad });
     },
-    onDrop: (e) => { if (!drag || !(drag.kind === "timer" || LOZ[drag.kind])) return; e.preventDefault(); e.stopPropagation(); dragPut(g); setDrag(null); setOver(null); },
+    onDrop: (e) => { if (!drag || !DOCK(drag.kind)) return; e.preventDefault(); e.stopPropagation(); dragPut(g); setDrag(null); setOver(null); },
   });
   // Simon (2026-12-15): the game's own entries in a new order: `name` put before or after `at` (null: at the end),
   // shown again if it was hidden
@@ -974,7 +992,7 @@ export function PracticeMap({ m }) {
   const edit2 = (node, fn) => { const next = copy(tree); const n = node ? atPath(next, pathOf(tree, node)) : null; const out = fn(next, n); commit(next, out); return out; };
   const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
   const drop = (to, how) => {
-    if (drag.kind === "timer" || LOZ[drag.kind]) { dragPut(to); return; }
+    if (DOCK(drag.kind)) { dragPut(to); return; }
     const why = whyNot(to, how);
     if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
     if (to === "unused") return toUnused();
@@ -1275,8 +1293,8 @@ export function PracticeMap({ m }) {
     const at = to === "root" ? "root" : fullOf(to);
     if (warning && warning.at === at && Date.now() - warning.n < 1400) return "deny";
     if (!drag) return "";
-    if ((drag.kind === "timer" || LOZ[drag.kind]) && over && over.to === to) return over.bad ? "deny-over" : "over";
-    if (LOZ[drag.kind]) return dragWhy(to) ? "full" : "can";
+    if (DOCK(drag.kind) && over && over.to === to) return over.bad ? "deny-over" : "over";
+    if (LOZ[drag.kind] || drag.kind === "addback") return dragWhy(to) ? "full" : "can";
     if (over && over.to === to) return over.bad ? "deny-over" : over.how === "before" ? "over-before" : over.how === "after" ? "over-after" : "over";
     return !whyNot(to, "inside") || (to !== "root" && !whyNot(to, "before")) ? "can" : "full";
   };
@@ -1321,10 +1339,13 @@ export function PracticeMap({ m }) {
       const t = q ? null : tiles.find((tt) => tt.node === to || tt.gen === to);
       if (!q && !t) return null;
       x = q ? colX[colOf(to)] : tileX;
-      y = (q ? q.y : t.y) + (over.how === "after" && drag.kind !== "timer" && !LOZ[drag.kind] ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
+      y = (q ? q.y : t.y) + (over.how === "after" && !DOCK(drag.kind) ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
       name = to.name;
     }
     const why = over.bad ? whyNot(to, over.how) : "";
+    if (drag.kind === "addback" && !why) {
+      return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>↩ ${name || group} ends with a BACK step</div>`;
+    }
     if (LOZ[drag.kind] && !why) {
       return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>${drag.kind === "addhelp" ? "? Give " + name + " help text" : "⟳ Give " + name + " alternative text"}</div>`;
     }
@@ -1635,6 +1656,15 @@ export function PracticeMap({ m }) {
               ⏱ Timer
             </div>
             <p class="small muted">Drag onto an entry or a game mode. It starts at 10, 5 and 1 minutes: type your own lengths in the box that opens.</p>
+          </div>
+          <div class="mm-pool">
+            <div class="mm-pool-hd"><b>Back</b></div>
+            <div class=${cx("mm-node mm-new pm-new-back", drag && drag.kind === "addback" && "dragging")} draggable=${true}
+                title=${`Drag onto a folder, or onto ${group}. That level then ends with a BACK step: Action on it goes up one level.`}
+                ...${grab({ kind: "addback" })}>
+              ↩ Add BACK
+            </div>
+            <p class="small muted">Drag onto a folder. Its style becomes Step+BACK: change or remove it with the folder's style box.</p>
           </div>
           <div class="mm-pool">
             <div class="mm-pool-hd"><b>Text</b></div>
