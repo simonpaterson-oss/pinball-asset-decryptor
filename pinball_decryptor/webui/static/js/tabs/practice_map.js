@@ -1919,11 +1919,7 @@ export function PracticeMap({ m }) {
             </div>
             ${coopOn ? html`<div class="pm-coop-row">
               <${Button} size="sm" disabled=${!(scr.coop_today || []).length} onClick=${copyCoopToday}
-                title="Add folders that offer co-op's games as co-op's own entries do now. Change anything afterwards.">Copy co-op<//>
-              <select class="mm-val" value=${scr.coop_own || "shown"} title=${"Show or hide co-op's own entries. Hidden, only your co-op games show; they still play."}
-                onChange=${(e) => setOpts({ coop_own: e.currentTarget.value })}>
-                <option value="shown">Co-op's own: shown</option><option value="off">Co-op's own: hidden</option>
-              </select></div>` : null}
+                title="Adds a fresh set of folders with co-op's games in them. Change anything in them afterwards.">+ Co-op's games<//></div>` : null}
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
               title="Drop anything here to leave it off the card. Drag it back onto the map to use it again.">

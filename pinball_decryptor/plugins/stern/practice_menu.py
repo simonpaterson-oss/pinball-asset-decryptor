@@ -287,8 +287,28 @@ def load(project):
     except Exception:                                   # noqa: BLE001 - an unreadable sidecar: the plain menu
         return None
     if isinstance(raw, dict) and isinstance(raw.get("tree"), list):
-        return clean(raw["tree"])
+        # Simon (2026-12-15): co-op's games are the map's own folders (coop_due), first in the layout
+        return clean((coop_today(project, raw) if coop_due(project, raw) else []) + list(raw["tree"]))
     return None
+
+
+def shown_tree(project):
+    """The layout the map shows: the project's (:func:`load`), else the plain menu - with co-op's games as folders
+    first while co-op's own entries still stand (:func:`coop_due`)."""
+    tree = load(project)
+    if tree is not None:
+        return tree
+    raw = _raw(project)
+    return clean((coop_today(project, raw) if coop_due(project, raw) else []) + list(PLAIN))
+
+
+def _raw(project):
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001 - an unreadable sidecar: none
+        return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def clean_options(raw):
@@ -403,9 +423,13 @@ def options(project):
         return clean_options(None)
     from ...core import staged_changes
     try:
-        return clean_options(staged_changes.load(project).get(STAGED_KEY))
+        raw = staged_changes.load(project).get(STAGED_KEY)
     except Exception:                                   # noqa: BLE001 - an unreadable sidecar: the defaults
         return clean_options(None)
+    o = clean_options(raw)
+    if coop_due(project, raw):                          # Simon (2026-12-15): co-op's games are the map's folders
+        o["coop_own"] = "off"
+    return o
 
 
 def load_unused(project):
@@ -422,17 +446,23 @@ def load_unused(project):
     return clean(raw.get("unused")) if isinstance(raw, dict) and isinstance(raw.get("unused"), list) else []
 
 
-def save(project, tree, unused=None):
+def save(project, tree, unused=None, from_map=False):
     """Keep *tree* as the project's layout (None: back to the plain menu, the style and settings with it) and, when
-    given, *unused* as its Not used list; the layout kept."""
+    given, *unused* as its Not used list; the layout kept. Simon (2026-12-15): while co-op's own entries still stand
+    (:func:`coop_due`) they go in as the layout's folders and co-op's own entries off - *from_map*: *tree* is the map's,
+    which already showed them (what the owner did with them is kept)."""
     from ...core import staged_changes
     data = staged_changes.load(project)
     if tree is None:
         data.pop(STAGED_KEY, None)
     else:
-        tree = clean(tree)
         old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
+        due = coop_due(project, old)
+        tree = clean(((coop_today(project, old) if due and not from_map and not has_coop_games(tree) else [])
+                      + list(tree or [])))
         data[STAGED_KEY] = dict(clean_options(old), tree=tree)
+        if due:
+            data[STAGED_KEY]["coop_own"] = "off"
         keep = clean(unused) if unused is not None else clean(old.get("unused")) if isinstance(old.get("unused"), list) else []
         if keep:
             data[STAGED_KEY]["unused"] = keep
@@ -449,7 +479,11 @@ def save_options(project, **changes):
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
                                                                                  "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide",
                                                                                  "style_order", "shape_order")}))
+    due = coop_due(project, old) and "coop_own" not in changes
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
+    if due:                                             # Simon (2026-12-15): co-op's games become the map's folders
+        tree = clean(coop_today(project, old) + tree)
+        opts["coop_own"] = "off"
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
         data[STAGED_KEY]["unused"] = clean(old["unused"])
@@ -788,10 +822,12 @@ def coop_step_words(key, team="YOUR TEAM"):
     return ["", "ACTION TO CHOOSE"]                      # co-op's entry: its own name, then this
 
 
-def coop_today(project):
+def coop_today(project, opts=None):
     """Simon (2026-12-15: "please check that we can duplicate its current functions and then edit them as needed"):
     co-op's start menu entries as this card has them, made of practice menu folders and co-op entries - each game and
-    style the grid gives on its own entry, with co-op's own words as its phrases ([] without co-op)."""
+    style the grid gives on its own entry, with co-op's own words as its phrases ([] without co-op). Simon (2026-12-15:
+    "DO NOT treat coop entries any differently at all"): *opts* - the names, help, phrases and order the owner gave
+    co-op's own screens carry onto the folders and entries."""
     try:
         from . import coop_play as CP
         if not project or not CP.load(project):
@@ -800,28 +836,63 @@ def coop_today(project):
         mask = CP.load_grid(project)
     except Exception:                                   # noqa: BLE001 - co-op unreadable: nothing to copy
         return []
-    styles = lambda group: [st for st in CP.STYLES_DEFAULT if mask & CP.grid_bit(group, st)]   # noqa: E731
-    shapes = (("2v2", "2 VS 2"), ("2v1", "2 VS 1"), ("3v1", "3 VS 1"))
+    o = clean_options(opts)
+    order = o["style_order"]
+    styles = lambda group: [st for st in (order.get(group) or CP.STYLES_DEFAULT) if mask & CP.grid_bit(group, st)]   # noqa: E731
+    word = {"2v2": "2 VS 2", "2v1": "2 VS 1", "3v1": "3 VS 1"}
+    shapes = [(g, word[g]) for g in (o["shape_order"] or ORDER_SHAPES)]
+    named = lambda key, pad: o["coop_names"].get(key, pad)   # noqa: E731
+
+    def worded(node, key, help_key=None):
+        """*node* with the owner's words for co-op's step *key* (its name, help and phrases), else co-op's own."""
+        t = o["step_text"].get(key) or {}
+        if t.get("name"):
+            node["name"] = t["name"]
+        if t.get("phrases"):
+            node["phrases"], node["phrase_secs"] = list(t["phrases"]), list(t["phrase_secs"])
+        hl = t.get("help") or (o["coop_hints"].get(help_key) if help_key else "")
+        if hl:
+            node["help"] = hl
+        return node
+
     out = []
     if not chooser:                                     # no characters: one entry a game, no style step
         if styles("coop"):
-            out.append(_n("CO-OP PLAY", "folder", [_coop_entry("CO-OP PLAY", "coop", "ask")]))
+            out.append(_n(named("coop", "CO-OP PLAY"), "folder",
+                          [worded(_coop_entry(named("coop", "CO-OP PLAY"), "coop", "ask"), "coop/1", "coop")]))
         if styles("teams"):
-            out.append(_n("TEAM PLAY", "folder", [_coop_entry("TEAM PLAY " + w, g, "ask", [COOP_SHAPE_WORDS[g]])
-                                                  for g, w in shapes]))
+            out.append(_n(named("teams", "TEAM PLAY"), "folder",
+                          [worded(_coop_entry(named(g, "TEAM PLAY " + w), g, "ask", [COOP_SHAPE_WORDS[g]]),
+                                  "coop/%d" % COOP_ENTRY_KIND[g], g) for g, w in shapes]))
         return _captioned(out)
     if styles("coop"):
-        out.append(_n("CO-OP PLAY", "folder", [_coop_entry("CO-OP " + st.upper(), "coop", st, [COOP_STYLE_WORDS[st]])
-                                               for st in styles("coop")]))
+        out.append(worded(_n(named("coop", "CO-OP PLAY"), "folder",
+                             [worded(_coop_entry("CO-OP " + st.upper(), "coop", st, [COOP_STYLE_WORDS[st]]),
+                                     "style/CO-OP/" + st.upper()) for st in styles("coop")]), "coop/1", "coop"))
     if styles("teams"):
         teams = []
         for g, w in shapes:
-            folder = _n("TEAMS " + w, "folder", [_coop_entry(w + " " + st.upper(), g, st, [COOP_STYLE_WORDS[st]])
-                                                 for st in styles("teams")])
+            folder = _n("TEAMS " + w, "folder", [worded(_coop_entry(w + " " + st.upper(), g, st, [COOP_STYLE_WORDS[st]]),
+                                                        "style/%s/%s" % (w, st.upper())) for st in styles("teams")])
             folder["phrases"], folder["phrase_secs"] = [COOP_SHAPE_WORDS[g]], [2, 2]
-            teams.append(folder)
-        out.append(_n("TEAM PLAY", "folder", teams))
+            teams.append(worded(folder, "shape/" + w))
+        out.append(worded(_n(named("teams", "TEAM PLAY"), "folder", teams), "coop/%d" % COOP_ENTRY_KIND["teams"],
+                          "teams"))
     return _captioned(out)
+
+
+def coop_due(project, raw):
+    """Simon (2026-12-15: "DO NOT treat coop entries any differently at all ... ANYTHING that can be changed in the menu
+    must be exposed and be adjustable with our new system"): whether co-op's own start menu entries still stand and
+    become the map's own folders now - co-op is on the card, its own entries are not switched off (``coop_own``) and
+    the layout *raw* (the sidecar's record) holds no co-op game yet. Once the layout is kept they are the map's, with
+    co-op's own entries off; co-op itself (its games, styles and the operator's rows) runs as before."""
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("coop_own") == "off":
+        return False
+    if isinstance(raw.get("tree"), list) and has_coop_games(raw["tree"]):
+        return False
+    return bool(coop_today(project, raw))
 
 
 def game_challenge_indexes(project):

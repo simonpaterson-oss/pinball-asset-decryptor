@@ -18426,6 +18426,17 @@ static const char *fcaption_of(const char *folder)
         if (str_eq(fcaps[k].folder, folder)) return fcaps[k].word;
     return 0;
 }
+/* Simon (2026-12-15: "DO NOT treat coop entries any differently at all"): inside a top folder with its own big word,
+ * every step (its folders and entries) is lettered with that word too - co-op's TEAM PLAY folder reads TEAMS on its team
+ * games as co-op's own step did. `path` is the open folder's path; 0 when the top folder has no word of its own */
+static const char *fcaption_inside(const char *path)
+{
+    char top[40];
+    unsigned l = 0;
+    while (path[l] && path[l] != '/' && l + 1 < sizeof top) { top[l] = path[l]; l++; }
+    top[l] = 0;
+    return l ? fcaption_of(top) : 0;
+}
 /* the co-op entry the menu showed last, and when (a game beginning just after was begun on it: frame_coop_begin) */
 static struct { unsigned kind, style; unsigned long ms; } fcoop;
 #define FRAME_COOP_START_MS 2000ul
@@ -19247,6 +19258,24 @@ static void own_menu_arrange(unsigned long sp, unsigned *list, unsigned *count, 
         out[0], m > 1 ? " first" : "", gone ? ", the rest hidden" : "");
 }
 
+/* Simon (2026-12-15: "DO NOT treat coop entries any differently at all"): co-op's games are the map's own folders and
+ * entries (`coopgame`, co-op's own entries off). A co-op entry is on the menu only where co-op's own entry would offer
+ * it now - the card's co-op is on (team_menu_kinds), the operator's grid and rows give its game a style, and its style
+ * is one they allow (sty_grid_style) - so the operator's rows rule the menu as they ruled co-op's own */
+static unsigned team_menu_kinds(unsigned *);
+static unsigned sty_grid_count(unsigned);
+static int sty_grid_style(unsigned, unsigned);
+static int frame_coop_offered(int stock)
+{
+    unsigned kinds[8], n, i, kind = (unsigned)(FRAME_COOP_STOCK - stock) / 4u, style = (unsigned)(FRAME_COOP_STOCK - stock) % 4u;
+    int team = kind == 3u || kind == 4u || kind == 5u;
+    n = team_menu_kinds(kinds);
+    for (i = 0; i < n; i++)
+        if (kinds[i] == kind || kind == 2u || (team && kinds[i] == 9u)) break;   /* 9: TEAM_TEAMS, TEAMS' one entry */
+    if (i >= n || !sty_grid_count(kind)) return 0;
+    return !style || sty_grid_style(kind, style) == (int)style;
+}
+
 static void challenge_menu_frame(pm_reg *r)
 {
     unsigned char *sp = FULL_SP(r);
@@ -19290,7 +19319,8 @@ static void challenge_menu_frame(pm_reg *r)
     cursor = (unsigned)r[creg];
     for (k = 0; k < N_OWN_CHALLENGE; k++)
         if (own_challenge[k].fn && (!own_challenge[k].stock || msel_shows()   /* PAD-2004: Off hides them */
-                                    || FRAME_IS_COOP(own_challenge[k].stock)))   /* Simon (2026-12-15): not co-op's */
+                                    || FRAME_IS_COOP(own_challenge[k].stock))   /* Simon (2026-12-15): not co-op's */
+            && (!FRAME_IS_COOP(own_challenge[k].stock) || frame_coop_offered(own_challenge[k].stock)))
             own[n++] = k;
     if (!n || cnt > cap) return;
     frame_ms = pm_ms() | 1ul;
@@ -19445,7 +19475,8 @@ static void challenge_menu_frame(pm_reg *r)
                                          : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
-        frame_folder_word = !back_row && item < 0 && !frame_path[0] ? fcaption_of(name) : 0;   /* Simon (2026-12-15) */
+        frame_folder_word = back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
+                            : item < 0 ? fcaption_of(name) : 0;
         if (!back_row)
             frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
         frame_folder_word = 0;
@@ -19599,7 +19630,9 @@ static const char *challenge_frame_hint_text(int kind)
         return cut[w];
     }
     return kind == 1 ? challenge_frame_hint_words() : kind == 2 ? challenge_frame_hint_hold_words()
-         : kind == 3 ? challenge_frame_hint_back_words() : kind == 5 ? challenge_frame_hint_play_words() : 0;
+         : kind == 3 ? challenge_frame_hint_back_words() : kind == 5 ? challenge_frame_hint_play_words()
+         : kind == 4 ? " " : 0;   /* Simon (2026-12-15): 4 the hint blank under the List - none here crashed the game (the
+                                   * copy read words at 0) on a co-op entry in a List folder, emulator */
 }
 
 /* the entry shows a folder (1), a placeholder (2), the List's BACK row (3) or an entry under the List (4) now: the menu's

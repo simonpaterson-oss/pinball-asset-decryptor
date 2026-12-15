@@ -349,7 +349,7 @@ def test_the_runtime_starts_coop_from_a_coop_game():
 def test_the_page_has_coop_games():
     pm = _js("practice_map.js")
     assert "function CoopPick" in pm and "pm-new-coop" in pm and "copyCoopToday" in pm
-    assert "Copy co-op" in pm and "Co-op's own: shown" in pm   # the compact dock (Simon, 2026-12-15)
+    assert "+ Co-op's games" in pm   # the compact dock (Simon, 2026-12-15); co-op's games are folders, no switch
 
 
 # Simon (2026-12-15: "COOP was implemented before Practice"): the map's co-op games go on with no Practice Mode, and a
@@ -381,7 +381,7 @@ def test_the_runtime_shows_coop_games_with_practice_off():
     src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
                encoding="utf-8").read()
     assert "if (msel_practice_off) return 0;" in src                          # no practice entries
-    assert "|| FRAME_IS_COOP(own_challenge[k].stock)))" in src                 # co-op games whatever the row says
+    assert "|| FRAME_IS_COOP(own_challenge[k].stock))" in src                  # co-op games whatever the row says
     assert 'str_starts(p, "practice off")' in src and 'str_starts(p, "fcaption ")' in src
     assert "frame_folder_word ? frame_folder_word" in src
 

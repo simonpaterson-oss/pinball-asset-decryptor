@@ -214,9 +214,9 @@ class PlayOptionsTab(TabService):
             from ...plugins.stern import flipper_techniques as FT
             from ...plugins.stern import service_menu as SM
             tree = PMn.load(project)
-            shown = tree if tree is not None else PMn.clean(PMn.PLAIN)
+            shown = PMn.shown_tree(project)             # Simon (2026-12-15): co-op's games as the map's folders
             opts = PMn.options(project)
-            return {"folders": tree is not None, "tree": shown, "example": tree == PMn.clean(PMn.EXAMPLE),
+            return {"folders": tree is not None, "tree": shown, "example": tree is not None and [n for n in tree if not PMn.has_coop_games([n])] == PMn.clean(PMn.EXAMPLE),
                     "unused": PMn.load_unused(project),
                     "options": opts, "root": PMn.ROOT_NAME,
                     "problems": PMn.problems(shown, opts), "screen": PMn.screen(project, opts),
@@ -270,7 +270,7 @@ class PlayOptionsTab(TabService):
         project = self._project()
         if not project or not isinstance(tree, list):
             return False
-        PMn.save(project, tree, unused if isinstance(unused, list) else None)
+        PMn.save(project, tree, unused if isinstance(unused, list) else None, from_map=True)
         self.publish()
         return True
 
