@@ -18473,6 +18473,11 @@ static unsigned frame_eat_id;               /* Action / Start the folder took: h
 static const char *frame_folder_name = "";   /* the folder shown */
 static int frame_hinted;                    /* the hint line is the folder's (1) or a placeholder's (2) */
 static const char *frame_hint_was;          /* Simon (2026-12-15): the words it had then */
+/* Simon (2026-12-15: "it is important that we can add helper text to any of the different styles we have where there
+ * currently is none"): the help line of the entry, placeholder or folder a Step screen shows now (0: none) - the hint
+ * line shows it, cut to the line's room, in place of the hint (the List shows it in its own box) */
+static const char *frame_help_now;
+#define FRAME_HELP_HINT 42
 static const char *challenge_frame_hint_text(int kind);   /* below */
 /* Simon (2026-12-13): "a list mode where it can scroll vertically" - the Practice menu page's Menu style List
  * (modeselect.cfg `style list`): an open PRACTICE folder is drawn as a list of 5 rows over the dimmed start menu, with
@@ -19088,6 +19093,8 @@ static void challenge_menu_frame(pm_reg *r)
         frame_shows_hold = !back_row && item >= 0 && own_challenge[own[item]].stock == FRAME_HOLD_STOCK;
         frame_shows_coop = !back_row && item >= 0 && FRAME_IS_COOP(own_challenge[own[item]].stock)
                          ? own_challenge[own[item]].stock : 0;
+        frame_help_now = listing || back_row ? 0 : item >= 0 ? flist_help_of(own_challenge[own[item]].folder, name)
+                       : flist_help_of(frame_path, name);    /* Simon (2026-12-15): its help on the hint line */
         if (frame_shows_coop) {                              /* Simon (2026-12-15): Start on it begins it */
             fcoop.kind = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) / 4u;
             fcoop.style = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) % 4u;
@@ -19173,6 +19180,7 @@ static void challenge_menu_frame(pm_reg *r)
         frame_shows_folder = -1;
         frame_shows_hold = 0;
         frame_shows_coop = 0;
+        frame_help_now = 0;
         fcoop.ms = 0;
         frame_shows_back = 0;
         /* this frame's press moves the cursor after this point: onto ours from before it, or from after it (a wrap) */
@@ -19189,6 +19197,9 @@ static void challenge_menu_frame(pm_reg *r)
         if (frame_moving) frame_shows_hold = top[frame_sub] >= 0 && own_challenge[own[top[frame_sub]]].stock == FRAME_HOLD_STOCK;
         if (frame_moving) frame_shows_coop = top[frame_sub] >= 0 && FRAME_IS_COOP(own_challenge[own[top[frame_sub]]].stock)
                                            ? own_challenge[own[top[frame_sub]]].stock : 0;
+        if (frame_moving)
+            frame_help_now = top[frame_sub] < 0 ? flist_help_of("", frame_comp_top[own[-1 - top[frame_sub]]])
+                           : flist_help_of(own_challenge[own[top[frame_sub]]].folder, own_challenge[own[top[frame_sub]]].name);
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
         frame_folder_word = frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]]) : 0;
@@ -19252,6 +19263,23 @@ static const char *challenge_frame_hint_play_words(void)
 /* the words the hint line has for kind *kind* (challenge_frame_hint_kind), 0 the game's own */
 static const char *challenge_frame_hint_text(int kind)
 {
+    static const char *cut_of;                               /* Simon (2026-12-15): the help shown, cut to the line */
+    static char cut[2][FRAME_HELP_HINT + 1];
+    static int w;
+    if (kind && kind != 4 && frame_help_now && frame_help_now[0] && !flist_up) {
+        if (frame_help_now != cut_of) {                      /* a new pointer each time the help changes */
+            w ^= 1;
+            str_copy(cut[w], sizeof cut[w], frame_help_now, FRAME_HELP_HINT);
+            if (frame_help_now[FRAME_HELP_HINT - 1] && frame_help_now[FRAME_HELP_HINT] && frame_help_now[FRAME_HELP_HINT] != ' ') {
+                int e = FRAME_HELP_HINT;                     /* longer: cut at the last whole word */
+                while (e > 0 && cut[w][e - 1] != ' ') e--;
+                while (e > 0 && cut[w][e - 1] == ' ') e--;
+                if (e > 0) cut[w][e] = 0;
+            }
+            cut_of = frame_help_now;
+        }
+        return cut[w];
+    }
     return kind == 1 ? challenge_frame_hint_words() : kind == 2 ? challenge_frame_hint_hold_words()
          : kind == 3 ? challenge_frame_hint_back_words() : kind == 5 ? challenge_frame_hint_play_words() : 0;
 }
@@ -19264,7 +19292,8 @@ static int challenge_frame_hint_kind(void)
         return 0;
     return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : frame_shows_back ? 3 : flist_up ? 4   /* 4: an
                                                              * entry under the List - the game's hint blank too */
-         : pw_owner(PW_HINT_PLAY) ? 5 : 0;                  /* Simon (2026-12-15): 5 an entry with the owner's hint */
+         : pw_owner(PW_HINT_PLAY) || (frame_help_now && frame_help_now[0]) ? 5 : 0;   /* Simon (2026-12-15): 5 an entry
+                                                             * with the owner's hint, or with a help line of its own */
 }
 
 /* PAD-1715 (David's recording: stepping MODE CHALLENGE, the hint line flashed the game's "USE FLIPPERS TO CHANGE /
@@ -19295,6 +19324,7 @@ static void challenge_frame_stale(void)
     frame_shows_folder = -1;
     frame_shows_hold = 0;
     frame_shows_coop = 0;
+    frame_help_now = 0;
     fcoop.ms = 0;
     frame_shows_back = 0;
 }
@@ -22826,6 +22856,9 @@ static char team_name_2v2[40] = "TEAM PLAY 2 VS 2", team_name_2v1[40] = "TEAM PL
 static char team_name_3v1[40] = "TEAM PLAY 3 VS 1", team_name_std[] = "ENHANCED STANDARD";   /* PAD-1224 */
 static char team_name_ecoop[] = "ENHANCED CO-OP";                                           /* PAD-1443 */
 static char team_name_teams[40] = "TEAM PLAY";                                               /* PAD-1449 round 3 */
+/* Simon (2026-12-15): the owner's hint for each of co-op's own entries (modeselect.cfg `coophint`), by its kind
+ * (1 CO-OP PLAY, 3 2 VS 1, 4 2 VS 2, 5 3 VS 1, 9 TEAMS); shown while no style step is open and none taken */
+static char coop_hint[10][44];
 static unsigned team_menu_kinds(unsigned *kinds);
 static const char *team_kind_name(unsigned k);
 static void team_frame_restore(void);
@@ -25415,6 +25448,10 @@ static void sty_menu_hint(int chooser)
         sty_hint_on = 0;
         return;
     }
+    if (!smn.open && !smn.taken && tm.pending && tm.kind < 10u && coop_hint[tm.kind][0]) {   /* Simon (2026-12-15) */
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, coop_hint[tm.kind])) sty_hint_on = 1;
+        return;
+    }
     if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, sty_hint_words(smn.open, smn.taken))) sty_hint_on = 1;
 }
 
@@ -25525,7 +25562,7 @@ static void sty_menu_frame(unsigned c, int teams, int ours, unsigned std_msg, un
     }
     if (!smn.open && !smn.taken) smn.taken_kind = kind;
     sty_menu_letter(msg, kind != 0u, ours);
-    sty_menu_hint(kind != 0u);
+    sty_menu_hint(kind != 0u || (ours && tm.kind < 10u && coop_hint[tm.kind][0]));   /* Simon (2026-12-15): its hint */
 }
 
 /* Simon (2026-12-15: "expose "coop play" fully for editing"): the co-op entry the practice menu shows is kept with its
@@ -40406,6 +40443,12 @@ static void msel_arm(void)
                          : str_starts(w, "3v1|") ? team_name_3v1 : 0;
                 while (*w && *w != '|') w++;
                 if (to && *w == '|' && w[1]) { challenge_words(to, w + 1); say("co-op: its entry is named %s on the start menu", to); }
+            } else if (str_starts(p, "coophint ")) {        /* Simon (2026-12-15): the owner's hint for one */
+                const char *w = p + 9;
+                int at = str_starts(w, "coop|") ? 1 : str_starts(w, "teams|") ? 9 : str_starts(w, "2v2|") ? 4
+                       : str_starts(w, "2v1|") ? 3 : str_starts(w, "3v1|") ? 5 : 0;
+                while (*w && *w != '|') w++;
+                if (at && *w == '|' && w[1]) str_copy(coop_hint[at], sizeof coop_hint[at], w + 1, sizeof coop_hint[at] - 1);
             } else if (str_starts(p, "ttime ") || str_starts(p, "mtime ")) {   /* Simon (2026-12-14): timed entries */
                 tim_line(p + 6, p[0] == 'm');
             } else if ((str_starts(p, "mode ") || str_starts(p, "mode\t")) && msel.n < N_MSEL

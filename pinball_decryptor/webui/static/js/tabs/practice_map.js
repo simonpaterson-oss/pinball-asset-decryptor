@@ -221,7 +221,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const wf = nav.folders.filter((f) => f && !f.root && OPENS[f.kind]);
   const wordHere = (k) => wordAt(k, wf, m);
   const playOwn = hintKind === "game" && wordHere("hint_play")[1] !== "game";
-  const hint = !cur ? "" : coopE ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
+  // Simon (2026-12-15): an entry's or folder's own help line on a Step screen's hint line; co-op's own entries' hints
+  const room = scr.hint_room || 42;
+  const ownHelp = !inList && cur && !coopE && cur.kind !== "own" && cur.kind !== "back" && !cur.root && cur.help ? hintCut(cur.help, room) : "";
+  const coopHints = (m.options || {}).coop_hints || {};
+  const hint = !cur ? "" : coopE ? (coopHints[coopE.key] || "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE") : ownHelp ? ownHelp : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
     : wordHere("hint_" + hintKind)[0] || hints[hintKind] || "";
   // Simon (2026-12-15: "The preview window will also need to reflect the cycling"; "The gap of "nothing" between
   // phrases ... say 0.5 secs. The only timer we need is one for each phrase"): the name line shows the name and each
@@ -273,7 +277,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         save: (v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [coopE.key]: v } }) }
       : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
       : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
-    { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own hint for its entries." } : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
+    { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { text: coopHints[coopE.key] || "", max: room,
+        tip: `The hint on ${coopE.name}, while no style is being picked. Empty: co-op's own words`,
+        save: (v) => call("attractmenu.set_practice_options", { coop_hints: { ...coopHints, [coopE.key]: v } }) }
+      : ownHelp && canHelp ? { text: cur.help, max: lim.help || 90, save: (v) => edits.help(cur, folder, v),
+        tip: `${cur.name}'s own help line. A Step screen shows its first ${room} characters here. Empty: the hint` } : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
       : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
         : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
     { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
@@ -525,14 +533,24 @@ function StyleChip({ value, top, m, onPick }) {
 
 // the picked box's help line under the screen (the machine shows it under the List's rows; in the other styles it is
 // kept for when the List is chosen), changed in place as on the Service menu tab's screen
-function HelpLine({ sel, max, onSave }) {
+// a help line as a Step screen's hint line shows it: cut at the last whole word that fits (pad_mode_runtime.c)
+const hintCut = (t, room) => {
+  if (t.length <= room || t[room] === " ") return t.slice(0, room).trimEnd();
+  const c = t.slice(0, room), e = c.lastIndexOf(" ");
+  return (e > 0 ? c.slice(0, e) : c).trimEnd();
+};
+// Simon (2026-12-15: "it is important that we can add helper text to any of the different styles we have where there
+// currently is none"): Step screens show it too, on the hint line (pad_mode_runtime.c frame_help_now)
+function HelpLine({ sel, max, room = 42, onSave }) {
   const [on, setOn] = useState(false);
   useEffect(() => setOn(false), [sel]);
   return html`<div class="pm-helpline">
-    <span class="small muted">Help line for <b>${sel.name}</b> (shown under the list in the List style)</span>
+    <span class="small muted">Help line for <b>${sel.name}</b>. A List shows it in the box under the rows. A Step screen
+      shows its first ${room} characters on the hint line, in place of the hint.</span>
     ${on ? html`<${EditBox} text=${sel.help || ""} max=${max} rows=${2} onClose=${() => setOn(false)} onSave=${onSave} />`
       : html`<div class="pm-helpline-text sm-editable" title="Click to change it" onClick=${() => setOn(true)}>
           ${sel.help || html`<span class="muted">No help line yet. Click to add one.</span>`}<span class="sm-pencil">✎</span></div>`}
+    ${sel.help && sel.help.length > room ? html`<span class="small muted">On a Step screen: "${hintCut(sel.help, room)}"</span>` : null}
   </div>`;
 }
 
@@ -1343,7 +1361,7 @@ export function PracticeMap({ m }) {
         ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${(m.screen || {}).phrases_max || 2}
           swaps=${(m.screen || {}).swaps || [1, 2, 3, 4, 5]} gap=${(m.screen || {}).phrase_gap_ms || 500}
           onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
-        ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} onSave=${(v) => edits.help(sel, null, v)} />` : null}
+        ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} room=${(m.screen || {}).hint_room || 42} onSave=${(v) => edits.help(sel, null, v)} />` : null}
         <${FolderWords} m=${m} folders=${nav.folders} group=${group}
           style=${(nav.folders.length && nav.folders[nav.folders.length - 1].style) || (m.options || {}).style || "step"}
           onSave=${(f, k, v) => edits.words(f, k, v)} />

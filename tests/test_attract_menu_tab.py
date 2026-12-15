@@ -384,3 +384,29 @@ def test_the_runtime_shows_coop_games_with_practice_off():
     assert "|| FRAME_IS_COOP(own_challenge[k].stock)))" in src                 # co-op games whatever the row says
     assert 'str_starts(p, "practice off")' in src and 'str_starts(p, "fcaption ")' in src
     assert "frame_folder_word ? frame_folder_word" in src
+
+
+# Simon (2026-12-15: "it is important that we can add helper text to any of the different styles we have where there
+# currently is none")
+def test_coop_own_entries_get_hints_of_their_own():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    o = P.clean_options({"coop_hints": {"coop": "start adds a friend", "2v2": "x" * 60, "nope": "y"}})
+    assert o["coop_hints"] == {"coop": "START ADDS A FRIEND", "2v2": "X" * P.HINT_ROOM}
+    t = P.clean([{"name": "a", "kind": "folder", "items": [{"name": "b", "kind": "hold"}]}])
+    out = P.arrange("", t, opts=o).splitlines()
+    assert "coophint coop|START ADDS A FRIEND" in out and "coophint 2v2|" + "X" * 42 in out
+
+
+def test_the_runtime_puts_help_on_a_step_screens_hint_line():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    text = src[src.index("static const char *challenge_frame_hint_text(int kind)\n{"):][:900]
+    assert "kind != 4 && frame_help_now" in text and "FRAME_HELP_HINT" in text   # cut to the line, never in the List
+    assert "pw_owner(PW_HINT_PLAY) || (frame_help_now && frame_help_now[0]) ? 5 : 0" in src   # Action stays the game's
+    assert "frame_help_now = listing || back_row ? 0" in src
+    assert 'str_starts(p, "coophint ")' in src and "coop_hint[tm.kind][0]" in src
+
+
+def test_the_page_shows_help_on_the_step_hint_line():
+    pm = _js("practice_map.js")
+    assert "ownHelp" in pm and "coopHints" in pm and "room=${(m.screen || {}).hint_room || 42}" in pm

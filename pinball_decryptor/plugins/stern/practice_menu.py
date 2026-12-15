@@ -54,6 +54,10 @@ COOP_OWN = ("shown", "off")
 #: Simon (2026-12-15: "COOP was implemented before Practice"): a top-level folder's own big word over its name on the
 #: start menu (none: the menu's group word, PRACTICE) - pad_mode_runtime.c fcaption
 CAPTION_MAX = 16
+#: Simon (2026-12-15: "it is important that we can add helper text to any of the different styles we have where there
+#: currently is none"): the hint line's room - a Step screen shows an entry's or folder's help line there, cut to it
+#: (pad_mode_runtime.c FRAME_HELP_HINT), and co-op's own entries' hints (``coophint``) are as long at most
+HINT_ROOM = 42
 
 
 def has_coop_games(tree):
@@ -291,7 +295,12 @@ def clean_options(raw):
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
-           "colors": {}, "words": {}, "coop_names": {}}
+           "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}}
+    ch = raw.get("coop_hints") if isinstance(raw.get("coop_hints"), dict) else {}
+    for k, _pad, _g in COOP_KINDS:                      # Simon (2026-12-15): the owner's hint for each of co-op's own
+        w = word_of(ch.get(k), HINT_ROOM)
+        if w:
+            out["coop_hints"][k] = w
     cn = raw.get("coop_names") if isinstance(raw.get("coop_names"), dict) else {}
     for k, pad, _g in COOP_KINDS:                       # Simon (2026-12-14): the owner's names for co-op's entries
         w = word_of(cn.get(k), COOP_NAME_MAX)
@@ -383,7 +392,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -425,7 +434,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ", "fcaption ")
+                  "coop_own ", "fcaption ", "coophint ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -449,6 +458,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
+    for k, w in sorted(opts["coop_hints"].items()):     # Simon (2026-12-15): ... and its hints (coophint)
+        out.append("coophint %s|%s" % (k, w))
     for k, _pad, _g in COOP_KINDS:                      # the owner's names for co-op's entries (coopname)
         if k in opts["coop_names"]:
             out.append("coopname %s|%s" % (k, opts["coop_names"][k]))
@@ -756,7 +767,7 @@ def screen(project=None, opts=None):
     entries = coop_entries(project, o)
     coop = [e["name"] for e in entries if not e["hidden"]]
     # Simon (2026-12-15): co-op's games for the map's co-op entries, and co-op as it is today to copy onto the map
-    more = dict(coop_today=coop_today(project) if entries else [], coop_own=o["coop_own"],
+    more = dict(coop_today=coop_today(project) if entries else [], coop_own=o["coop_own"], hint_room=HINT_ROOM,
                 coop_games=[[g, label] for g, _n, label in COOP_GAMES],
                 coop_styles=[[st, label] for st, _n, label in COOP_STYLES])
     if o["coop_own"] == "off":                       # hidden from the start menu: not drawn on it
