@@ -295,7 +295,7 @@ def test_the_page_has_the_phrase_times_and_helper_text():
 def test_the_dock_has_a_timer_to_drag_onto_an_entry():
     pm = _js("practice_map.js")
     assert "pm-new-timer" in pm and 'grab({ kind: "timer" })' in pm    # the dock's tile
-    assert "const timerWhy" in pm and "A folder can't have a timer" in pm  # refused with a reason
+    assert "const timerWhy" in pm and "Give the entries in" in pm  # a folder asks to time its entries (Simon, 2026-12-15)
     assert "TIMER_START = [10, 5, 1]" in pm and "setTimerOpen(keyOf(to))" in pm   # starts at 10, 5, 1 and opens
     assert "canClear" in pm and "Take the timer off" in pm               # an x takes it off
     assert "(n.times || []).length ? html`<${TimeChip}" in pm          # no empty chip on an entry with no timer
