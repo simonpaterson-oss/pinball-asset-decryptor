@@ -299,3 +299,6 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .mm-pool .pm-new-back { position: relative; left: auto; top: auto; border: 1px dashed #c9c04a; color: #e6df8a; }
 .pm-board .mm-pool .pm-new-alt { border: 1px dashed #e8862a; color: #f3c08e; }
 .pm-board .mm-pool .pm-new-help { border: 1px dashed #4aa3df; color: #a9d4f1; }
+/* Simon (2026-12-15): where a folder has its style box, co-op's step says what it is */
+.pm-board .pm-chip-step { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--pc); white-space: nowrap; }
+.pm-board .pm-time-chip[draggable="true"] { cursor: grab; }

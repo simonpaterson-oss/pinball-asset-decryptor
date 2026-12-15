@@ -8,7 +8,7 @@
 // Simon (2026-12-13): the menu's style - Step through (one entry at a time on the game's own screen) or List (an open
 // folder drawn as a scrolling list with a BACK row; both flipper buttons held 1 second go back a level) - and the List's
 // settings; Start always starts a game ("Start always starts a normal game").
-import { html, useState, useEffect, useRef, Button, Card, Icon, Seg, call, cx } from "../core/ui.js";
+import { html, useState, useEffect, useRef, Button, Card, Icon, Seg, Modal, call, cx } from "../core/ui.js";
 import { PAGE_COLOURS, FolderIcon, MapName, jumpTo, nameWidth, useFit } from "./svcmenu.js";
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
@@ -585,7 +585,7 @@ function CoopPick({ n, scr, onPick }) {
 
 // Simon (2026-12-15: "on the right dock a timer setting and allow that to be dragged onto a valid item as a choice and
 // then let the user edit it"): a chip shows only on what has a timer; a Timer dropped from the dock opens it to edit
-function TimeChip({ times, onSave, tip, open, onOpened, canClear }) {
+function TimeChip({ times, onSave, tip, open, onOpened, canClear, dragOff }) {
   const [on, setOn] = useState(!!open);
   useEffect(() => { if (open) { setOn(true); if (onOpened) onOpened(); } }, [open]);
   const shown = (times || []).join(", ");
@@ -600,8 +600,11 @@ function TimeChip({ times, onSave, tip, open, onOpened, canClear }) {
           if (list.join(",") !== (times || []).join(",")) onSave(list);
         }} /> min</span>`;
   }
-  return html`<button type="button" class=${cx("pm-time-chip", shown && "on")}
-      title=${(tip || "") + (shown ? `\nLengths: ${shown} minutes. Click to change them; empty the box to take the timer off.`
+  // Simon (2026-12-15: "We can't drag timers OFF a folder"): the chip itself is dragged off its box to take the timer off
+  return html`<button type="button" class=${cx("pm-time-chip", shown && "on")} draggable=${!!dragOff}
+      onDragStart=${(e) => { if (!dragOff) return; e.stopPropagation(); e.dataTransfer.setData("text/plain", "x"); dragOff.start(); }}
+      onDragEnd=${(e) => { if (dragOff) { e.stopPropagation(); dragOff.end(); } }}
+      title=${(tip || "") + (shown ? `\nLengths: ${shown} minutes. Click to change them; drag it off its box (or empty the box) to take the timer off.`
         : "\nNo timer. Click to give it lengths in minutes, for example 10, 5, 1.")}
       onClick=${(e) => { e.stopPropagation(); setOn(true); }} onMouseDown=${(e) => e.stopPropagation()}>⏱${shown ? " " + shown : ""}${canClear && shown
         ? html`<span class="pm-time-x" role="button" title="Take the timer off" onClick=${(e) => { e.stopPropagation(); onSave([]); }}>×</span>` : null}</button>`;
@@ -846,6 +849,7 @@ export function PracticeMap({ m }) {
   // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
   const whyNot = (to, how) => {
     if (!drag) return "";
+    if (drag.kind === "timeroff") return "";
     if (DOCK(drag.kind)) return dragWhy(to);
     // Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own entries move among themselves, go to Not
     // used and come back; one always stays
@@ -884,11 +888,25 @@ export function PracticeMap({ m }) {
     }
     if (to.kind === "flipper") return "Flipper Techniques always has its lengths. Click its ⏱ to change them.";
     if (to.kind === "coop") return "A co-op game can't have a timer.";
-    if (to.kind !== "hold") return "A folder can't have a timer. Drop it on an entry inside it.";
+    if (OPENS[to.kind]) return timedKids(to).length ? "" : `Nothing in ${to.name} can take a timer: its entries have one already, or it holds only folders.`;
+    if (to.kind !== "hold") return "A timer goes on an entry or a game mode.";
     return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
+  };
+  // Simon (2026-12-15: "We should perhaps ask questions if the user wants to auto change a state"): a timer let go on a
+  // folder asks whether every entry in it that has none should get one (a folder itself has no timer)
+  const timedKids = (f) => (f.kind === "modes" ? (filledKids(f, m) || []).filter((g) => !(g.times || []).length)
+    : (f.items || []).filter((n) => n.kind === "hold" && !(n.times || []).length));
+  const [ask, setAsk] = useState(null);             // { kind: "timer" | "offflip", node }
+  // a timer dragged off its box: taken off (Flipper Techniques' lengths are its entries - asked first)
+  const offTimer = (who) => ({ start: () => setDrag({ kind: "timeroff", ...who }), end: () => { setDrag(null); setOver(null); } });
+  const takeTimerOff = (d) => {
+    if (d.gen) return edit2(d.gen.of, (_t, x) => { x.times = { ...(x.times || {}) }; delete x.times[d.gen.orig]; if (!Object.keys(x.times).length) delete x.times; return null; });
+    if (d.node.kind === "flipper") return setAsk({ kind: "offflip", node: d.node });
+    return edit2(d.node, (_t, x) => { delete x.times; return x; });
   };
   const putTimer = (to) => {
     const why = timerWhy(to);
+    if (!why && to && OPENS[to.kind] && !to.of) { setAsk({ kind: "timer", node: to }); return; }
     if (why) { warn(to === "root" || to === "unused" ? to : to.of ? keyOf(to) : fullOf(to), why); return; }
     if (to.of) edit2(to.of, (_t, x) => { x.times = { ...(x.times || {}), [to.orig]: TIMER_START }; return null; });
     else edit2(to, (_t, x) => { x.times = TIMER_START; return x; });
@@ -903,7 +921,7 @@ export function PracticeMap({ m }) {
     const word = what === "help" ? "help text" : "alternative text";
     if (to === "root" || to === "unused" || typeof to === "string") return `Drop it on a folder or an entry to give it ${word}.`;
     if (!(what === "help" ? edits.canHelp(to) : edits.canPhrase(to))) return `${to.name} can't have ${word}.`;
-    return hasLoz(to, what) ? `${to.name} already has ${word}. Click its ${what === "help" ? "?" : "⟳"} to change it.` : "";
+    return "";                                       // one it has already: its editor opens (putLoz)
   };
   const putLoz = (to, what) => {
     const why = lozWhy(to, what);
@@ -999,6 +1017,7 @@ export function PracticeMap({ m }) {
   const edit2 = (node, fn) => { const next = copy(tree); const n = node ? atPath(next, pathOf(tree, node)) : null; const out = fn(next, n); commit(next, out); return out; };
   const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
   const drop = (to, how) => {
+    if (drag.kind === "timeroff") { if (to !== drag.node) takeTimerOff(drag); return; }
     if (DOCK(drag.kind)) { dragPut(to); return; }
     const why = whyNot(to, how);
     if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
@@ -1303,6 +1322,7 @@ export function PracticeMap({ m }) {
     const at = to === "root" ? "root" : fullOf(to);
     if (warning && warning.at === at && Date.now() - warning.n < 1400) return "deny";
     if (!drag) return "";
+    if (drag.kind === "timeroff") return "";
     if (DOCK(drag.kind) && over && over.to === to) return over.bad ? "deny-over" : "over";
     if (LOZ[drag.kind] || drag.kind === "addback") return dragWhy(to) ? "full" : "can";
     if (over && over.to === to) return over.bad ? "deny-over" : over.how === "before" ? "over-before" : over.how === "after" ? "over-after" : "over";
@@ -1353,11 +1373,20 @@ export function PracticeMap({ m }) {
       name = to.name;
     }
     const why = over.bad ? whyNot(to, over.how) : "";
+    if (drag.kind === "timeroff") {
+      return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>⏱ Let go to take the timer off</div>`;
+    }
     if (drag.kind === "addback" && !why) {
       return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>↩ ${name || group} ends with a BACK step</div>`;
     }
     if (LOZ[drag.kind] && !why) {
-      return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>${drag.kind === "addhelp" ? "? Give " + name + " help text" : "⟳ Give " + name + " alternative text"}</div>`;
+      const had = to && typeof to === "object" && hasLoz(to, LOZ[drag.kind]);
+      return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>${drag.kind === "addhelp"
+        ? (had ? "? Change " + name + "'s help text" : "? Give " + name + " help text")
+        : (had ? "⟳ Change " + name + "'s alternative text" : "⟳ Give " + name + " alternative text")}</div>`;
+    }
+    if (drag.kind === "timer" && !why && to && OPENS[to.kind]) {
+      return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>⏱ Give the entries in ${name} a timer…</div>`;
     }
     if (drag.kind === "timer" && !why) {
       return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>⏱ Give ${name} a timer</div>`;
@@ -1433,7 +1462,25 @@ export function PracticeMap({ m }) {
       <div class="row"><${Button} size="sm" onClick=${() => setLoz(null)}>Done<//></div>
     </div>`;
   };
+  const askEl = !ask ? null : ask.kind === "timer" ? html`<${Modal} title=${`Give the entries in ${ask.node.name} a timer?`} onClose=${() => setAsk(null)}
+      footer=${html`<${Button} kind="ghost" onClick=${() => setAsk(null)}>Cancel<//>
+        <${Button} kind="primary" onClick=${() => {
+          const f = ask.node; setAsk(null);
+          if (f.kind === "modes") edit2(f, (_t, x) => { x.times = { ...(x.times || {}) }; for (const g of timedKids(f)) x.times[g.orig] = TIMER_START; return x; });
+          else edit2(f, (_t, x) => { for (const n of x.items || []) if (n.kind === "hold" && !(n.times || []).length) n.times = TIMER_START; return x; });
+        }}>Give them a timer<//>`}>
+      <p>A folder has no timer of its own: the timer goes on what it plays.</p>
+      <p>These entries in <b>${ask.node.name}</b> get one, starting at 10, 5 and 1 minutes:</p>
+      <ul class="mm-hit">${timedKids(ask.node).map((n) => html`<li key=${n.orig || n.name}><b>${n.name}</b></li>`)}</ul>
+      <p class="small muted">Change each one's lengths on its ⏱ afterwards.</p>
+    <//>` : html`<${Modal} title=${`Take ${ask.node.name}'s lengths off?`} onClose=${() => setAsk(null)}
+      footer=${html`<${Button} kind="ghost" onClick=${() => setAsk(null)}>Cancel<//>
+        <${Button} kind="primary" onClick=${() => { const n = ask.node; setAsk(null); remove(n); }}>Move it to Not used<//>`}>
+      <p><b>${ask.node.name}</b> is Flipper Techniques: its lengths are what the player picks. Without them it has nothing to play.</p>
+      <p>Move the whole folder to Not used instead? It is left off the card until you put it back.</p>
+    <//>`;
   return html`<div>
+    ${askEl}
     <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
       extra=${html`<div class="row sm-jump">
         <${Button} size="sm" onClick=${() => back("undo", "redo")} disabled=${!hist.undo.length}
@@ -1545,6 +1592,7 @@ export function PracticeMap({ m }) {
               style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": ownColourOf(q.root.name) }}
               title=${q.node.tip + (stepItem[q.node.key] ? STEP_TIP : "")} onClick=${() => roShow(q)} ...${stepItem[q.node.key] ? timerTarget(stepItem[q.node.key]) : {}}>
             <${FolderIcon} /><span class="mm-name">${q.node.name}</span>
+            <span class="pm-chip pm-chip-step" title=${"Co-op's own step screen: the flippers go through what is in it one at a time and Action takes one. Co-op draws it, so it has no style box: Step, Step+BACK and List are for the folders you make."}>Co-op step</span>
             <span class="small mm-count">${q.node.items.length}</span>
           </div>`)}
           ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
@@ -1562,7 +1610,7 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <${FolderIcon} />
               ${nameEl(n)}
-              ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]}
+              ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]} dragOff=${offTimer({ node: n })}
                 tip="Flipper Techniques' lengths in minutes. The player picks one of them on the machine."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
               ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title=${`Its own big word on the start menu: ${n.caption}. Click the folder, then the word on the screen below to change it.`}>${n.caption}</span>` : null}
@@ -1591,7 +1639,7 @@ export function PracticeMap({ m }) {
                   : html`<span class="mm-name">${g.name}</span>`}
                 ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
                 ${(g.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[g.name, ...g.phrases].join("\n")}>⟳ ${g.phrases.length + 1}</span>` : null}
-                ${g.kind === "mode" && (g.times || []).length ? html`<${TimeChip} times=${g.times} canClear open=${timerOpen === keyOf(g)} onOpened=${() => setTimerOpen(null)}
+                ${g.kind === "mode" && (g.times || []).length ? html`<${TimeChip} times=${g.times} canClear dragOff=${offTimer({ gen: g })} open=${timerOpen === keyOf(g)} onOpened=${() => setTimerOpen(null)}
                   tip="This mode has a timer: a ball save for the time the player picks."
                   onSave=${(list) => edit2(g.of, (_t, x) => { x.times = { ...(x.times || {}) }; if (list.length) x.times[g.orig] = list; else delete x.times[g.orig]; if (!Object.keys(x.times).length) delete x.times; return null; })} />` : null}
               </div>`;
@@ -1605,7 +1653,7 @@ export function PracticeMap({ m }) {
               ${nameEl(n)}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               ${n.kind === "coop" ? html`<${CoopPick} n=${n} scr=${scr} onPick=${(k, v) => edit2(n, (_t, x) => { x[k] = v; return null; })} />` : null}
-              ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
+              ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
