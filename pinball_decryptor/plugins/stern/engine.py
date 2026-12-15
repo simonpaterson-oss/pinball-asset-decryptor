@@ -10936,7 +10936,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             if msel_menu is not None and msel_menu.ok:
                 # PAD-2004: MODE SELECT's value word; its modes are added once the card's port is known (below)
                 msel_cfg = _mode_select_cfg(msel_menu, grow_work, save_menu=psave_menu)
-            elif _coop_on and _map_has_coop_games(assets_dir):
+            elif (_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir):
                 # Simon (2026-12-15: "COOP was implemented before Practice"): the Attract menu map's co-op games go on
                 # with no Practice Mode - the map's folders that hold them, and no practice entries
                 msel_menu = _NoPracticeMenu(log)
@@ -14093,6 +14093,17 @@ class _ModeSelectMenu(_MusicModeMenu):
                  "practice mode." % self.why, "warning")
 
 
+def _own_menu_changed(project):
+    """Simon (2026-12-15: "Now do stage 2, the machine menus"): whether *project* moves or hides the game's own start menu
+    entries (practice_menu.py ``own_order`` / ``own_hide``)."""
+    from . import practice_menu as _PMn
+    try:
+        o = _PMn.options(project)
+        return bool(o["own_hide"]) or _PMn.own_shown(o) != list(_PMn.OWN_ENTRIES)
+    except Exception:                                   # noqa: BLE001 - unreadable: none
+        return False
+
+
 def _map_has_coop_games(project):
     """Whether *project*'s Attract menu map holds a co-op game (practice_menu.py)."""
     from . import practice_menu as _PMn
@@ -14573,8 +14584,9 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                 cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))
                 menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
                 if no_practice:
-                    menu.log("Start menu: the Attract menu map's co-op games are on the start menu. Practice Mode is "
-                             "not ticked, so no practice entries are.", "info")
+                    menu.log("Start menu: the Attract menu map's co-op games and the game's own entries as arranged "
+                             "there are on the start menu. Practice Mode is not ticked, so no practice entries are.",
+                             "info")
         f.write(cfg)
     return path
 

@@ -58,6 +58,17 @@ CAPTION_MAX = 16
 #: currently is none"): the hint line's room - a Step screen shows an entry's or folder's help line there, cut to it
 #: (pad_mode_runtime.c FRAME_HELP_HINT), and co-op's own entries' hints (``coophint``) are as long at most
 HINT_ROOM = 42
+#: Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own start menu entries, as the card names them
+#: (pad_mode_runtime.c own_menu_index reads each one's game-mode index from the game's port)
+OWN_ENTRIES = ("STANDARD", "COMPETITION", "CHALLENGE")
+
+
+def own_shown(opts=None):
+    """The game's own entries the start menu shows, in the owner's order (``own_order``, the rest where they were),
+    without the hidden ones (``own_hide``)."""
+    o = clean_options(opts)
+    order = [e for e in o["own_order"] if e not in o["own_hide"]]
+    return order + [e for e in OWN_ENTRIES if e not in order and e not in o["own_hide"]]
 
 
 def has_coop_games(tree):
@@ -295,7 +306,12 @@ def clean_options(raw):
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
+           # Simon (2026-12-15): the game's own entries' order and the hidden ones (one always shows)
+           "own_order": list(dict.fromkeys(e for e in (raw.get("own_order") or ()) if e in OWN_ENTRIES)),
+           "own_hide": list(dict.fromkeys(e for e in (raw.get("own_hide") or ()) if e in OWN_ENTRIES)),
            "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}}
+    if len(out["own_hide"]) >= len(OWN_ENTRIES):        # never all of them
+        out["own_hide"] = out["own_hide"][:len(OWN_ENTRIES) - 1]
     ch = raw.get("coop_hints") if isinstance(raw.get("coop_hints"), dict) else {}
     for k, _pad, _g in COOP_KINDS:                      # Simon (2026-12-15): the owner's hint for each of co-op's own
         w = word_of(ch.get(k), HINT_ROOM)
@@ -392,7 +408,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -434,7 +450,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ", "fcaption ", "coophint ")
+                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -443,6 +459,10 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         out.append("start %d" % int(start))
     if opts["coop_own"] == "off":                    # Simon (2026-12-15): co-op's own entries off the start menu
         out.append("coop_own hidden")
+    if own_shown(opts) != [e for e in OWN_ENTRIES if e not in opts["own_hide"]]:   # ... the game's own, reordered
+        out.append("own_order %s" % ",".join(own_shown(opts)))
+    if opts["own_hide"]:                                # ... and hidden
+        out.append("own_hide %s" % ",".join(opts["own_hide"]))
     for node in tree:                                   # ... and each top-level folder's own big word
         if node.get("caption") and node["kind"] in ("folder", "flipper", "modes"):
             out.append("fcaption %s|%s" % (node["name"], node["caption"]))
@@ -772,7 +792,8 @@ def screen(project=None, opts=None):
                 coop_styles=[[st, label] for st, _n, label in COOP_STYLES])
     if o["coop_own"] == "off":                       # hidden from the start menu: not drawn on it
         coop = []
-    return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]) + coop, coop=coop, coop_entries=entries, **more, help=list_help(o), rows=o["rows"], width=o["width"],
+    more.update(own_game=own_shown(o), own_hidden=list(o["own_hide"]))   # Simon (2026-12-15): the game's own entries
+    return dict(SPIKE2_SCREEN, own=own_shown(o) + coop, coop=coop, coop_entries=entries, **more, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),
                        "play": word("hint_play")},

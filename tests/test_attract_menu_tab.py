@@ -371,7 +371,7 @@ def test_the_write_puts_the_coop_games_on_with_no_practice_mode():
     import inspect
     from pinball_decryptor.plugins.stern import engine as E
     src = inspect.getsource(E)
-    assert "elif _coop_on and _map_has_coop_games(assets_dir):" in src and "msel_menu = _NoPracticeMenu(log)" in src
+    assert "elif (_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir):" in src and "msel_menu = _NoPracticeMenu(log)" in src
     assert 'cfg += "practice off\\n"' in src
     menu = E._NoPracticeMenu(lambda *a: None)
     assert menu.setting.live == 0 and menu.no_practice                         # no row: the runtime reads none
@@ -410,3 +410,36 @@ def test_the_runtime_puts_help_on_a_step_screens_hint_line():
 def test_the_page_shows_help_on_the_step_hint_line():
     pm = _js("practice_map.js")
     assert "ownHelp" in pm and "coopHints" in pm and "room=${(m.screen || {}).hint_room || 42}" in pm
+
+
+# Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own start menu entries moved and hidden
+def test_the_games_own_entries_are_ordered_and_hidden():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    o = P.clean_options({"own_order": ["CHALLENGE", "STANDARD", "NOPE"], "own_hide": ["COMPETITION"]})
+    assert P.own_shown(o) == ["CHALLENGE", "STANDARD"]
+    t = P.clean([{"name": "a", "kind": "folder", "items": [{"name": "b", "kind": "hold"}]}])
+    out = P.arrange("", t, opts=o).splitlines()
+    assert "own_order CHALLENGE,STANDARD" in out and "own_hide COMPETITION" in out
+    assert not any(ln.startswith("own_") for ln in P.arrange("", t).splitlines())     # as the game has them: nothing
+    every = P.clean_options({"own_hide": list(P.OWN_ENTRIES)})
+    assert len(P.own_shown(every)) == 1                                                  # one always stays
+    assert P.screen(None, o)["own"][:2] == ["CHALLENGE", "STANDARD"] and P.screen(None, o)["own_hidden"] == ["COMPETITION"]
+
+
+def test_the_runtime_arranges_the_games_own_entries_before_co_op_and_practice():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    frame = src[src.index("static void challenge_menu_frame(pm_reg *r)\n{"):]
+    assert frame.index("own_menu_arrange((unsigned long)sp, list, count, clast, last_at);") < frame.index("if (!n || cnt > cap) return;")
+    assert "if (coop) team_frame_at -= gone;" in src                      # co-op's entries moved down with the list
+    assert 'str_eq(w, "COMPETITION")) return (unsigned)pm_port_value("comp_menu_index", 0)' in src
+    assert 'str_starts(p, "own_order ")' in src and 'str_starts(p, "own_hide ")' in src
+
+
+def test_the_map_moves_and_hides_the_games_own_entries():
+    import inspect
+    from pinball_decryptor.plugins.stern import engine as E
+    pm = _js("practice_map.js")
+    assert 'grab({ kind: "gown", name: q.own })' in pm and "ownPut" in pm and 'kind: "gownoff", name' in pm
+    assert "One of the game's own entries must stay on the menu." in pm
+    assert "_own_menu_changed(assets_dir)" in inspect.getsource(E)

@@ -18938,6 +18938,79 @@ static void frame_caption(long cmsg, int stock, int back, int arriving)
     }
 }
 
+/* Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own start menu entries in the owner's order, and
+ * the ones the owner hid - modeselect.cfg `own_order <entry>,...` and `own_hide <entry>,...`: STANDARD, COMPETITION or
+ * CHALLENGE, each the game-mode index the port names (comp_menu_end_index, comp_menu_index, comp_menu_challenge_0;
+ * Godzilla LE 1.16: 1, 3, 4), or an index itself. The game makes its list once as the menu opens and keeps it
+ * (emulator: our appends stay); co-op's start menu frame (team_menu_frame) runs first and puts its entries after the
+ * game's, so here - once a menu, before MODE CHALLENGE's goes on - the game's own entries (those before co-op's) are
+ * put in order, the hidden ones taken out, the entries after them moved down, and co-op told where its are now.
+ * Entries the owner did not order keep their places after the ordered ones; one entry at least always stays */
+#define OWN_MENU_MAX 12
+static char own_order[OWN_MENU_MAX][16], own_hide[OWN_MENU_MAX][16];
+static unsigned own_order_n, own_hide_n;
+static unsigned long own_menu_sp;
+static unsigned long team_frame_sp;              /* co-op's (below): the menu it appended to */
+static unsigned team_frame_at;                   /* ... its entries' place */
+static unsigned team_frame_n;                    /* ... how many */
+static void own_menu_list(const char *p, char to[][16], unsigned *n)
+{
+    *n = 0;
+    while (*p && *p != '\r' && *p != '\n' && *n < OWN_MENU_MAX) {
+        unsigned l = 0;
+        while (p[l] && p[l] != ',' && p[l] != '\r' && p[l] != '\n') l++;
+        if (l && l < 16) str_copy(to[(*n)++], 16, p, l);
+        p += l;
+        if (*p == ',') p++;
+    }
+}
+/* an entry's game-mode index: the port's for STANDARD, COMPETITION and CHALLENGE, else the number written (0: none) */
+static unsigned own_menu_index(const char *w)
+{
+    unsigned v = 0;
+    if (str_eq(w, "STANDARD")) return (unsigned)pm_port_value("comp_menu_end_index", 0);
+    if (str_eq(w, "COMPETITION")) return (unsigned)pm_port_value("comp_menu_index", 0);
+    if (str_eq(w, "CHALLENGE")) return (unsigned)pm_port_value("comp_menu_challenge_0", 0);
+    while (*w >= '0' && *w <= '9') v = v * 10u + (unsigned)(*w++ - '0');
+    return *w ? 0u : v;
+}
+static int own_menu_hidden(unsigned v)
+{
+    unsigned k;
+    for (k = 0; k < own_hide_n; k++)
+        if (own_menu_index(own_hide[k]) == v) return 1;
+    return 0;
+}
+static void own_menu_arrange(unsigned long sp, unsigned *list, unsigned *count, unsigned clast, long last_at)
+{
+    unsigned cnt = *count + clast, n0, i, j, m = 0, gone, out[OWN_MENU_MAX], used[OWN_MENU_MAX];
+    int coop;
+    if ((!own_order_n && !own_hide_n) || sp == own_menu_sp) return;
+    own_menu_sp = sp;
+    coop = team_frame_sp == sp && team_frame_n && team_frame_at <= cnt;   /* co-op's went on this menu already */
+    n0 = coop ? team_frame_at : cnt;
+    if (!n0 || n0 > OWN_MENU_MAX) return;
+    for (j = 0; j < n0; j++) used[j] = own_menu_hidden(list[j]);
+    for (i = 0; i < own_order_n; i++)                 /* the owner's order */
+        for (j = 0; j < n0; j++)
+            if (!used[j] && list[j] == own_menu_index(own_order[i])) { out[m++] = list[j]; used[j] = 1; break; }
+    for (j = 0; j < n0; j++)                          /* the rest where they were */
+        if (!used[j]) out[m++] = list[j];
+    if (!m) {
+        say("start menu: every one of the game's own entries is hidden - they stay as the game has them");
+        return;
+    }
+    gone = n0 - m;
+    for (j = 0; j < m; j++) list[j] = out[j];
+    for (j = n0; j < cnt; j++) list[j - gone] = list[j];   /* co-op's after them, moved down */
+    cnt -= gone;
+    *count = cnt - clast;
+    if (last_at > 0) *(unsigned *)(sp + (unsigned long)last_at) = cnt - 1;   /* PAD-2002: the loop's copy of the last */
+    if (coop) team_frame_at -= gone;
+    say("start menu: the game's own entries in the owner's order (%u of %u shown, game-mode indexes %u%s%s)", m, n0,
+        out[0], m > 1 ? " first" : "", gone ? ", the rest hidden" : "");
+}
+
 static void challenge_menu_frame(pm_reg *r)
 {
     unsigned char *sp = FULL_SP(r);
@@ -18971,6 +19044,7 @@ static void challenge_menu_frame(pm_reg *r)
     const char *name;
     unsigned cursor, eat, at;
     if (creg > FULL_REG_LAST || breg > FULL_REG_LAST || !challenge_frame_list(r, &list, &count, &copy)) return;
+    own_menu_arrange((unsigned long)sp, list, count, clast, last_at);   /* Simon (2026-12-15): the game's own, arranged */
     cnt = *count + clast;
     if (slot >= 0) {
         char key[24];
@@ -40417,6 +40491,10 @@ static void msel_arm(void)
                 msel_coop(p + 9);
             } else if (str_starts(p, "coop_own hidden")) {  /* ... co-op's own entries off the start menu */
                 msel_coop_own_hidden = 1;
+            } else if (str_starts(p, "own_order ")) {       /* Simon (2026-12-15): the game's own entries' order */
+                own_menu_list(p + 10, own_order, &own_order_n);
+            } else if (str_starts(p, "own_hide ")) {        /* ... and the ones hidden */
+                own_menu_list(p + 9, own_hide, &own_hide_n);
             } else if (str_starts(p, "practice off")) {     /* ... co-op games and no Practice Mode */
                 msel_practice_off = 1;
             } else if (str_starts(p, "fcaption ")) {        /* ... a top folder's own big word */

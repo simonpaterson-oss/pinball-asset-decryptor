@@ -746,6 +746,12 @@ export function PracticeMap({ m }) {
   const whyNot = (to, how) => {
     if (!drag) return "";
     if (drag.kind === "timer") return timerWhy(to);
+    // Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own entries move among themselves, go to Not
+    // used and come back; one always stays
+    if (drag.kind === "gown") return to === "unused" ? ((scr.own_game || []).length <= 1 ? "One of the game's own entries must stay on the menu." : "")
+      : "The game's own entries stay at the start of the menu. Drop it on another of them to move it.";
+    if (drag.kind === "gownoff") return to === "root" || (typeof to === "string" && to.startsWith("own:")) ? ""
+      : "Drop it on the start menu or on one of the game's own entries to show it again.";
     if (to === "unused") return drag.kind === "new" || drag.kind === "pad" ? "Only what is on the map can go to Not used."
       : drag.kind === "unused" || drag.kind === "genoff" ? "" : "";
     if (drag.kind === "gen") return "A game mode stays in its folder. Drag it to Not used to leave it off the card.";
@@ -796,6 +802,30 @@ export function PracticeMap({ m }) {
     },
     onDrop: (e) => { if (!drag || drag.kind !== "timer") return; e.preventDefault(); e.stopPropagation(); putTimer(g); setDrag(null); setOver(null); },
   });
+  // Simon (2026-12-15): the game's own entries in a new order: `name` put before or after `at` (null: at the end),
+  // shown again if it was hidden
+  const ownPut = (name, at, how) => {
+    const list = (scr.own_game || []).filter((x) => x !== name);
+    const i = at ? list.indexOf(at) + (how === "after" ? 1 : 0) : list.length;
+    list.splice(i < 0 ? list.length : i, 0, name);
+    call("attractmenu.set_practice_options", { own_order: list, own_hide: (scr.own_hidden || []).filter((x) => x !== name) });
+  };
+  const ownTarget = (name) => ({
+    onDragOver: (e) => {
+      if (!drag || (drag.kind !== "gown" && drag.kind !== "gownoff")) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect(), how = e.clientY - r.top < r.height / 2 ? "before" : "after";
+      const to = "own:" + name;
+      if (!over || over.to !== to || over.how !== how) setOver({ to, how, bad: drag.name === name });
+    },
+    onDrop: (e) => {
+      if (!drag || (drag.kind !== "gown" && drag.kind !== "gownoff")) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      if (drag.name !== name) ownPut(drag.name, name, e.clientY - r.top < r.height / 2 ? "before" : "after");
+      setDrag(null); setOver(null);
+    },
+  });
   // a change made on a copy of the tree: fn(copy, node-in-copy) -> the node to flash
   const edit2 = (node, fn) => { const next = copy(tree); const n = node ? atPath(next, pathOf(tree, node)) : null; const out = fn(next, n); commit(next, out); return out; };
   const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
@@ -805,6 +835,7 @@ export function PracticeMap({ m }) {
     if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
     if (to === "unused") return toUnused();
     if (drag.kind === "coopoff") { call("attractmenu.set_coop_shown", drag.key, true); return; }   // shown again
+    if (drag.kind === "gownoff") { ownPut(drag.name, null, "after"); return; }                     // shown again, last
     if (drag.kind === "genoff") {                     // back into its own folder, wherever it is let go
       edit2(drag.of, (_t, n) => { n.off = (n.off || []).filter((o) => o !== drag.orig); if (!n.off.length) delete n.off; return n; });
       return;
@@ -834,6 +865,10 @@ export function PracticeMap({ m }) {
   };
   // onto Not used: a box off the map (with all it holds), or one entry of a folder PAD fills
   const toUnused = () => {
+    if (drag.kind === "gown") {                         // Simon (2026-12-15): the game's own entry hidden
+      call("attractmenu.set_practice_options", { own_hide: [...(scr.own_hidden || []), drag.name] });
+      return;
+    }
     if (drag.kind === "coop") { call("attractmenu.set_coop_shown", drag.key, false); return; }   // co-op's grid: hidden
     if (drag.kind === "gen") {
       const g = drag.g;
@@ -1208,12 +1243,18 @@ export function PracticeMap({ m }) {
                   onSave=${(v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [ce.key]: v } })} />
               </div>`;
             }
-            return html`<div key=${"own" + q.own} class="mm-node mm-page pm-own" style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+            const game = (scr.own_game || []).includes(q.own);   // Simon (2026-12-15): the game's own, movable
+            const oRing = !game || !drag || (drag.kind !== "gown" && drag.kind !== "gownoff") ? ""
+              : over && over.to === "own:" + q.own ? (over.bad ? "deny-over" : over.how === "before" ? "over-before" : "over-after") : "can";
+            return html`<div key=${"own" + q.own} class=${cx("mm-node mm-page pm-own", oRing, drag && drag.kind === "gown" && drag.name === q.own && "dragging")}
+                style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+                draggable=${game}
                 title=${(scr.coop || []).includes(q.own)
                   ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
-                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Its place on the menu is the game's, so it can't be moved. Its words can be changed on the screen below.`}
-                onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}>
-              <${Icon} name="lock" /><span class="mm-name">${gtx(q.own)}</span>
+                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Drag it onto another of the game's entries to move it, or to Not used to hide it. Its words can be changed on the screen below.`}
+                onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); jumpTo(".pm-hero"); }}
+                ...${game ? grab({ kind: "gown", name: q.own }) : {}} ...${game ? ownTarget(q.own) : {}}>
+              ${game ? html`<span class="mm-grip" aria-hidden="true">⠿</span>` : html`<${Icon} name="lock" />`}<span class="mm-name">${gtx(q.own)}</span>
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
             </div>`;
           })}
@@ -1328,7 +1369,7 @@ export function PracticeMap({ m }) {
             <p class="small muted">Drag onto an entry or a game mode. It starts at 10, 5 and 1 minutes: type your own lengths in the box that opens.</p>
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}>
-            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.coop_entries || []).filter((e) => e.hidden).length}</span></div>
+            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.own_hidden || []).length + (scr.coop_entries || []).filter((e) => e.hidden).length}</span></div>
             <p class="small muted">Drag a folder or an entry here to leave it off the card. Drag it back onto the map to use it again.</p>
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${u.kind === "folder" ? `${u.name}, with what is in it. Drag it onto the start menu or a folder to use it again.`
@@ -1341,6 +1382,10 @@ export function PracticeMap({ m }) {
               ${FILLED[u.kind] ? null : html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); forget(u); }}
                 title="Delete it for good, with what is in it. Undo puts it back.">×</button>`}
             </div>`)}
+            ${(scr.own_hidden || []).map((name) => html`<div key=${"go" + name} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${`The game's own ${name}, hidden: the start menu leaves it out. Drag it onto the start menu or one of the game's entries to show it again.`}
+                ...${grab({ kind: "gownoff", name })}>
+              <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${gtx(name)}</span></div>`)}
             ${(scr.coop_entries || []).filter((e) => e.hidden).map((e) => html`<div key=${"c" + e.key} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${`A co-op entry, hidden: co-op's grid offers it no style. Drag it onto the map to show it again with the styles it had.`}
                 ...${grab({ kind: "coopoff", key: e.key })}>
