@@ -18547,35 +18547,44 @@ static const char *pw_word_at(int k, const char *pad)
     return w ? w : pad;
 }
 
-/* Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases", "set a cycle time 1-5
- * seconds"): modeselect.cfg `phrase <path>|<phrase 2>[|<phrase 3>]` - the entry's or folder's name line swaps between
- * its name and these, each `swap_ms` (2 s) on, from its name whenever the cursor comes to it. Not in the List */
+/* Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases"; "The gap of "nothing" between
+ * phrases when they change should be the same - say 0.5 secs. The only timer we need is one for each phrase which tells
+ * it how long to display for"): modeselect.cfg `phrase <path>|<ms>|<phrase 2>|<ms>[|<phrase 3>|<ms>]` - the entry's or
+ * folder's name line shows its name, then each phrase, each for its own time (1-5 s), blank PHRASE_GAP_MS between,
+ * from its name whenever the cursor comes to it. Not in the List */
 #define PHRASES_N 96
-static struct { char key[64]; char p[2][40]; } phrases[PHRASES_N];
+#define PHRASE_GAP_MS 500
+static struct { char key[64]; char p[3][40]; unsigned short ms[3]; } phrases[PHRASES_N];
 static int phrases_n;
-static unsigned long phrase_swap_ms = 2000;
 static void phrase_line(const char *p)
 {
-    unsigned l = 0, b, e;
+    unsigned l = 0, b, e, k;
     while (p[l] && p[l] != '|') l++;
     if (p[l] != '|' || phrases_n >= PHRASES_N || l >= sizeof phrases[0].key) return;
     str_copy(phrases[phrases_n].key, sizeof phrases[0].key, p, l);
-    phrases[phrases_n].p[0][0] = phrases[phrases_n].p[1][0] = 0;
+    for (b = 0; b < 3; b++) { phrases[phrases_n].p[b][0] = 0; phrases[phrases_n].ms[b] = 2000; }
+    phrases[phrases_n].p[0][0] = '-';                  /* slot 0 = the name itself (its time only) */
     p += l + 1;
-    for (b = 0; b < 2 && *p; b++) {
+    for (b = 0; *p && b < 6; b++) {                     /* ms, phrase 2, ms, phrase 3, ms */
         for (e = 0; p[e] && p[e] != '|'; e++) ;
-        str_copy(phrases[phrases_n].p[b], sizeof phrases[0].p[0], p, e);
+        k = (b + 1) / 2;
+        if (b % 2 == 0) {
+            unsigned long v = 0, i;
+            for (i = 0; i < e && p[i] >= '0' && p[i] <= '9'; i++) v = v * 10 + (unsigned long)(p[i] - '0');
+            if (i == e && v >= 1000 && v <= 5000) phrases[phrases_n].ms[k] = (unsigned short)v;
+        } else str_copy(phrases[phrases_n].p[k], sizeof phrases[0].p[0], p, e);
         p += e;
         if (*p == '|') p++;
     }
-    if (phrases[phrases_n].p[0][0]) phrases_n++;
+    if (phrases[phrases_n].p[1][0]) phrases_n++;
 }
 static const char *phrase_now(const char *folder, const char *name)
 {
     static char was[64];
     static unsigned long since;
     char key[64];
-    int k, n;
+    unsigned long total = 0, t;
+    int k, i, n;
     if (!phrases_n || !name) return name;
     if (folder && folder[0]) pm_snprintf(key, sizeof key, "%s/%s", folder, name);
     else pm_snprintf(key, sizeof key, "%s", name);
@@ -18586,9 +18595,16 @@ static const char *phrase_now(const char *folder, const char *name)
     for (k = 0; k < phrases_n; k++)
         if (str_eq(phrases[k].key, key)) break;
     if (k >= phrases_n) return name;
-    n = 1 + (phrases[k].p[0][0] ? 1 : 0) + (phrases[k].p[1][0] ? 1 : 0);
-    n = (int)(((pm_ms() - since) / phrase_swap_ms) % (unsigned long)n);
-    return !n ? name : phrases[k].p[n - 1];
+    n = 1 + (phrases[k].p[1][0] ? 1 : 0) + (phrases[k].p[2][0] ? 1 : 0);
+    for (i = 0; i < n; i++) total += phrases[k].ms[i] + PHRASE_GAP_MS;
+    t = (pm_ms() - since) % total;
+    for (i = 0; i < n; i++) {
+        if (t < phrases[k].ms[i]) return !i ? name : phrases[k].p[i];
+        t -= phrases[k].ms[i];
+        if (t < PHRASE_GAP_MS) return " ";               /* the gap: nothing */
+        t -= PHRASE_GAP_MS;
+    }
+    return name;
 }
 
 static const char *flist_help_of(const char *folder, const char *name)
@@ -40209,11 +40225,6 @@ static void msel_arm(void)
                 fword_line(p + 6);
             } else if (str_starts(p, "phrase ")) {          /* ... and the phrases a name line swaps with */
                 phrase_line(p + 7);
-            } else if (str_starts(p, "swap_ms ")) {         /* their swap time */
-                long v;
-                p += 8;
-                v = (long)number(&p, &ok);
-                if (ok && v >= 1000 && v <= 5000) phrase_swap_ms = (unsigned long)v;
             } else if (str_starts(p, "help ")) {            /* Simon (2026-12-14): help <path>|<text> */
                 const char *bar = p + 5;
                 unsigned l = 0;

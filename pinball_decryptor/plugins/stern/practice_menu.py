@@ -107,6 +107,10 @@ FOLDER_WORD_KEYS = ("hint_open", "hint_play", "hint_hold", "hint_back", "help_en
 PHRASES_MAX = 2                                     # more phrases after the name
 SWAPS = (1, 2, 3, 4, 5)
 SWAP_DEFAULT = 2
+#: Simon (2026-12-15: "The gap of "nothing" between phrases when they change should be the same - say 0.5 secs. The
+#: only timer we need is one for each phrase which tells it how long to display for"): each phrase its own seconds
+#: (:data:`SWAPS`), the name line blank for PHRASE_GAP_MS between them (pad_mode_runtime.c phrase_now)
+PHRASE_GAP_MS = 500
 
 
 def word_of(text, most):
@@ -159,6 +163,18 @@ def phrases_of(raw):
     return [p for p in out if p][:PHRASES_MAX]
 
 
+def secs_of(raw, n):
+    """*n* display times in seconds (the name's first), each one of :data:`SWAPS`, else :data:`SWAP_DEFAULT`."""
+    raw = list(raw) if isinstance(raw, (list, tuple)) else []
+    return [raw[k] if k < len(raw) and raw[k] in SWAPS else SWAP_DEFAULT for k in range(n)]
+
+
+def _phrase_line(path, phrases, secs):
+    """``phrase <path>|<ms>|<phrase 2>|<ms>[|<phrase 3>|<ms>]`` - the name's time, then each phrase and its own."""
+    secs = secs_of(secs, 1 + len(phrases))
+    return "phrase %s|%d|%s" % (path, secs[0] * 1000, "|".join("%s|%d" % (p, t * 1000) for p, t in zip(phrases, secs[1:])))
+
+
 def folder_words(raw):
     """A folder's own words (:data:`FOLDER_WORD_KEYS`), each :func:`word_of` at its word's length."""
     most = {k: n for k, _w, n in WORDS}
@@ -180,6 +196,7 @@ def clean(tree):
         made = _n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help")))
         if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
             made["phrases"] = phrases_of(node.get("phrases"))
+            made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(made["phrases"]))
         if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
             made["words"] = folder_words(node.get("words"))
         # Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system"): a folder's
@@ -210,6 +227,9 @@ def clean(tree):
                 made["helps"] = helps
             if phr:
                 made["entry_phrases"] = phr
+                ps = node.get("entry_phrase_secs") if isinstance(node.get("entry_phrase_secs"), dict) else {}
+                ps = {entry_key(k): v for k, v in ps.items() if entry_key(k)}
+                made["entry_phrase_secs"] = {k: secs_of(ps.get(k), 1 + len(v)) for k, v in phr.items()}
             # Simon (2026-12-14: "removing to make it dormant - invisible to the user"): entries of the folder moved to
             # Not used - left off the card, kept to put back
             off = sorted({entry_key(k) for k in (node.get("off") or ()) if entry_key(k)})
@@ -247,7 +267,6 @@ def clean_options(raw):
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
-           "swap": raw.get("swap") if raw.get("swap") in SWAPS else SWAP_DEFAULT,
            "colors": {}, "words": {}, "coop_names": {}}
     cn = raw.get("coop_names") if isinstance(raw.get("coop_names"), dict) else {}
     for k, pad, _g in COOP_KINDS:                       # Simon (2026-12-14): the owner's names for co-op's entries
@@ -340,7 +359,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "swap")}))
+                                                                                 "width", "rows", "text", "words", "coop_names")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -416,11 +435,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         for k, w in (node.get("words") or {}).items():
             if len(_path(path, node)) <= PATH_MAX:
                 out.append("fword %s|%s|%s" % (_path(path, node), k, w))
-    phrased = False
     for path, node in _walk(tree):                      # ... and the phrases a name line swaps with
         if node.get("phrases") and len(_path(path, node)) <= PATH_MAX and not (node["kind"] == "hold" and not path):
-            out.append("phrase %s|%s" % (_path(path, node), "|".join(node["phrases"])))
-            phrased = True
+            out.append(_phrase_line(_path(path, node), node["phrases"], node.get("phrase_secs")))
     if opts["style"] == "back":
         out.append("style back")
     if opts["style"] == "list":
@@ -473,8 +490,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
                 if shown and node.get("helps", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
                     out.append("help %s/%s|%s" % (full, shown, node["helps"][shown]))
                 if shown and node.get("entry_phrases", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append("phrase %s/%s|%s" % (full, shown, "|".join(node["entry_phrases"][shown])))
-                    phrased = True
+                    out.append(_phrase_line("%s/%s" % (full, shown), node["entry_phrases"][shown],
+                                            (node.get("entry_phrase_secs") or {}).get(shown)))
             entries += len(times)
             used_times = True
         elif kind == "modes" and modes and not used_modes:
@@ -487,8 +504,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
                 if node.get("helps", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
                     out.append("help %s/%s|%s" % (full, shown, node["helps"][orig]))
                 if node.get("entry_phrases", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append("phrase %s/%s|%s" % (full, shown, "|".join(node["entry_phrases"][orig])))
-                    phrased = True
+                    out.append(_phrase_line("%s/%s" % (full, shown), node["entry_phrases"][orig],
+                                            (node.get("entry_phrase_secs") or {}).get(orig)))
             for ln in modes:                            # Simon (2026-12-14): a game mode's lengths, after its line
                 orig = _mode_name(ln)
                 if (node.get("times") or {}).get(orig):
@@ -502,8 +519,6 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     if modes and not used_modes:
         out += modes
         entries += len(modes)
-    if phrased and opts["swap"] != SWAP_DEFAULT:        # Simon (2026-12-15): the swap time (the runtime's own: 2 s)
-        out.append("swap_ms %d" % (opts["swap"] * 1000))
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"
@@ -650,8 +665,8 @@ def screen(project=None, opts=None):
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),
                        "play": word("hint_play")},
-                pad_words={k: w for k, w, _n in WORDS}, folder_keys=list(FOLDER_WORD_KEYS), swap=o["swap"],
-                swaps=list(SWAPS), phrases_max=PHRASES_MAX,
+                pad_words={k: w for k, w, _n in WORDS}, folder_keys=list(FOLDER_WORD_KEYS),
+                swaps=list(SWAPS), swap_default=SWAP_DEFAULT, phrase_gap_ms=PHRASE_GAP_MS, phrases_max=PHRASES_MAX,
                 words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],
                 text=o["text"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})

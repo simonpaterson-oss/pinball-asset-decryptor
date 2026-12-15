@@ -16,25 +16,7 @@ for (const f of ["svcmenu", "playopts"]) {
   }
 }
 
-// Simon (2026-12-15: "we need to be able to set a cycle time 1-5 seconds use +/- style controls"): how long each phrase
-// of a name line stays on before the next (practice_menu SWAPS)
-function SwapTime({ p }) {
-  const opts = p.options || {};
-  const swaps = (p.screen || {}).swaps || [1, 2, 3, 4, 5];
-  const v = opts.swap || 2;
-  const lo = swaps[0], hi = swaps[swaps.length - 1];
-  const set = (n) => call("attractmenu.set_practice_options", { swap: Math.max(lo, Math.min(hi, n)) });
-  return html`<div class="row" style="gap:10px;align-items:center"
-      title=${`How long each phrase stays on screen before the next one shows.\nOnly entries and folders with a 2nd or 3rd phrase swap.\n${lo} to ${hi} seconds.`}>
-    <span>Phrase swap time</span>
-    <span class="am-step"><button type="button" disabled=${v <= lo} onClick=${() => set(v - 1)} aria-label="Shorter">−</button>
-      <span class="am-step-v">${v} s</span>
-      <button type="button" disabled=${v >= hi} onClick=${() => set(v + 1)} aria-label="Longer">+</button></span>
-    <span class="small muted">${lo} to ${hi} s. Only for names with more than one phrase.</span>
-  </div>`;
-}
-
-function Countdown({ m, p }) {
+function Countdown({ m }) {
   const counts = [{ value: "", label: `The game's own (${m.game_count || 10} seconds)` }];
   for (let c = m.count_min || 10; c <= (m.count_max || 60); c += m.count_step || 5) counts.push({ value: String(c), label: `${c} seconds` });
   const noCount = "PAD does not know where this game keeps its start menu countdown yet, so this would change nothing.";
@@ -49,7 +31,6 @@ function Countdown({ m, p }) {
         onChange=${(v) => call("attractmenu.set_start_menu_row", v)} />
     </div>
     ${!m.count_known ? html`<span class="small muted">${noCount}</span>` : null}
-    ${p && p.tree ? html`<div style="margin-top:12px"><${SwapTime} p=${p} /></div>` : null}
   <//>`;
 }
 
@@ -59,7 +40,7 @@ export default function AttractMenuTab() {
   return html`<div class="page po-page">
     <${PageHead} title="Attract menu" sub="The menu both flipper buttons open in attract: how long it waits, and the folders under PRACTICE." />
     ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div class="am-body">
-      <${Countdown} m=${a.startmenu || {}} p=${m} />
+      <${Countdown} m=${a.startmenu || {}} />
       ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}
       ${!m.practice ? html`<${Note} kind="warn">PRACTICE needs Practice Mode, which is not ticked on the Service menu tab. Without it there is no PRACTICE on the menu.
         <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}

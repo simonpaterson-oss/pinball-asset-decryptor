@@ -253,7 +253,7 @@ class PlayOptionsTab(TabService):
         if not project or not isinstance(changes, dict):
             return False
         changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors", "width", "rows",
-                                                "text", "words", "coop_names", "swap") if k in changes}
+                                                "text", "words", "coop_names") if k in changes}
         if any(PMn.why_not(PMn.options(project), k, v, PMn.load(project)) for k, v in changes.items() if k in ("style", "hold")):
             self.publish()
             return False

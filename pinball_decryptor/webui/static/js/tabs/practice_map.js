@@ -41,7 +41,7 @@ function filledKids(node, m) {
 const minutesWords = (n) => `${n} MINUTE${n === 1 ? "" : "S"}`;
 function madeKids(node, m) {
   const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node,
-    phrases: (node.entry_phrases || {})[orig] || [],
+    phrases: (node.entry_phrases || {})[orig] || [], phrase_secs: (node.entry_phrase_secs || {})[orig] || [],
     times: kind === "mode" ? ((node.times || {})[orig] || []) : [] });
   const off = new Set(node.off || []);                 // Simon (2026-12-14): the ones moved to Not used are off the card
   const ft = (node.times || []).length ? node.times.map(minutesWords) : (m.minutes || []);   // the owner's lengths, else PAD's
@@ -214,19 +214,24 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const playOwn = hintKind === "game" && wordHere("hint_play")[1] !== "game";
   const hint = !cur ? "" : coopE ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
     : wordHere("hint_" + hintKind)[0] || hints[hintKind] || "";
-  // Simon (2026-12-15: "The preview window will also need to reflect the cycling"): the name line swaps between the
-  // name and its phrases every `swap` seconds, from the name each time the step changes (pad_mode_runtime.c phrase_now)
+  // Simon (2026-12-15: "The preview window will also need to reflect the cycling"; "The gap of "nothing" between
+  // phrases ... say 0.5 secs. The only timer we need is one for each phrase"): the name line shows the name and each
+  // phrase for its own time, blank for the gap between, from the name each time the step changes (pad_mode_runtime.c
+  // phrase_now)
   const phr = cur && !inList && cur.kind !== "own" && cur.kind !== "back" && !cur.root ? [cur.name, ...(cur.phrases || [])] : [];
-  const [pi, setPi] = useState(0);
-  const swapMs = ((m.options || {}).swap || 2) * 1000;
+  const secs = phr.map((_p, k) => ((cur && cur.phrase_secs) || [])[k] || scr.swap_default || 2);
+  const gapMs = scr.phrase_gap_ms || 500;
+  const [pi, setPi] = useState(0);                     // even = phrase pi/2 on, odd = the gap after it
   useEffect(() => {
     setPi(0);
     if (phr.length < 2) return undefined;
-    const t = setInterval(() => setPi((k) => k + 1), swapMs);
-    return () => clearInterval(t);
-  }, [curKey, phr.join("|"), swapMs]);
+    let k = 0, t;
+    const next = () => { t = setTimeout(() => { k += 1; setPi(k); next(); }, k % 2 ? gapMs : secs[(k / 2) % phr.length] * 1000); };
+    next();
+    return () => clearTimeout(t);
+  }, [curKey, phr.join("|"), secs.join(","), gapMs]);
   const count = String(m.countdown || 10);
-  const second = phr.length > 1 ? phr[pi % phr.length] : second0;
+  const second = phr.length > 1 ? (pi % 2 ? " " : phr[(pi / 2) % phr.length]) : second0;
   const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
@@ -503,19 +508,32 @@ function HelpLine({ sel, max, onSave }) {
 
 // Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases"): the picked entry's or folder's
 // name line and the phrases it swaps with on the machine (Step styles; a List row shows the name only)
-function PhraseBox({ sel, max, most, swap, onRename, onSave }) {
+// Simon (2026-12-15: "The only timer we need is one for each phrase which tells it how long to display for"): each
+// phrase's own time, with - / +; the line goes blank for half a second between phrases
+function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
   const list = [sel.name, ...(sel.phrases || [])];
   const [vals, setVals] = useState(list);
   useEffect(() => setVals([sel.name, ...(sel.phrases || [])]), [sel, (sel.phrases || []).join("|")]);
+  const lo = swaps[0], hi = swaps[swaps.length - 1];
+  const secs = [0, 1, 2].map((k) => (sel.phrase_secs || [])[k] || 2);
+  const kept = () => [1, 2].slice(0, most).map((j) => nameOf(vals[j], max));
   const save = (k, v) => {
     const t = nameOf(v, max);
     if (k === 0) { if (t && t !== sel.name) onRename(t); return; }
-    const next = [1, 2].slice(0, most).map((j) => (j === k ? t : nameOf(vals[j], max))).filter(Boolean);
-    if (next.join("|") !== (sel.phrases || []).join("|")) onSave(next);
+    const all = kept(); all[k - 1] = t;
+    const next = all.filter(Boolean);
+    const nextSecs = [secs[0], ...all.map((p, j) => (p ? secs[j + 1] : null)).filter((x) => x != null)];
+    if (next.join("|") !== (sel.phrases || []).join("|")) onSave(next, nextSecs);
   };
+  const setSecs = (k, n) => {
+    const now = [secs[0], ...(sel.phrases || []).map((_p, j) => secs[j + 1])];
+    now[k] = Math.max(lo, Math.min(hi, n));
+    onSave(sel.phrases || [], now);
+  };
+  const swapping = (sel.phrases || []).length > 0;
   return html`<div class="pm-phrases">
-    <div class="small muted">Name line for <b>${sel.name}</b>: phrases 2 and 3 swap with the name every ${swap} s on the machine.
-      Leave them empty and the name stays still. A List row shows the name only.</div>
+    <div class="small muted">Name line for <b>${sel.name}</b>: it shows each phrase in turn, for the time beside it,
+      with ${gap / 1000} s of nothing between. Leave phrases 2 and 3 empty and the name stays still. A List row shows the name only.</div>
     ${[0, 1, 2].slice(0, most + 1).map((k) => html`<label key=${k} class="pm-phrase-row">
       <span class="small">Phrase ${k + 1}</span>
       <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${max} placeholder=${k ? "Optional" : ""}
@@ -524,7 +542,15 @@ function PhraseBox({ sel, max, most, swap, onRename, onSave }) {
         onBlur=${(e) => save(k, e.currentTarget.value)}
         onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} />
       <span class="sm-count">${(vals[k] || "").length}/${max}</span>
-      <span class="small muted">${k ? "" : "the name"}</span></label>`)}
+      ${(() => {
+        const on = swapping && (k === 0 || (sel.phrases || [])[k - 1]);
+        const v = secs[k];
+        return html`<span class="am-step" title=${on ? `How long this phrase stays on screen. ${lo} to ${hi} seconds.`
+            : k === 0 ? "Add a 2nd phrase first. A name on its own stays on screen." : "Type this phrase first."}>
+          <button type="button" disabled=${!on || v <= lo} onClick=${(e) => { e.preventDefault(); setSecs(k, v - 1); }} aria-label="Shorter">−</button>
+          <span class="am-step-v">${on ? v + " s" : "–"}</span>
+          <button type="button" disabled=${!on || v >= hi} onClick=${(e) => { e.preventDefault(); setSecs(k, v + 1); }} aria-label="Longer">+</button></span>`;
+      })()}</label>`)}
   </div>`;
 }
 
@@ -889,9 +915,15 @@ export function PracticeMap({ m }) {
     help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
     // Simon (2026-12-15): the phrases a name line swaps with, and a folder's own helper text
     canPhrase: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
-    phrases: (c, list) => (c.of
-      ? edit2(c.of, (_t, n) => { n.entry_phrases = { ...(n.entry_phrases || {}) }; if (list.length) n.entry_phrases[c.orig] = list; else delete n.entry_phrases[c.orig]; if (!Object.keys(n.entry_phrases).length) delete n.entry_phrases; return null; })
-      : edit2(c, (t, n) => { if (list.length) n.phrases = list; else delete n.phrases; pickIn(t, n); return null; })),
+    phrases: (c, list, secs) => (c.of
+      ? edit2(c.of, (_t, n) => {
+        n.entry_phrases = { ...(n.entry_phrases || {}) }; n.entry_phrase_secs = { ...(n.entry_phrase_secs || {}) };
+        if (list.length) { n.entry_phrases[c.orig] = list; n.entry_phrase_secs[c.orig] = secs; }
+        else { delete n.entry_phrases[c.orig]; delete n.entry_phrase_secs[c.orig]; }
+        if (!Object.keys(n.entry_phrases).length) { delete n.entry_phrases; delete n.entry_phrase_secs; }
+        return null;
+      })
+      : edit2(c, (t, n) => { if (list.length) { n.phrases = list; n.phrase_secs = secs; } else { delete n.phrases; delete n.phrase_secs; } pickIn(t, n); return null; })),
     words: (folder, k, v) => {
       const most = Object.fromEntries(((m.screen || {}).word_list || []).map(([kk, _w, n]) => [kk, n]));
       const t = String(v || "").replace(/\|/g, " ").toUpperCase().trim().slice(0, most[k] || 60);
@@ -1193,7 +1225,8 @@ export function PracticeMap({ m }) {
       <div class="pm-hero-row">
         <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
         ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${(m.screen || {}).phrases_max || 2}
-          swap=${(m.options || {}).swap || 2} onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list) => edits.phrases(sel, list)} />` : null}
+          swaps=${(m.screen || {}).swaps || [1, 2, 3, 4, 5]} gap=${(m.screen || {}).phrase_gap_ms || 500}
+          onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
         ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} onSave=${(v) => edits.help(sel, null, v)} />` : null}
         <${FolderWords} m=${m} folders=${nav.folders} group=${group}
           style=${(nav.folders.length && nav.folders[nav.folders.length - 1].style) || (m.options || {}).style || "step"}
