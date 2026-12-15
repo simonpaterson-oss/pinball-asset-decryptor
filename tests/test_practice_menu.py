@@ -431,7 +431,7 @@ def test_the_runtime_reads_the_own_entries_lines():
 def test_the_page_may_save_the_own_entries_text():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "pinball_decryptor/webui/tabs/playopts.py").read_text(encoding="utf-8")
-    assert '"own_hide", "own_text", "step_text")' in src              # set_practice_options lets them through
+    assert '"own_hide", "own_text", "step_text", "chal_hide")' in src   # set_practice_options lets them through
 
 
 def test_co_ops_own_words_change_only_when_the_owner_changes_them():
@@ -478,3 +478,12 @@ def test_the_games_challenges_take_the_owners_words(monkeypatch):
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
     assert "chal_text_frame(list, cnt, cursor, other, on, frame_moving > 0);" in src
+
+
+def test_a_challenge_left_off_goes_on_the_hide_line_by_its_index():
+    """Simon (2026-12-15: "ALL of the original boxes that were grey are not draggable"): a challenge after the first is
+    left off the start menu by its game-mode index (the runtime's own_menu_hidden takes an index as it takes a name)."""
+    o = PMn.clean_options({"chal_hide": ["5", "x", 0, 7], "own_hide": ["COMPETITION"]})
+    assert o["chal_hide"] == ["5", "7"]
+    assert "own_hide COMPETITION,5,7" in PMn.arrange("", [], None, opts=o).splitlines()
+    assert "own_hide 5" in PMn.arrange("", [], None, opts=PMn.clean_options({"chal_hide": [5]})).splitlines()

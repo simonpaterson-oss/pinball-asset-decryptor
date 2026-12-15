@@ -121,6 +121,24 @@ class AttractMenuTab(TabService):
         self.publish()
         return True
 
+    # Simon (2026-12-15: "ALL of the original boxes that were grey are not draggable"): one of co-op's styles dragged
+    # to Not used and back - its cell in co-op's own grid (the same as Play options > Co-op & Teams)
+    @rpc
+    def set_style_shown(self, group, style, on):
+        """Switch *style* of co-op's *group* (standard, coop, teams, challenge) on or off in co-op's grid."""
+        from ...plugins.stern import coop_play as CP
+        project = self._project()
+        if not project or group not in CP.GRID_GROUPS or style not in CP.STYLES_DEFAULT or not CP.load(project):
+            return False
+        if not on and (group, style) in CP.GRID_ALWAYS:
+            return False
+        CP.save_grid(project, group, style, bool(on))
+        po = self._po()
+        if po is not None:
+            po.publish()
+        self.publish()
+        return True
+
     # ---- Simon (2026-12-14: "this is all editable in the service menu preview"): the game's own lines on its start
     # menu (CHOOSE YOUR MODE OF PLAY, STANDARD, NORMAL PLAY, the hint ...) are the Text tab's rows: a change made on the
     # screen is that tab's replacement, for every row with those words, as the Text tab's own Apply does

@@ -309,6 +309,10 @@ def clean_options(raw):
            # Simon (2026-12-15): the game's own entries' order and the hidden ones (one always shows)
            "own_order": list(dict.fromkeys(e for e in (raw.get("own_order") or ()) if e in OWN_ENTRIES)),
            "own_hide": list(dict.fromkeys(e for e in (raw.get("own_hide") or ()) if e in OWN_ENTRIES)),
+           # Simon (2026-12-15: "ALL of the original boxes that were grey are not draggable"): the game's challenges a
+           # start menu lists after CHALLENGE (Godzilla: King of the Monsters Time Attack), left off by their game-mode
+           # index - pad_mode_runtime.c own_menu_hidden takes an index as it takes a name
+           "chal_hide": list(dict.fromkeys(str(e) for e in (raw.get("chal_hide") or ()) if str(e).isdigit() and 0 < int(e) < 100)),
            "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}, "own_text": {}, "step_text": {}}
     # Simon (2026-12-15: "All timers wherever possible should be editable"): co-op's own start menu words - its entries'
     # name lines, TEAMS' team games and each style's step - the owner's name, phrases (each its own seconds) and help
@@ -436,7 +440,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -490,8 +494,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("coop_own hidden")
     if own_shown(opts) != [e for e in OWN_ENTRIES if e not in opts["own_hide"]]:   # ... the game's own, reordered
         out.append("own_order %s" % ",".join(own_shown(opts)))
-    if opts["own_hide"]:                                # ... and hidden
-        out.append("own_hide %s" % ",".join(opts["own_hide"]))
+    if opts["own_hide"] or opts["chal_hide"]:           # ... and hidden (a challenge by its game-mode index)
+        out.append("own_hide %s" % ",".join(opts["own_hide"] + opts["chal_hide"]))
     for e, v in opts["own_text"].items():               # ... and their help and phrases (ownword: the line they go on)
         out.append("ownword %s|%s" % (e, (own_words or {}).get(e) or e))
         if v.get("phrases"):
@@ -803,6 +807,27 @@ def coop_today(project):
     return _captioned(out)
 
 
+def game_challenge_indexes(project):
+    """The game-mode index of each of the game's challenges on the start menu (the port's comp_menu_challenge_<n>, in
+    the order of :func:`game_challenges`), [] when PAD has no port for the game."""
+    try:
+        from . import coop_play as CP
+        from . import mode_project as MP
+        prof = CP.project_title(project) if project else None
+        if prof is None:
+            return []
+        port = MP.read_port(MP.port_path(prof))
+        out = []
+        for n in range(8):
+            v = str(port["value"].get("comp_menu_challenge_%d" % n, "")).split("#")[0].strip()
+            if not v.isdigit():
+                break
+            out.append(int(v))
+        return out
+    except Exception:                                   # noqa: BLE001 - no port: none
+        return []
+
+
 def game_challenges(project):
     """The names of the game's own challenges (CHALLENGE's list on the start menu), from the project's port, in the
     machine's capitals ([] when PAD has no port for the game)."""
@@ -857,8 +882,11 @@ def own_branches(project, opts=None, entries=None):
     if step("standard", "STANDARD"):
         out["STANDARD"] = step("standard", "STANDARD")
     ch = []
+    idx = game_challenge_indexes(project)
     for i, name in enumerate(game_challenges(project)):
         node = dict(leaf(name, "challenge", "CHALLENGE"), key="chal/%d" % i)   # its own words (no co-op words)
+        if i < len(idx):
+            node["index"] = idx[i]
         if step("challenge", "CHALLENGE"):
             node["items"] = step("challenge", name)
         ch.append(node)
@@ -878,6 +906,21 @@ def own_branches(project, opts=None, entries=None):
                 shapes.append(node)
             out[e["name"]] = shapes
     return out
+
+
+def styles_off(project):
+    """Simon (2026-12-15): co-op's styles switched off in its grid (Play options > Co-op & Teams), as ``[group, style]``,
+    for the map's Not used list - only with co-op's characters on the card (no style step without them), never a style
+    co-op always offers (CP.GRID_ALWAYS)."""
+    try:
+        from . import coop_play as CP
+        if not project or not CP.load(project) or not CP.load_characters(project):
+            return []
+        mask = CP.load_grid(project)
+        return [[g, st] for g in CP.GRID_GROUPS for st in CP.STYLES_DEFAULT
+                if not mask & CP.grid_bit(g, st) and (g, st) not in CP.GRID_ALWAYS]
+    except Exception:                                   # noqa: BLE001 - co-op unreadable: none
+        return []
 
 
 def _captioned(folders):
@@ -951,7 +994,10 @@ def screen(project=None, opts=None):
     if o["coop_own"] == "off":                       # hidden from the start menu: not drawn on it
         coop = []
     more.update(own_game=own_shown(o), own_hidden=list(o["own_hide"]))   # Simon (2026-12-15): the game's own entries
-    more["own_branches"] = own_branches(project, o, entries)       # what they open, drawn greyed on the map
+    more["own_branches"] = own_branches(project, o, entries)       # what they open, drawn on the map
+    more["chal_hide"] = list(o["chal_hide"])
+    more["chal_names"] = dict(zip([str(i) for i in game_challenge_indexes(project)], game_challenges(project)))
+    more["styles_off"] = styles_off(project)
     return dict(SPIKE2_SCREEN, own=own_shown(o) + coop, coop=coop, coop_entries=entries, **more, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),

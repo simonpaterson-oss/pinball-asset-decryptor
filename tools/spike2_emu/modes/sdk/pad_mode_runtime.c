@@ -6236,6 +6236,20 @@ void pm_message_restore(unsigned id)
         }
 }
 
+/* Simon (2026-12-15): message id's words as the game has them, under any borrow of ours (its saved words), or 0 */
+static const char *message_own_text(unsigned id)
+{
+    unsigned count, i;
+    unsigned short *remap;
+    if (!(can & PM_CAN_MESSAGES) || !id) return 0;
+    count = *(unsigned *)(unsigned long)data("message_count");
+    remap = *(unsigned short **)(unsigned long)data("message_remap");
+    if (!remap || id >= count || remap[id] >= count) return 0;
+    for (i = 0; i < N_BORROW; i++)
+        if (borrow[i].held && borrow[i].idx == remap[id]) return borrow[i].old ? borrow[i].old[0] : 0;
+    return *message_slot(remap[id]) ? (*message_slot(remap[id]))[0] : 0;
+}
+
 /* PAD-1369: message id's own words (its first language, as the game's table has them), or 0 */
 static const char *message_text(unsigned id)
 {
@@ -18512,7 +18526,7 @@ static int flist_on, flist_up, flist_back, flist_root;
 static int fback_on;                            /* modeselect.cfg `style back` */
 /* Simon (2026-12-14: "User MAY want help text on each item ... perhaps under the menu list in it's own box"):
  * modeselect.cfg `help <path>|<text>` - a folder's or entry's help line by its full path, shown under the List's rows */
-#define FLIST_HELPS 128
+#define FLIST_HELPS 256                      /* Simon (2026-12-15): the start menu's own entries' and co-op's steps' too */
 static struct { char key[64]; char text[96]; } flist_helps[FLIST_HELPS];
 static int flist_n_helps;
 /* Simon (2026-12-14: "this is all editable in the service menu preview"): the start menu's own words PAD writes, each
@@ -18604,7 +18618,7 @@ static const char *pw_word_at(int k, const char *pad)
  * it how long to display for"): modeselect.cfg `phrase <path>|<ms>|<phrase 2>|<ms>[|<phrase 3>|<ms>]` - the entry's or
  * folder's name line shows its name, then each phrase, each for its own time (2-10 s; Simon, 2026-12-15: "a min of 2 secs, max 10"), blank PHRASE_GAP_MS between,
  * from its name whenever the cursor comes to it. Not in the List */
-#define PHRASES_N 96
+#define PHRASES_N 192                       /* ... the same */
 #define PHRASE_GAP_MS 500
 static struct { char key[64]; char p[3][40]; unsigned short ms[3]; } phrases[PHRASES_N];
 static int phrases_n;
@@ -18711,12 +18725,27 @@ static void own_text_off(void)
     own_text_on = 0;
     own_text_idx = -1;
 }
-/* CHALLENGE's line back to the game's - not while the cursor is on ours, whose caption PAD letters by the same id */
-static void own_text_cid_off(int on)
+/* a caption lettered by its id back to the game's - not while the cursor is on (or arriving on) ours or one of co-op's
+ * entries, which letter that same caption by the same id (one borrow, never two of one line) */
+static void own_text_cid_off(int keep)
 {
-    if (own_text_cid && !on) pm_message_restore(own_text_cid);
+    if (own_text_cid && !keep) pm_message_restore(own_text_cid);
     own_text_cid = 0;
 }
+/* the port's challenge entries: is game-mode index v one of them (comp_menu_challenge_<n>) */
+static int own_is_challenge(unsigned v)
+{
+    char kv[40];
+    int n;
+    long x;
+    for (n = 0; n < 8; n++) {
+        pm_snprintf(kv, sizeof kv, "comp_menu_challenge_%d", n);
+        if ((x = pm_port_value(kv, -1)) < 0) return 0;
+        if ((unsigned)x == v) return 1;
+    }
+    return 0;
+}
+static int sty_menu_busy(void);                 /* below: co-op's style step open, or a style taken */
 /* each start menu frame: the entry under the cursor (not ours, not co-op's) */
 static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, int other, int on, int moving)
 {
@@ -18727,15 +18756,20 @@ static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, 
     own_help_now = 0;
     own_text_ms = pm_ms() | 1ul;
     if (!own_text_n) return;
+    /* Simon (2026-12-15, review): CHALLENGE is each of the game's challenge entries (Godzilla: King of the Monsters and
+     * its Time Attack, both under the word CHALLENGE) */
     if (!other && cursor < cnt && !moving)
         for (k = 0; k < own_text_n; k++)
-            if (list[cursor] == own_menu_index(own_text[k].key)) { hit = k; break; }
-    if (hit < 0) { own_text_off(); own_text_cid_off(on || moving); return; }   /* arriving on ours: PAD letters it */
+            if (list[cursor] == own_menu_index(own_text[k].key)
+                || (str_eq(own_text[k].key, "CHALLENGE") && own_is_challenge(list[cursor]))) { hit = k; break; }
+    if (hit < 0) { own_text_off(); own_text_cid_off(on || moving || other); return; }   /* ours / co-op's letter it */
     pm_snprintf(key, sizeof key, "@%s", own_text[hit].key);
     own_help_now = flist_help_of("", key);
-    /* Simon (2026-12-15, emulator): CHALLENGE's big word is the caption PAD's MODE CHALLENGE letters (the port's
-     * challenge_menu_frame_caption_msg) - the words "CHALLENGE" found in the table are another line */
-    cid = str_eq(own_text[hit].key, "CHALLENGE") ? pm_port_value("challenge_menu_frame_caption_msg", 0) : 0;
+    /* Simon (2026-12-15, emulator + review): STANDARD's and CHALLENGE's big words are captions co-op's entries and PAD's
+     * MODE CHALLENGE letter too (the port's comp_menu_end_caption_msg, challenge_menu_frame_caption_msg): lettered by
+     * that same id, so there is one borrow of the line (the words "CHALLENGE" found in the table are another line) */
+    cid = str_eq(own_text[hit].key, "CHALLENGE") ? pm_port_value("challenge_menu_frame_caption_msg", 0)
+        : str_eq(own_text[hit].key, "STANDARD") ? pm_port_value("comp_menu_end_caption_msg", 0) : 0;
     if (cid > 0) {
         own_text_off();
         w = phrase_now("", key);
@@ -18743,7 +18777,7 @@ static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, 
         if (pm_message_set((unsigned)cid, w)) own_text_cid = (unsigned)cid;
         return;
     }
-    own_text_cid_off(on);
+    own_text_cid_off(0);
     if (own_text[hit].idx == -2) {
         own_text[hit].idx = coop_msg_find(own_text[hit].words);
         if (own_text[hit].idx < 0) say("start menu: %s's line \"%s\" not found - its phrases stay off", own_text[hit].key, own_text[hit].words);
@@ -18788,12 +18822,13 @@ static void chal_text_frame(const unsigned *list, unsigned cnt, unsigned cursor,
         return;
     }
     if (flist_help_of("", key)) own_help_now = flist_help_of("", key);
+    if (sty_menu_busy()) { chal_text_n = -1; return; }    /* Simon (2026-12-15, review): co-op's style step has the line */
     pm_snprintf(kv, sizeof kv, "comp_menu_challenge_msg_%d", hit);
     id = (unsigned)pm_port_value(kv, 0);
     if (!id || (!phrase_has(key) && !sname_of(key))) return;
     if (chal_text_n >= 0 && chal_text_msg != id) pm_message_restore(chal_text_msg);
-    if (chal_text_n != hit && !chal_orig[hit][0] && message_text(id))
-        str_copy(chal_orig[hit], sizeof chal_orig[hit], message_text(id), sizeof chal_orig[hit] - 1);
+    if (chal_text_n != hit && !chal_orig[hit][0] && message_own_text(id))   /* the game's, under co-op's letters */
+        str_copy(chal_orig[hit], sizeof chal_orig[hit], message_own_text(id), sizeof chal_orig[hit] - 1);
     nm = sname_of(key);
     w = phrase_now("", key);
     if (w == key) w = nm ? nm : chal_orig[hit][0] ? chal_orig[hit] : 0;
@@ -25345,6 +25380,12 @@ static void smc_arm(void)
 #else
     (void)smc_count_of;                       /* Spike 3: no port names its countdown yet */
 #endif
+}
+
+/* Simon (2026-12-15, review): co-op's style step is open, or a style was taken - co-op letters the entry's line */
+static int sty_menu_busy(void)
+{
+    return smn.open || smn.taken;
 }
 
 /* Simon (2026-12-15): the key of co-op's start menu step up now (sname_line), 0 none: a style or team game shown, or
