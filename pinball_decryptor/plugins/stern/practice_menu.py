@@ -137,7 +137,7 @@ FOLDER_WORD_KEYS = ("hint_open", "hint_play", "hint_hold", "hint_back", "help_en
 #: Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases", "set a cycle time 1-5
 #: seconds"): an entry's or folder's name line swaps between its name and up to two more phrases, each shown SWAP seconds
 PHRASES_MAX = 2                                     # more phrases after the name
-SWAPS = (1, 2, 3, 4, 5)
+SWAPS = tuple(range(2, 11))                   # Simon (2026-12-15): "a min of 2 secs, max 10 ... PER PHRASE"
 SWAP_DEFAULT = 2
 #: Simon (2026-12-15: "The gap of "nothing" between phrases when they change should be the same - say 0.5 secs. The
 #: only timer we need is one for each phrase which tells it how long to display for"): each phrase its own seconds

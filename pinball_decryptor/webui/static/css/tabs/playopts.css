@@ -273,3 +273,18 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-ro:hover { opacity: .85; }
 .pm-board .pm-ro .mm-name { font-style: italic; }
 .pm-board .mm-wire.pm-ro-wire { stroke-dasharray: 4 4; opacity: .6; }
+/* Simon (2026-12-15): the help text and alternative text lozenges under a map box, and the dock's two items */
+.pm-board .pm-loz { position: absolute; height: 18px; box-sizing: border-box; display: flex; align-items: center; gap: 5px;
+  padding: 0 4px 0 6px; border-radius: 9px; font-size: 11px; cursor: pointer; overflow: hidden; z-index: 2; }
+.pm-board .pm-loz-alt { background: rgba(232, 134, 42, .18); border: 1px solid #e8862a; color: #f3c08e; }
+.pm-board .pm-loz-help { background: rgba(74, 163, 223, .16); border: 1px solid #4aa3df; color: #a9d4f1; }
+.pm-board .pm-loz.on { box-shadow: 0 0 0 2px #fff; }
+.pm-board .pm-loz-i { font-weight: 700; flex: none; }
+.pm-board .pm-loz-t { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-board .pm-loz .mm-x { position: static; flex: none; padding: 0 2px; line-height: 1; }
+.pm-board .pm-loz-pop { position: absolute; z-index: 20; width: 440px; box-sizing: border-box; padding: 10px; border-radius: 8px;
+  background: var(--panel, #1e2126); border: 1px solid #8a8f98; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+.pm-board .pm-loz-pop .row { justify-content: flex-end; margin-top: 6px; }
+.pm-board .mm-pool .pm-new-alt, .pm-board .mm-pool .pm-new-help { position: relative; left: auto; top: auto; }
+.pm-new-alt { border: 1px dashed #e8862a; color: #f3c08e; }
+.pm-new-help { border: 1px dashed #4aa3df; color: #a9d4f1; margin-top: 6px; }

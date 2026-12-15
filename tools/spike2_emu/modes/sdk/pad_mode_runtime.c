@@ -18598,7 +18598,7 @@ static const char *pw_word_at(int k, const char *pad)
 /* Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases"; "The gap of "nothing" between
  * phrases when they change should be the same - say 0.5 secs. The only timer we need is one for each phrase which tells
  * it how long to display for"): modeselect.cfg `phrase <path>|<ms>|<phrase 2>|<ms>[|<phrase 3>|<ms>]` - the entry's or
- * folder's name line shows its name, then each phrase, each for its own time (1-5 s), blank PHRASE_GAP_MS between,
+ * folder's name line shows its name, then each phrase, each for its own time (2-10 s; Simon, 2026-12-15: "a min of 2 secs, max 10"), blank PHRASE_GAP_MS between,
  * from its name whenever the cursor comes to it. Not in the List */
 #define PHRASES_N 96
 #define PHRASE_GAP_MS 500
@@ -18619,7 +18619,7 @@ static void phrase_line(const char *p)
         if (b % 2 == 0) {
             unsigned long v = 0, i;
             for (i = 0; i < e && p[i] >= '0' && p[i] <= '9'; i++) v = v * 10 + (unsigned long)(p[i] - '0');
-            if (i == e && v >= 1000 && v <= 5000) phrases[phrases_n].ms[k] = (unsigned short)v;
+            if (i == e && v >= 2000 && v <= 10000) phrases[phrases_n].ms[k] = (unsigned short)v;
         } else str_copy(phrases[phrases_n].p[k], sizeof phrases[0].p[0], p, e);
         p += e;
         if (*p == '|') p++;

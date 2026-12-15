@@ -234,7 +234,7 @@ def test_co_op_entries_are_exposed_not_changed(tmp_path):
 # gap of "nothing" between phrases ... say 0.5 secs. The only timer we need is one for each phrase")
 def test_phrases_and_folder_words_are_kept():
     from pinball_decryptor.plugins.stern import practice_menu as P
-    t = P.clean([{"name": "basic", "kind": "folder", "phrases": ["start here", "", "the basics", "extra"], "phrase_secs": [4, 9],
+    t = P.clean([{"name": "basic", "kind": "folder", "phrases": ["start here", "", "the basics", "extra"], "phrase_secs": [4, 11],
                   "words": {"hint_hold": "not ready", "group": "no", "hint_play": "start to play"},
                   "items": [{"name": "target", "kind": "hold", "phrases": ["hit|them"]}]},
                  {"name": "GAME MODES", "kind": "modes", "entry_phrases": {"Battle vs Gigan": ["gigan"], "X": []},
@@ -245,7 +245,7 @@ def test_phrases_and_folder_words_are_kept():
     assert t[0]["phrase_secs"] == [4, 2, 2]                              # one each, the name's first; out of range = 2
     assert t[0]["items"][0]["phrase_secs"] == [2, 2]
     assert t[1]["entry_phrases"] == {"BATTLE VS GIGAN": ["GIGAN"]}
-    assert t[1]["entry_phrase_secs"] == {"BATTLE VS GIGAN": [1, 5]}
+    assert t[1]["entry_phrase_secs"] == {"BATTLE VS GIGAN": [2, 5]}   # 2-10 s: an old 1 s reads as 2
     assert "swap" not in P.clean_options({"swap": 5})                     # no one time for all any more
 
 
@@ -257,7 +257,7 @@ def test_phrases_and_folder_words_go_on_the_card():
              "entry_phrases": {"BATTLE VS GIGAN": ["ON HIS OWN"]}, "entry_phrase_secs": {"BATTLE VS GIGAN": [5, 4]}}]
     text = "mode\trule 14\tBattle vs Gigan\n"
     out = P.arrange(text, P.clean(tree)).splitlines()
-    assert "phrase BASIC|3000|START HERE|1000" in out                     # each phrase with its own time
+    assert "phrase BASIC|3000|START HERE|2000" in out                     # each phrase with its own time
     assert "phrase BASIC/TARGET|2000|HIT|2000|TWO|2000" in out
     assert "phrase GAME MODES/GIGAN FIGHT|5000|ON HIS OWN|4000" in out  # by the name the machine shows
     assert "fword BASIC|hint_hold|NOT READY" in out
@@ -271,7 +271,7 @@ def test_the_runtime_swaps_phrases_and_reads_folder_words():
                encoding="utf-8").read()
     assert 'str_starts(p, "phrase ")' in src and "phrase_line(p + 7)" in src
     assert 'str_starts(p, "fword ")' in src and "fword_line(p + 6)" in src
-    assert "#define PHRASE_GAP_MS 500" in src and "v >= 1000 && v <= 5000" in src
+    assert "#define PHRASE_GAP_MS 500" in src and "v >= 2000 && v <= 10000" in src
     assert 'return " ";' in src and "phrases[k].ms[i]" in src             # blank between, each its own time
     assert "phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name)" in src
     for k in ("PW_HINT_OPEN", "PW_HINT_BACK", "PW_HINT_HOLD", "PW_HINT_PLAY", "PW_HELP_FOLDER", "PW_HELP_ENTRY"):

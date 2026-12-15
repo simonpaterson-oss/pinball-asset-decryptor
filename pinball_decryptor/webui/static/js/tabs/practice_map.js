@@ -484,6 +484,7 @@ export function StyleBar({ m }) {
 const MAP = { rootW: 190, fX: 300, fW: 230, sW: 210, tW: 240, tileH: 30, row: 38, groupGap: 30, pageH: 36 };
 const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
+const LOZ_H = 22;                                     // a help / alternative text lozenge under a map box
 const RO_COLOUR = "#8a8f98";                          // the greyed branches (what the start menu's fixed entries open)
 const POOL_COLOUR = "#e05555";
 const OFF_COLOUR = "#7a7f88";
@@ -563,9 +564,9 @@ const hintCut = (t, room) => {
 };
 // Simon (2026-12-15: "it is important that we can add helper text to any of the different styles we have where there
 // currently is none"): Step screens show it too, on the hint line (pad_mode_runtime.c frame_help_now)
-function HelpLine({ sel, max, room = 42, onSave }) {
-  const [on, setOn] = useState(false);
-  useEffect(() => setOn(false), [sel]);
+function HelpLine({ sel, max, room = 42, onSave, startOpen }) {
+  const [on, setOn] = useState(!!startOpen);
+  useEffect(() => setOn(!!startOpen), [sel]);
   return html`<div class="pm-helpline">
     <span class="small muted">Help line for <b>${sel.name}</b>. A List shows it in the box under the rows. A Step screen
       shows its first ${room} characters on the hint line, in place of the hint.</span>
@@ -688,6 +689,7 @@ export function PracticeMap({ m }) {
   const [edit, setEdit] = useState(null);             // a node being renamed
   const [drag, setDrag] = useState(null);             // { kind: "node", node } | { kind: "new", what: "folder" | "hold" } | { kind: "pad", what } | { kind: "timer" }
   const [timerOpen, setTimerOpen] = useState(null);   // the key of the box a Timer was just dropped on (its chip opens)
+  const [loz, setLoz] = useState(null);               // { key, what: "help" | "alt" } - the lozenge being edited
   const [over, setOver] = useState(null);             // { to, how, bad }
   const [hot, setHot] = useState(null);
   const [flash, setFlash] = useState(null);
@@ -732,6 +734,12 @@ export function PracticeMap({ m }) {
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   });
+  // a click away from a lozenge's editor closes it
+  useEffect(() => {
+    const away = (e) => { if (!(e.target.closest && e.target.closest(".pm-loz-pop, .pm-loz"))) setLoz(null); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, []);
   // a click away from a name box lets go of it (as on the Service menu tab)
   useEffect(() => {
     const away = (e) => { if (!(e.target.closest && e.target.closest("input, select, .sm-name"))) setEdit(null); };
@@ -764,11 +772,13 @@ export function PracticeMap({ m }) {
   const heightOf = (n) => (n.kind === "folder" ? 1 + Math.max(0, ...(n.items || []).filter((q) => q.kind === "folder").map(heightOf)) : 1);
   const problems = m.problems || {};
   const fullOf = (n) => fullName(tree, pathOf(tree, n) || []);
+  // a box's key: a node of the tree, or one of the entries PAD fills a folder with ({orig, of: its folder})
+  const keyOf = (x) => (!x ? "" : x.of ? fullOf(x.of) + "#" + x.orig : fullOf(x));
 
   // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
   const whyNot = (to, how) => {
     if (!drag) return "";
-    if (drag.kind === "timer") return timerWhy(to);
+    if (drag.kind === "timer" || LOZ[drag.kind]) return dragWhy(to);
     // Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own entries move among themselves, go to Not
     // used and come back; one always stays
     if (drag.kind === "gown") return to === "unused" ? ((scr.own_game || []).length <= 1 ? "One of the game's own entries must stay on the menu." : "")
@@ -815,15 +825,33 @@ export function PracticeMap({ m }) {
     else edit2(to, (_t, x) => { x.times = TIMER_START; return x; });
     setTimerOpen(keyOf(to));
   };
-  // a game mode's box takes only the Timer (it can't be moved)
+  // Simon (2026-12-15: "a draggable "Add Help Text" docked item, when dragged to a folder it becomes a small attached
+  // lozenge below the folder which can be clicked in and the text edited ... a similar look and feel with alternate text
+  // (but differentiate somehow because both might exist)"): the dock's two text items, dropped on a box
+  const LOZ = { addhelp: "help", addalt: "alt" };
+  const hasLoz = (x, what) => (what === "help" ? !!x.help : (x.phrases || []).length > 0);
+  const lozWhy = (to, what) => {
+    const word = what === "help" ? "help text" : "alternative text";
+    if (to === "root" || to === "unused" || typeof to === "string") return `Drop it on a folder or an entry to give it ${word}.`;
+    if (!(what === "help" ? edits.canHelp(to) : edits.canPhrase(to))) return `${to.name} can't have ${word}.`;
+    return hasLoz(to, what) ? `${to.name} already has ${word}. Click its ${what === "help" ? "?" : "⟳"} to change it.` : "";
+  };
+  const putLoz = (to, what) => {
+    const why = lozWhy(to, what);
+    if (why) { warn(typeof to === "string" ? to : keyOf(to), why); return; }
+    setLoz({ key: keyOf(to), what });                 // an empty lozenge, open to type in (left empty, it goes)
+  };
+  const dragWhy = (to) => (drag.kind === "timer" ? timerWhy(to) : LOZ[drag.kind] ? lozWhy(to, LOZ[drag.kind]) : "");
+  const dragPut = (to) => (drag.kind === "timer" ? putTimer(to) : putLoz(to, LOZ[drag.kind]));
+  // a game mode's box takes only the Timer and the text items (it can't be moved)
   const timerTarget = (g) => ({
     onDragOver: (e) => {
-      if (!drag || drag.kind !== "timer") return;
+      if (!drag || !(drag.kind === "timer" || LOZ[drag.kind])) return;
       e.preventDefault(); e.stopPropagation();
-      const bad = !!timerWhy(g);
+      const bad = !!dragWhy(g);
       if (!over || over.to !== g || over.bad !== bad) setOver({ to: g, how: "inside", bad });
     },
-    onDrop: (e) => { if (!drag || drag.kind !== "timer") return; e.preventDefault(); e.stopPropagation(); putTimer(g); setDrag(null); setOver(null); },
+    onDrop: (e) => { if (!drag || !(drag.kind === "timer" || LOZ[drag.kind])) return; e.preventDefault(); e.stopPropagation(); dragPut(g); setDrag(null); setOver(null); },
   });
   // Simon (2026-12-15): the game's own entries in a new order: `name` put before or after `at` (null: at the end),
   // shown again if it was hidden
@@ -853,7 +881,7 @@ export function PracticeMap({ m }) {
   const edit2 = (node, fn) => { const next = copy(tree); const n = node ? atPath(next, pathOf(tree, node)) : null; const out = fn(next, n); commit(next, out); return out; };
   const fresh = (word, list) => { const names = new Set(list.map((n) => n.name)); for (let k = 1; ; k++) { const n = k === 1 ? word : `${word} ${k}`; if (!names.has(n)) return n; } };
   const drop = (to, how) => {
-    if (drag.kind === "timer") { putTimer(to); return; }
+    if (drag.kind === "timer" || LOZ[drag.kind]) { dragPut(to); return; }
     const why = whyNot(to, how);
     if (why) { warn(to === "root" || to === "unused" ? to : fullOf(to), why); return; }
     if (to === "unused") return toUnused();
@@ -973,18 +1001,23 @@ export function PracticeMap({ m }) {
   });
   if (own.length) y += MAP.groupGap;
   const pracTop = y;
+  // the lozenges under a box (its alternative text, then its help text), each LOZ_H tall
+  const lozOf = (x) => ["alt", "help"].filter((w) => hasLoz(x, w) || (loz && loz.what === w && loz.key === keyOf(x)));
   const putList = (list, parent, colour) => {
     for (const n of list) {
       if (OPENS[n.kind]) {
         const top = y, c = colourOf(n);
         const kids = filledKids(n, m);
         if (kids) {
-          kids.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row; });
+          kids.forEach((g, k) => { tiles.push({ id: fullOf(n) + "#" + k, gen: g, y, parent: n, c }); y += MAP.row + lozOf(g).length * LOZ_H; });
         } else putList(n.items || [], n, c);
         if (y === top) y += MAP.row;
-        nodes.push({ node: n, y: top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, parent, c, top, bottom: y });
+        const at = top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2;
+        const under = lozOf(n).length * LOZ_H;           // room for the folder's own lozenges before the next box
+        if (under && y < at + MAP.pageH + under + 6) y = at + MAP.pageH + under + 6;
+        nodes.push({ node: n, y: at, parent, c, top, bottom: y });
         if (!parent) y += MAP.groupGap / 2;
-      } else { tiles.push({ id: fullOf(n), node: n, y, parent, c: colour }); y += MAP.row; }
+      } else { tiles.push({ id: fullOf(n), node: n, y, parent, c: colour }); y += MAP.row + lozOf(n).length * LOZ_H; }
     }
   };
   putList(tree, null, null);
@@ -1038,7 +1071,6 @@ export function PracticeMap({ m }) {
 
   // ---- the machine screen follows the picked box
   // a picked box: a node of the tree, or one of the entries PAD fills a folder with ({orig, of: its folder})
-  const keyOf = (x) => (!x ? "" : x.of ? fullOf(x.of) + "#" + x.orig : fullOf(x));
   function setSel(x) { selKey.current = x ? keyOf(x) : ""; setSelNow(x); }
   function pickIn(t, n) { selKey.current = fullName(t, pathOf(t, n) || []); setSelNow(n); }   // a box of a new layout
   const isSel = (x) => !!selKey.current && selKey.current === keyOf(x);
@@ -1137,7 +1169,8 @@ export function PracticeMap({ m }) {
     const at = to === "root" ? "root" : fullOf(to);
     if (warning && warning.at === at && Date.now() - warning.n < 1400) return "deny";
     if (!drag) return "";
-    if (drag.kind === "timer" && over && over.to === to) return over.bad ? "deny-over" : "over";
+    if ((drag.kind === "timer" || LOZ[drag.kind]) && over && over.to === to) return over.bad ? "deny-over" : "over";
+    if (LOZ[drag.kind]) return dragWhy(to) ? "full" : "can";
     if (over && over.to === to) return over.bad ? "deny-over" : over.how === "before" ? "over-before" : over.how === "after" ? "over-after" : "over";
     return !whyNot(to, "inside") || (to !== "root" && !whyNot(to, "before")) ? "can" : "full";
   };
@@ -1182,10 +1215,13 @@ export function PracticeMap({ m }) {
       const t = q ? null : tiles.find((tt) => tt.node === to || tt.gen === to);
       if (!q && !t) return null;
       x = q ? colX[colOf(to)] : tileX;
-      y = (q ? q.y : t.y) + (over.how === "after" && drag.kind !== "timer" ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
+      y = (q ? q.y : t.y) + (over.how === "after" && drag.kind !== "timer" && !LOZ[drag.kind] ? (q ? MAP.pageH : MAP.tileH) + 8 : -30);
       name = to.name;
     }
     const why = over.bad ? whyNot(to, over.how) : "";
+    if (LOZ[drag.kind] && !why) {
+      return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>${drag.kind === "addhelp" ? "? Give " + name + " help text" : "⟳ Give " + name + " alternative text"}</div>`;
+    }
     if (drag.kind === "timer" && !why) {
       return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>⏱ Give ${name} a timer</div>`;
     }
@@ -1217,6 +1253,42 @@ export function PracticeMap({ m }) {
     }
     if (first) commit(next, first);
   };
+  // the lozenges under a box: alternative text (orange ⟳, each phrase with its seconds) and help text (blue ?);
+  // click one to edit it, × takes it off
+  const lozEls = (x, left, top, w) => lozOf(x).map((what, k) => {
+    const key = keyOf(x), open = loz && loz.key === key && loz.what === what;
+    const text = what === "alt" ? [x.name, ...(x.phrases || [])].map((p, j) => `${p} ${((x.phrase_secs || [])[j]) || 2}s`).join("  ·  ")
+      : x.help || "";
+    return html`<div key=${"z" + what + key} class=${cx("pm-loz", "pm-loz-" + what, open && "on")}
+        style=${{ left: left + "px", top: top + k * LOZ_H + "px", width: w + "px" }}
+        title=${(what === "alt" ? "Alternative text: the name line takes turns with these phrases, each for its own time, half a second blank between.\n" + text
+          : "Help text, in small letters on the machine:\n" + text) + "\nClick to change it."}
+        onClick=${(e) => { e.stopPropagation(); setLoz(open ? null : { key, what }); }}>
+      <span class="pm-loz-i">${what === "alt" ? "⟳" : "?"}</span>
+      <span class="pm-loz-t">${text || (what === "alt" ? "No phrases yet" : "No help text yet")}</span>
+      <button type="button" class="mm-x" title=${what === "alt" ? "Take the alternative text off" : "Take the help text off"}
+        onClick=${(e) => { e.stopPropagation(); setLoz(null); if (what === "alt") edits.phrases(x, [], []); else edits.help(x, null, ""); }}>×</button>
+    </div>`;
+  });
+  // the open lozenge's editor, under it on the map
+  const lozPop = () => {
+    if (!loz) return null;
+    let x = null, left = 0, top = 0;
+    for (const q of nodes) if (keyOf(q.node) === loz.key) { x = q.node; left = colX[colOf(q.node)] + 14; top = q.y + MAP.pageH + 2; }
+    for (const t of tiles) if (keyOf(t.gen || t.node) === loz.key) { x = t.gen || t.node; left = tileX + 14; top = t.y + MAP.tileH + 2; }
+    if (!x) return null;
+    top += (lozOf(x).indexOf(loz.what) + 1) * LOZ_H + 2;
+    const sc = m.screen || {};
+    return html`<div class="pm-loz-pop" style=${{ left: Math.max(0, Math.min(left * fit, W * fit - 460)) + "px", top: top * fit + "px" }}
+        onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}>
+      ${loz.what === "alt"
+        ? html`<${PhraseBox} sel=${x} max=${x.kind === "mode" ? 39 : lim.name || 32} most=${sc.phrases_max || 2}
+            swaps=${sc.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${sc.phrase_gap_ms || 500}
+            onRename=${(v) => edits.rename(x, null, v)} onSave=${(list, secs) => edits.phrases(x, list, secs)} />`
+        : html`<${HelpLine} sel=${x} max=${lim.help || 90} room=${sc.hint_room || 42} startOpen=${!x.help} onSave=${(v) => edits.help(x, null, v)} />`}
+      <div class="row"><${Button} size="sm" onClick=${() => setLoz(null)}>Done<//></div>
+    </div>`;
+  };
   return html`<div>
     <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
       extra=${html`<div class="row sm-jump">
@@ -1244,7 +1316,7 @@ export function PracticeMap({ m }) {
         rename it.</p>
       <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
       <div class="mm-wrap">
-        <div class="mm-scroll" ref=${fitRef}><div class="mm-fit" style=${{ width: W * fit + "px", height: H * fit + "px" }}><div class="mm" style=${{ width: W + "px", height: H + "px", transform: fit < 1 ? `scale(${fit})` : "", transformOrigin: "0 0" }}
+        <div class="mm-scroll" ref=${fitRef}><div class="mm-fit" style=${{ width: W * fit + "px", height: H * fit + "px", position: "relative" }}><div class="mm" style=${{ width: W + "px", height: H + "px", transform: fit < 1 ? `scale(${fit})` : "", transformOrigin: "0 0" }}
             onDragLeave=${(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
             onDragOver=${(e) => {
               if (!drag) return;
@@ -1360,7 +1432,7 @@ export function PracticeMap({ m }) {
             if (t.gen) {
               const g = t.gen;
               const tRing = warning && warning.at === keyOf(g) && Date.now() - warning.n < 1400 ? "deny"
-                : drag && drag.kind === "timer" ? (over && over.to === g ? (over.bad ? "deny-over" : "over") : timerWhy(g) ? "full" : "can") : "";
+                : drag && (drag.kind === "timer" || LOZ[drag.kind]) ? (over && over.to === g ? (over.bad ? "deny-over" : "over") : dragWhy(g) ? "full" : "can") : "";
               return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging", tRing)} style=${style}
                   draggable=${edit !== keyOf(g)}
                   title=${(g.kind === "mode" ? "One of the game's own modes: PAD lists it here. Click the name to rename it." : "PAD lists Flipper Techniques' lengths here and names them itself.")
@@ -1392,7 +1464,9 @@ export function PracticeMap({ m }) {
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
             </div>`;
           })}
-        </div></div></div>
+          ${nodes.map((q) => lozEls(q.node, colX[colOf(q.node)] + 14, q.y + MAP.pageH + 2, colW[colOf(q.node)] - 14))}
+          ${tiles.map((t) => lozEls(t.gen || t.node, tileX + 14, t.y + MAP.tileH + 2, tW - 14))}
+        </div>${lozPop()}</div></div>
         <div class="mm-side">
           <div class="mm-pool mm-usage">
             <div class="mm-pool-hd"><b>Folders</b> <span class="small muted">${folders.length} on the map</span></div>
@@ -1443,6 +1517,20 @@ export function PracticeMap({ m }) {
             </div>
             <p class="small muted">Drag onto an entry or a game mode. It starts at 10, 5 and 1 minutes: type your own lengths in the box that opens.</p>
           </div>
+          <div class="mm-pool">
+            <div class="mm-pool-hd"><b>Text</b></div>
+            <div class=${cx("mm-node mm-new pm-new-alt", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
+                title=${"Drag onto a folder or an entry. Its name then takes turns on screen with up to 2 more phrases, each shown for its own time (2 to 10 seconds)."}
+                ...${grab({ kind: "addalt" })}>
+              ⟳ Add alternative text
+            </div>
+            <div class=${cx("mm-node mm-new pm-new-help", drag && drag.kind === "addhelp" && "dragging")} draggable=${true}
+                title=${"Drag onto a folder or an entry. Its help text shows in small letters: on the hint line of a Step screen, in the help box of a List."}
+                ...${grab({ kind: "addhelp" })}>
+              ? Add help text
+            </div>
+            <p class="small muted">Drag onto a folder or an entry. A tag appears under it: click the tag to type.</p>
+          </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}>
             <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.own_hidden || []).length + (scr.coop_entries || []).filter((e) => e.hidden).length}</span></div>
             <p class="small muted">Drag a folder or an entry here to leave it off the card. Drag it back onto the map to use it again.</p>
@@ -1479,7 +1567,7 @@ export function PracticeMap({ m }) {
       <div class="pm-hero-row">
         <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
         ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${(m.screen || {}).phrases_max || 2}
-          swaps=${(m.screen || {}).swaps || [1, 2, 3, 4, 5]} gap=${(m.screen || {}).phrase_gap_ms || 500}
+          swaps=${(m.screen || {}).swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${(m.screen || {}).phrase_gap_ms || 500}
           onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
         ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} room=${(m.screen || {}).hint_room || 42} onSave=${(v) => edits.help(sel, null, v)} />` : null}
         <${FolderWords} m=${m} folders=${nav.folders} group=${group}
