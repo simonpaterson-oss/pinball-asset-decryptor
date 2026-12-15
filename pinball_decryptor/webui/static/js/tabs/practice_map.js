@@ -63,6 +63,18 @@ function ownEntries(scr) {
   ownMade.set(scr, out);
   return out;
 }
+// Simon (2026-12-15): the game's own entries (STANDARD, COMPETITION, CHALLENGE - not co-op's) as boxes with help and
+// phrases, by name: { name: { ownKey, name (as the screen shows it), help, phrases, phrase_secs } }
+// (the same objects until the server sends new ones, so an open editor keeps what is being typed)
+let ownItemsWas = null;
+function ownItemsOf(m, shown) {
+  if (ownItemsWas && ownItemsWas.o === m.options && ownItemsWas.s === m.screen && ownItemsWas.g === m.game_text) return ownItemsWas.out;
+  const t = (m.options || {}).own_text || {};
+  const out = {};
+  for (const name of (m.screen || {}).own_game || []) out[name] = { ownKey: name, name: shown(name), kind: "own", ...(t[name] || {}) };
+  ownItemsWas = { o: m.options, s: m.screen, g: m.game_text, out };
+  return out;
+}
 // an entry of the start menu's own (or a branch of one) that opens something on the machine
 const roOpens = (n) => !!n && (n.kind === "own" || n.ro) && (n.items || []).length > 0;
 
@@ -240,7 +252,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const playOwn = hintKind === "game" && wordHere("hint_play")[1] !== "game";
   // Simon (2026-12-15): an entry's or folder's own help line on a Step screen's hint line; co-op's own entries' hints
   const room = scr.hint_room || 42;
-  const ownHelp = !inList && cur && !coopE && cur.kind !== "own" && cur.kind !== "back" && !cur.root && cur.help ? hintCut(cur.help, room) : "";
+  // Simon (2026-12-15): the game's own entries' help and phrases (the options' own_text; pad_mode_runtime.c own_text_frame)
+  const ownT = cur && cur.kind === "own" && !coopE ? (((m.options || {}).own_text || {})[cur.name] || {}) : null;
+  const ownHelp = inList || !cur ? "" : ownT ? (ownT.help ? hintCut(ownT.help, room) : "")
+    : !coopE && cur.kind !== "own" && cur.kind !== "back" && !cur.root && cur.help ? hintCut(cur.help, room) : "";
   const coopHints = (m.options || {}).coop_hints || {};
   const hint = !cur ? "" : cur.ro ? (opens ? hints.open || "" : said_(GAME_HINT)) : coopE ? (coopHints[coopE.key] || "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE") : ownHelp ? ownHelp : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
     : wordHere("hint_" + hintKind)[0] || hints[hintKind] || "";
@@ -248,8 +263,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // phrases ... say 0.5 secs. The only timer we need is one for each phrase"): the name line shows the name and each
   // phrase for its own time, blank for the gap between, from the name each time the step changes (pad_mode_runtime.c
   // phrase_now)
-  const phr = cur && !inList && cur.kind !== "own" && cur.kind !== "back" && !cur.root ? [cur.name, ...(cur.phrases || [])] : [];
-  const secs = phr.map((_p, k) => ((cur && cur.phrase_secs) || [])[k] || scr.swap_default || 2);
+  // (an own entry's phrases take turns with its big line, as on the machine)
+  const phr = ownT ? (!inList && (ownT.phrases || []).length ? [said_(cur.name), ...ownT.phrases] : [])
+    : cur && !inList && cur.kind !== "own" && cur.kind !== "back" && !cur.root ? [cur.name, ...(cur.phrases || [])] : [];
+  const secs = phr.map((_p, k) => ((ownT ? ownT.phrase_secs : cur && cur.phrase_secs) || [])[k] || scr.swap_default || 2);
   const gapMs = scr.phrase_gap_ms || 500;
   const [pi, setPi] = useState(0);                     // even = phrase pi/2 on, odd = the gap after it
   useEffect(() => {
@@ -261,11 +278,14 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     return () => clearTimeout(t);
   }, [curKey, phr.join("|"), secs.join(","), gapMs]);
   const count = String(m.countdown || 10);
-  const second = phr.length > 1 ? (pi % 2 ? " " : phr[(pi / 2) % phr.length]) : second0;
-  const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
+  const cycled = phr.length > 1 ? (pi % 2 ? " " : phr[(pi / 2) % phr.length]) : null;
+  const second = cycled !== null && !ownT ? cycled : second0;
+  const topShown = cycled !== null && ownT ? cycled : top;
+  const shot = useShot(inList ? { dim: true, count, title } : { entry: topShown, sub: second, hint, count, title });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
-    for (const p of phr) call("attractmenu.screen_picture", { entry: top, sub: p, hint, count, title }).then(() => {}, () => {});
+    for (const p of phr) call("attractmenu.screen_picture", ownT ? { entry: p, sub: second0, hint, count, title }
+      : { entry: top, sub: p, hint, count, title }).then(() => {}, () => {});
   }, [phr.join("|"), top, hint, count, title, inList]);
   const words = (m.options || {}).words || {};
   const wordMost = Object.fromEntries((scr.word_list || []).map(([k, _w, n]) => [k, n]));
@@ -773,7 +793,7 @@ export function PracticeMap({ m }) {
   const problems = m.problems || {};
   const fullOf = (n) => fullName(tree, pathOf(tree, n) || []);
   // a box's key: a node of the tree, or one of the entries PAD fills a folder with ({orig, of: its folder})
-  const keyOf = (x) => (!x ? "" : x.of ? fullOf(x.of) + "#" + x.orig : fullOf(x));
+  const keyOf = (x) => (!x ? "" : x.ownKey ? "own:" + x.ownKey : x.of ? fullOf(x.of) + "#" + x.orig : fullOf(x));
 
   // ---- why a drop is refused ("" when it may go); to: "root" | node, how: "inside" | "before" | "after"
   const whyNot = (to, how) => {
@@ -861,8 +881,25 @@ export function PracticeMap({ m }) {
     list.splice(i < 0 ? list.length : i, 0, name);
     call("attractmenu.set_practice_options", { own_order: list, own_hide: (scr.own_hidden || []).filter((x) => x !== name) });
   };
+  // Simon (2026-12-15: "expose ALL aspects of all menu items including challenge, standard"): each of the game's own
+  // entries as a box the text lozenges go on - its help and phrases kept in the options' own_text
+  const ownItem = ownItemsOf(m, (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w));
+  const setOwnText = (key, change) => {
+    const all = { ...((m.options || {}).own_text || {}) };
+    const v = { ...(all[key] || {}), ...change };
+    for (const k of Object.keys(v)) if (!v[k] || (Array.isArray(v[k]) && !v[k].length)) delete v[k];
+    if (!v.phrases) delete v.phrase_secs;
+    if (Object.keys(v).length) all[key] = v; else delete all[key];
+    call("attractmenu.set_practice_options", { own_text: all });
+  };
   const ownTarget = (name) => ({
     onDragOver: (e) => {
+      if (drag && LOZ[drag.kind] && ownItem[name]) {    // a text lozenge onto it
+        e.preventDefault(); e.stopPropagation();
+        const it = ownItem[name], bad = !!dragWhy(it);
+        if (!over || !over.to || over.to.ownKey !== it.ownKey || over.bad !== bad) setOver({ to: it, how: "inside", bad });
+        return;
+      }
       if (!drag || (drag.kind !== "gown" && drag.kind !== "gownoff")) return;
       e.preventDefault(); e.stopPropagation();
       const r = e.currentTarget.getBoundingClientRect(), how = e.clientY - r.top < r.height / 2 ? "before" : "after";
@@ -870,6 +907,7 @@ export function PracticeMap({ m }) {
       if (!over || over.to !== to || over.how !== how) setOver({ to, how, bad: drag.name === name });
     },
     onDrop: (e) => {
+      if (drag && LOZ[drag.kind] && ownItem[name]) { e.preventDefault(); e.stopPropagation(); dragPut(ownItem[name]); setDrag(null); setOver(null); return; }
       if (!drag || (drag.kind !== "gown" && drag.kind !== "gownoff")) return;
       e.preventDefault(); e.stopPropagation();
       const r = e.currentTarget.getBoundingClientRect();
@@ -981,6 +1019,8 @@ export function PracticeMap({ m }) {
   let y = 0;
   // Simon (2026-12-14: "Why are we not showing the built in ones?"): the game's own entries are boxes beside the
   // start menu, in the same column as PRACTICE, locked
+  // the lozenges under a box (its alternative text, then its help text), each LOZ_H tall
+  const lozOf = (x) => ["alt", "help"].filter((w) => hasLoz(x, w) || (loz && loz.what === w && loz.key === keyOf(x)));
   // ... each with what it opens beside it, greyed: its branches in the folder columns, their entries in the last
   const roNodes = [], roTiles = [];
   const putRo = (list, parent, d, path, root) => list.forEach((n, k) => {
@@ -992,17 +1032,17 @@ export function PracticeMap({ m }) {
     } else { roTiles.push({ node: n, parent, path: p, root, key, y }); y += MAP.row; }
   });
   const ownNodes = ownObjs.map((o) => {
-    if (!o.items.length) { const q = { own: o.name, obj: o, y }; y += MAP.pageH + 10; return q; }
+    const under = ownItem[o.name] ? lozOf(ownItem[o.name]).length * LOZ_H : 0;   // its text lozenges
+    if (!o.items.length) { const q = { own: o.name, obj: o, y }; y += MAP.pageH + 10 + under; return q; }
     const top = y;
     putRo(o.items, o, 1, [], o);
     const q = { own: o.name, obj: o, y: Math.max(top, top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2) };
+    if (under && y < q.y + MAP.pageH + under + 6) y = q.y + MAP.pageH + under + 6;
     y += 10;
     return q;
   });
   if (own.length) y += MAP.groupGap;
   const pracTop = y;
-  // the lozenges under a box (its alternative text, then its help text), each LOZ_H tall
-  const lozOf = (x) => ["alt", "help"].filter((w) => hasLoz(x, w) || (loz && loz.what === w && loz.key === keyOf(x)));
   const putList = (list, parent, colour) => {
     for (const n of list) {
       if (OPENS[n.kind]) {
@@ -1122,12 +1162,13 @@ export function PracticeMap({ m }) {
   };
   const edits = {
     canName: (c) => !!c && !c.len && (c.kind === "mode" || (!c.of && !c.root && ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind))),
-    canHelp: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
-    rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
-    help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
+    canHelp: (c) => !!c && !c.root && !c.len && (c.ownKey || c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
+    rename: (c, _f, v) => (c.ownKey ? call("attractmenu.set_game_text", c.ownKey, v) : c.of ? renameGen(c, v) : rename(c, v)),
+    help: (c, _f, v) => (c.ownKey ? setOwnText(c.ownKey, { help: String(v || "").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, lim.help || 90) })
+      : c.of ? helpGen(c, v) : setHelp(c, v)),
     // Simon (2026-12-15): the phrases a name line swaps with, and a folder's own helper text
-    canPhrase: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
-    phrases: (c, list, secs) => (c.of
+    canPhrase: (c) => !!c && !c.root && !c.len && (c.ownKey || c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
+    phrases: (c, list, secs) => (c.ownKey ? setOwnText(c.ownKey, { phrases: list, phrase_secs: secs }) : c.of
       ? edit2(c.of, (_t, n) => {
         n.entry_phrases = { ...(n.entry_phrases || {}) }; n.entry_phrase_secs = { ...(n.entry_phrase_secs || {}) };
         if (list.length) { n.entry_phrases[c.orig] = list; n.entry_phrase_secs[c.orig] = secs; }
@@ -1276,6 +1317,7 @@ export function PracticeMap({ m }) {
     let x = null, left = 0, top = 0;
     for (const q of nodes) if (keyOf(q.node) === loz.key) { x = q.node; left = colX[colOf(q.node)] + 14; top = q.y + MAP.pageH + 2; }
     for (const t of tiles) if (keyOf(t.gen || t.node) === loz.key) { x = t.gen || t.node; left = tileX + 14; top = t.y + MAP.tileH + 2; }
+    for (const q of ownNodes) if (ownItem[q.own] && keyOf(ownItem[q.own]) === loz.key) { x = ownItem[q.own]; left = colX[1] + 14; top = q.y + MAP.pageH + 2; }
     if (!x) return null;
     top += (lozOf(x).indexOf(loz.what) + 1) * LOZ_H + 2;
     const sc = m.screen || {};
@@ -1379,7 +1421,9 @@ export function PracticeMap({ m }) {
               </div>`;
             }
             const game = (scr.own_game || []).includes(q.own);   // Simon (2026-12-15): the game's own, movable
-            const oRing = !game || !drag || (drag.kind !== "gown" && drag.kind !== "gownoff") ? ""
+            const it = ownItem[q.own];
+            const oRing = game && drag && LOZ[drag.kind] && it ? (over && over.to && over.to.ownKey === it.ownKey ? (over.bad ? "deny-over" : "over") : dragWhy(it) ? "full" : "can")
+              : !game || !drag || (drag.kind !== "gown" && drag.kind !== "gownoff") ? ""
               : over && over.to === "own:" + q.own ? (over.bad ? "deny-over" : over.how === "before" ? "over-before" : "over-after") : "can";
             return html`<div key=${"own" + q.own} class=${cx("mm-node mm-page pm-own", oRing, drag && drag.kind === "gown" && drag.name === q.own && "dragging")}
                 style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
@@ -1465,6 +1509,7 @@ export function PracticeMap({ m }) {
             </div>`;
           })}
           ${nodes.map((q) => lozEls(q.node, colX[colOf(q.node)] + 14, q.y + MAP.pageH + 2, colW[colOf(q.node)] - 14))}
+          ${ownNodes.filter((q) => ownItem[q.own]).map((q) => lozEls(ownItem[q.own], colX[1] + 14, q.y + MAP.pageH + 2, colW[1] - 14))}
           ${tiles.map((t) => lozEls(t.gen || t.node, tileX + 14, t.y + MAP.tileH + 2, tW - 14))}
         </div>${lozPop()}</div></div>
         <div class="mm-side">

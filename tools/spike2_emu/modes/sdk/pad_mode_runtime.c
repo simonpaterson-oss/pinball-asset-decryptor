@@ -4640,6 +4640,8 @@ static void clip_frames_said(void);
 static void gw_tick(void);
 static void gfx_tick(void);                  /* PAD-1655 */
 static void flist_stale(void);               /* Simon (2026-12-13): the practice list off the glass once the start menu goes */
+static void own_text_stale(void);            /* Simon (2026-12-15): the game's own entries' words back, below */
+static void own_menu_forget(void);           /* ... and a start menu opened again arranged again, below */
 static void ait_tick(void);                   /* PAD-782 */
 static void clip_tick(void)
 {
@@ -12909,6 +12911,8 @@ static void on_tick(pm_reg *r)
     current = 0;
     gfx_tick();                               /* PAD-1655: a drawing mode's end takes its pictures off the glass */
     flist_stale();                            /* Simon (2026-12-13): the practice list's held BACK and its end */
+    own_text_stale();                         /* Simon (2026-12-15): the game's own entries' words back */
+    own_menu_forget();                        /* ... a start menu opened again is arranged again */
     drawn_tick();                             /* PAD-2015: the co-op cards drawn on Spike 3 */
     magnet_tick();                            /* PAD-381: after the modes, so a grab's deadline is checked the tick it passes */
     scoop_tick();                             /* PAD-381: the scoop's wrap goes in on the first tick */
@@ -18666,6 +18670,89 @@ static const char *flist_help_of(const char *folder, const char *name)
         if (str_eq(flist_helps[k].key, key)) return flist_helps[k].text;
     return 0;
 }
+/* Simon (2026-12-15: "if possible we should expose ALL aspects of all menu items including challenge, standard and so on
+ * so that they can have their names edited, help text added and so on"): the game's own start menu entries (STANDARD,
+ * COMPETITION, CHALLENGE) - modeselect.cfg `ownword <ENTRY>|<its big line as the card has it>` with `phrase @<ENTRY>|...`
+ * and `help @<ENTRY>|...`. While the cursor is on one, its big line takes turns with the owner's phrases (phrase_now)
+ * and its help goes on the hint line (sty_menu_hint); leaving it, or the menu gone, the game's own words come back.
+ * The line is found once by its words in the message table */
+#define OWN_TEXT_N 4
+#define OWN_TEXT_ID 0xC0094u                    /* our borrow of an own entry's big line (MSEL_MSG_ID + 1) */
+static struct { char key[16]; char words[40]; int idx; } own_text[OWN_TEXT_N];   /* idx: -2 not looked, -1 none */
+static int own_text_n, own_text_on, own_text_idx = -1;
+static const char *own_help_now;                /* the help of the own entry under the cursor */
+static unsigned long own_text_ms;               /* ... as of this menu frame */
+static int coop_msg_find(const char *);         /* below */
+static unsigned own_menu_index(const char *);   /* below */
+static void own_text_line(const char *p)
+{
+    unsigned l = 0, e;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || !l || l >= sizeof own_text[0].key || own_text_n >= OWN_TEXT_N) return;
+    for (e = l + 1; p[e] && p[e] != '\r' && p[e] != '\n'; e++) ;
+    str_copy(own_text[own_text_n].key, sizeof own_text[0].key, p, l);
+    str_copy(own_text[own_text_n].words, sizeof own_text[0].words, p + l + 1, e - l - 1);
+    own_text[own_text_n].idx = -2;
+    own_text_n++;
+}
+static void own_text_off(void)
+{
+    if (own_text_on) pm_message_restore(OWN_TEXT_ID);
+    own_text_on = 0;
+    own_text_idx = -1;
+}
+/* each start menu frame: the entry under the cursor (not ours, not co-op's) */
+static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, int other)
+{
+    char key[20];
+    const char *w;
+    int k, hit = -1;
+    own_help_now = 0;
+    own_text_ms = pm_ms() | 1ul;
+    if (!own_text_n) return;
+    if (!other && cursor < cnt)
+        for (k = 0; k < own_text_n; k++)
+            if (list[cursor] == own_menu_index(own_text[k].key)) { hit = k; break; }
+    if (hit < 0) { own_text_off(); return; }
+    pm_snprintf(key, sizeof key, "@%s", own_text[hit].key);
+    own_help_now = flist_help_of("", key);
+    if (own_text[hit].idx == -2) {
+        own_text[hit].idx = coop_msg_find(own_text[hit].words);
+        if (own_text[hit].idx < 0) say("start menu: %s's line \"%s\" not found - its phrases stay off", own_text[hit].key, own_text[hit].words);
+        else say("start menu: %s's line is %d - the owner's phrases swap on it", own_text[hit].key, own_text[hit].idx);
+    }
+    if (own_text[hit].idx < 0) return;
+    w = phrase_now("", key);
+    if (w == key) w = own_text[hit].words;               /* the entry's own words, or no phrases */
+    if (own_text_on && own_text_idx != own_text[hit].idx) own_text_off();   /* another entry's line */
+    if (message_borrow(OWN_TEXT_ID, (unsigned)own_text[hit].idx, w)) { own_text_on = 1; own_text_idx = own_text[hit].idx; }
+}
+/* each tick: the menu gone (a game began, it timed out to attract) - the game's own words again */
+static void own_text_stale(void)
+{
+    if ((own_text_on || own_help_now) && (pm_ms() - (own_text_ms & ~1ul) > 300ul || pm_in_game())) {
+        own_text_off();
+        own_help_now = 0;
+    }
+}
+/* the help the hint line shows on an own entry now, cut to the line at a whole word (0 none); the chooser's style
+ * step keeps the line while it is open or a style was taken */
+static const char *own_help_shown(int open)
+{
+    static char cut[FRAME_HELP_HINT + 1];
+    unsigned l;
+    int e;
+    if (open || !own_help_now || !own_help_now[0] || pm_ms() - (own_text_ms & ~1ul) > 300ul || pm_in_game()) return 0;
+    for (l = 0; own_help_now[l]; l++) ;
+    str_copy(cut, sizeof cut, own_help_now, FRAME_HELP_HINT);
+    if (l > FRAME_HELP_HINT && own_help_now[FRAME_HELP_HINT] != ' ') {
+        e = FRAME_HELP_HINT;
+        while (e > 0 && cut[e - 1] != ' ') e--;
+        while (e > 0 && cut[e - 1] == ' ') e--;
+        if (e > 0) cut[e] = 0;
+    }
+    return cut;
+}
 static int frame_released;                      /* the entry's top was backed out of: the start menu has the flippers */
 /* Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
  * just better if you only have a couple of options to be able to navigate without going to a list"): modeselect.cfg
@@ -18973,6 +19060,13 @@ static unsigned own_menu_index(const char *w)
     if (str_eq(w, "CHALLENGE")) return (unsigned)pm_port_value("comp_menu_challenge_0", 0);
     while (*w >= '0' && *w <= '9') v = v * 10u + (unsigned)(*w++ - '0');
     return *w ? 0u : v;
+}
+/* Simon (2026-12-15, emulator): the game opens every start menu on the same stack, so a menu opened again was taken for
+ * the one already arranged and showed the game's own order (COMPETITION back). Each tick: the menu's frame gone a second,
+ * the next menu is a new one */
+static void own_menu_forget(void)
+{
+    if (own_menu_sp && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 1000ul)) own_menu_sp = 0;
 }
 static int own_menu_hidden(unsigned v)
 {
@@ -19296,6 +19390,13 @@ static void challenge_menu_frame(pm_reg *r)
         }
     }
     frame_on = on;
+    {                                                         /* Simon (2026-12-15): the game's own entries' words */
+        static const char *help_was;
+        int other = on || cursor == ours_at || (team_frame_sp == (unsigned long)sp && cursor >= team_frame_at
+                                                && cursor < team_frame_at + team_frame_n);
+        own_text_frame(list, cnt, cursor, other);
+        if (own_help_now != help_was) { help_was = own_help_now; sty_menu_hint(0); }
+    }
     frame_ours_g = ours_at;                               /* PAD-1715: challenge_frame_keeps */
     frame_m_g = m;
     if (challenge_frame_hint_kind() != frame_hinted                 /* PAD-1715: the hint line says what Action does */
@@ -25512,6 +25613,10 @@ static void sty_menu_hint(int chooser)
 {
     if (sty_hint_idx == -2) sty_hint_idx = sty_hint_find();
     if (sty_hint_idx < 0) return;
+    if (own_help_shown(smn.open || smn.taken)) {             /* Simon (2026-12-15): an own entry's help */
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, own_help_shown(smn.open || smn.taken))) sty_hint_on = 1;
+        return;
+    }
     if (!chooser && challenge_frame_hint_kind()) {           /* PAD-1715: a folder of MODE CHALLENGE shown */
         if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, challenge_frame_hint_text(challenge_frame_hint_kind())))
             sty_hint_on = 1;
@@ -40474,6 +40579,8 @@ static void msel_arm(void)
                 pw_line(p + 5);
             } else if (str_starts(p, "fword ")) {           /* Simon (2026-12-15): a folder's own */
                 fword_line(p + 6);
+            } else if (str_starts(p, "ownword ")) {         /* Simon (2026-12-15): a game's own entry's line */
+                own_text_line(p + 8);
             } else if (str_starts(p, "phrase ")) {          /* ... and the phrases a name line swaps with */
                 phrase_line(p + 7);
             } else if (str_starts(p, "help ")) {            /* Simon (2026-12-14): help <path>|<text> */

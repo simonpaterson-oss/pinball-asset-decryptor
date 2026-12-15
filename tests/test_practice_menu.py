@@ -83,7 +83,7 @@ def test_the_engine_lays_the_cfg_out_by_the_project():
     src = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "plugins", "stern", "engine.py"),
                encoding="utf-8").read()
     body = src[src.index("def _mode_select_cfg("):src.index("def _game_history_cfg(")]
-    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))" in body and "opts = _PMn.options(project)" in body
+    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project),\n" in body and "own_words=_PMn.own_words_now(project))" in body and "opts = _PMn.options(project)" in body
     assert body.index("cfg += ftq") < body.index("_PMn.arrange") < body.index("f.write(cfg)")
 
 
@@ -401,3 +401,34 @@ def test_no_style_step_without_characters_or_with_one_style(monkeypatch):
 
 def test_the_screen_carries_the_branches():
     assert PMn.screen(None)["own_branches"] == {}
+
+
+def test_the_game_own_entries_text_goes_on_the_card():
+    """Simon (2026-12-15: "expose ALL aspects of all menu items including challenge, standard"): STANDARD's help text
+    and the phrases its big line takes turns with, kept in the options and written as the runtime reads them."""
+    o = PMn.clean_options({"own_text": {"STANDARD": {"help": "Play | the game", "phrases": ["play now", ""],
+                                                     "phrase_secs": [3, 11]},
+                                        "NOPE": {"help": "x"}, "COMPETITION": {}}})
+    assert o["own_text"] == {"STANDARD": {"help": "Play the game", "phrases": ["PLAY NOW"], "phrase_secs": [3, 2]}}
+    out = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts=o, own_words={"STANDARD": "NORMAL GAME"}).splitlines()
+    assert "ownword STANDARD|NORMAL GAME" in out                  # the line as the card has it (the Text tab's words)
+    assert "phrase @STANDARD|3000|PLAY NOW|2000" in out
+    assert "help @STANDARD|Play the game" in out
+    assert not [ln for ln in out if ln.startswith("ownword COMPETITION")]
+    # written again over its own output: the lines are not doubled
+    again = PMn.arrange("\n".join(out), PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines()
+    assert again.count("ownword STANDARD|STANDARD") == 1 and again.count("phrase @STANDARD|3000|PLAY NOW|2000") == 1
+
+
+def test_the_runtime_reads_the_own_entries_lines():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
+    assert 'str_starts(p, "ownword ")' in src and "own_text_line(p + 8)" in src
+    assert "own_text_frame(list, cnt, cursor, other)" in src and "own_text_stale();" in src
+    assert "if (own_help_shown(smn.open || smn.taken))" in src      # an IF in front of co-op's hint lines
+
+
+def test_the_page_may_save_the_own_entries_text():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "pinball_decryptor/webui/tabs/playopts.py").read_text(encoding="utf-8")
+    assert '"own_hide", "own_text")' in src                            # set_practice_options lets it through

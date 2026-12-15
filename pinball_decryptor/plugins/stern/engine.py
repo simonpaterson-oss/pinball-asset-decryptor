@@ -14581,7 +14581,8 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                 if opts["style"] == "list" and not gfx:
                     menu.log("Practice menu: PAD's lettering for the list could not be made, so the folders step "
                              "through one at a time.", "warning")
-                cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))
+                cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project),
+                                   own_words=_PMn.own_words_now(project))   # Simon (2026-12-15): own entries' lines
                 menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
                 if no_practice:
                     menu.log("Start menu: the Attract menu map's co-op games and the game's own entries as arranged "

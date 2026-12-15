@@ -309,7 +309,20 @@ def clean_options(raw):
            # Simon (2026-12-15): the game's own entries' order and the hidden ones (one always shows)
            "own_order": list(dict.fromkeys(e for e in (raw.get("own_order") or ()) if e in OWN_ENTRIES)),
            "own_hide": list(dict.fromkeys(e for e in (raw.get("own_hide") or ()) if e in OWN_ENTRIES)),
-           "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}}
+           "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}, "own_text": {}}
+    # Simon (2026-12-15: "expose ALL aspects of all menu items including challenge, standard and so on"): the game's own
+    # entries' help text and the phrases their big line takes turns with, each phrase its own seconds
+    ot = raw.get("own_text") if isinstance(raw.get("own_text"), dict) else {}
+    for e in OWN_ENTRIES:
+        v = ot.get(e) if isinstance(ot.get(e), dict) else {}
+        made = {}
+        if help_of(v.get("help")):
+            made["help"] = help_of(v.get("help"))
+        if phrases_of(v.get("phrases")):
+            made["phrases"] = phrases_of(v.get("phrases"))
+            made["phrase_secs"] = secs_of(v.get("phrase_secs"), 1 + len(made["phrases"]))
+        if made:
+            out["own_text"][e] = made
     if len(out["own_hide"]) >= len(OWN_ENTRIES):        # never all of them
         out["own_hide"] = out["own_hide"][:len(OWN_ENTRIES) - 1]
     ch = raw.get("coop_hints") if isinstance(raw.get("coop_hints"), dict) else {}
@@ -408,7 +421,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -437,12 +450,13 @@ def card_tree(tree, opts=None):
     return tree
 
 
-def arrange(text, tree, start=None, log=None, opts=None, unused=None):
+def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=None):
     """``modeselect.cfg`` *text* (:func:`.mode_select.cfg_text` and Flipper Techniques' lines) laid out as *tree*:
     its other lines first, then ``start``, the menu style's lines (*opts*, :func:`clean_options`: ``style back``,
     ``style list``, ``list_top one``) and the tree's entries in order, with the ``ftq_time`` lines under the
     ``flipper`` folder and the ``mode`` lines under the ``modes`` folder. What the tree has no place for keeps the
-    runtime's own folders (FLIPPER TECHNIQUES, GAME MODES) at the end. *log*: ``(text, level)``."""
+    runtime's own folders (FLIPPER TECHNIQUES, GAME MODES) at the end. *log*: ``(text, level)``. *own_words*: the
+    game's own entries' big lines as the card has them (:func:`own_words_now`; none: the game's words)."""
     say = log or (lambda *_a: None)
     opts = clean_options(opts)
     tree = card_tree(tree, opts)
@@ -450,7 +464,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ")
+                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -463,6 +477,12 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         out.append("own_order %s" % ",".join(own_shown(opts)))
     if opts["own_hide"]:                                # ... and hidden
         out.append("own_hide %s" % ",".join(opts["own_hide"]))
+    for e, v in opts["own_text"].items():               # ... and their help and phrases (ownword: the line they go on)
+        out.append("ownword %s|%s" % (e, (own_words or {}).get(e) or e))
+        if v.get("phrases"):
+            out.append(_phrase_line("@" + e, v["phrases"], v.get("phrase_secs")))
+        if v.get("help"):
+            out.append("help @%s|%s" % (e, v["help"]))
     for node in tree:                                   # ... and each top-level folder's own big word
         if node.get("caption") and node["kind"] in ("folder", "flipper", "modes"):
             out.append("fcaption %s|%s" % (node["name"], node["caption"]))
@@ -833,6 +853,21 @@ SPIKE2_SCREEN = {
              "hold": "FLIPPERS: UP / DOWN   NOT SET UP YET   HOLD BOTH FLIPPERS: BACK",
              "back": "FLIPPERS: UP / DOWN   ACTION: BACK   HOLD BOTH FLIPPERS: BACK"},
 }
+
+
+def own_words_now(project):
+    """``{entry: its big line's words on the card}`` for the game's own entries the Text tab renamed ({} none)."""
+    try:
+        from ...core import text_manifest
+        rows = text_manifest.load(project) or []
+    except Exception:                                   # noqa: BLE001 - no text list: the game's words
+        return {}
+    out = {}
+    for e in OWN_ENTRIES:
+        rep = next((r.get("replacement") for r in rows if r.get("original") == e and r.get("replacement")), "")
+        if rep:
+            out[e] = " ".join(str(rep).split()).upper()
+    return out
 
 
 def list_help(opts=None):
