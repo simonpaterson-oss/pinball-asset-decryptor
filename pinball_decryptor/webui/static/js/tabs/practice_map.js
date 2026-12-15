@@ -848,6 +848,29 @@ export function PracticeMap({ m }) {
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   });
+  // Simon (2026-12-15: "have the window scroll (if possible) as dragged item gets near the top of bottom of the window"):
+  // while anything is dragged, the page scrolls when the pointer is near the top or bottom of its scrolling area -
+  // faster the closer it is
+  useEffect(() => {
+    if (!drag) return undefined;
+    const board = document.querySelector(".pm-board");
+    let scroller = document.scrollingElement;
+    for (let el = board && board.parentElement; el; el = el.parentElement) {
+      const oy = getComputedStyle(el).overflowY;
+      if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight) { scroller = el; break; }
+    }
+    let vy = 0, raf = 0;
+    const EDGE = 80;
+    const onOver = (e) => {
+      const r = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+      vy = e.clientY < r.top + EDGE ? -Math.ceil((r.top + EDGE - e.clientY) / 4)
+        : e.clientY > r.bottom - EDGE ? Math.ceil((e.clientY - (r.bottom - EDGE)) / 4) : 0;
+    };
+    const tick = () => { if (vy) scroller.scrollTop += vy; raf = requestAnimationFrame(tick); };
+    document.addEventListener("dragover", onOver);
+    raf = requestAnimationFrame(tick);
+    return () => { document.removeEventListener("dragover", onOver); cancelAnimationFrame(raf); };
+  }, [drag]);
   // a click away from a lozenge's editor closes it
   useEffect(() => {
     const away = (e) => { if (!(e.target.closest && e.target.closest(".pm-loz-pop, .pm-loz"))) setLoz(null); };
@@ -1760,82 +1783,48 @@ export function PracticeMap({ m }) {
           ${roTiles.filter((t) => stepItem[t.node.key]).map((t) => lozEls(stepItem[t.node.key], tileX + 14, t.y + MAP.tileH + 2, tW - 14))}
           ${tiles.map((t) => lozEls(t.gen || t.node, tileX + 14, t.y + MAP.tileH + 2, tW - 14))}
         </div>${lozPop()}</div></div>
-        <div class="mm-side">
-          <div class="mm-pool mm-usage">
-            <div class="mm-pool-hd"><b>Folders</b> <span class="small muted">${folders.length} on the map</span></div>
-            <div class=${cx("mm-node mm-new", drag && drag.kind === "new" && drag.what === "folder" && "dragging")} draggable=${true}
-                title="Drag onto the start menu to add a folder at the end of PRACTICE. Dropped on a folder, the middle puts it inside and the top or bottom edge puts it above or below."
-                ...${grab({ kind: "new", what: "folder" })}>
-              <${FolderIcon} /> + Add Folder
+        <div class="mm-side pm-dock">
+          ${/* Simon (2026-12-15: "Lets reduce the panels (within reason) remove any text that can be"): one Add box, each
+             item a small chip in two columns, what it does in its tooltip; Not used below it, the dock kept in view */""}
+          <div class="mm-pool pm-add">
+            <div class="mm-pool-hd"><b>Add</b> <span class="small muted" title=${`${entries} of the ${lim.entries} entries the machine can show are used`}>${entries}/${lim.entries}</span></div>
+            <div class="pm-add-grid">
+              <div class=${cx("mm-node mm-new pm-new-folder pm-chipnew", drag && drag.kind === "new" && drag.what === "folder" && "dragging")} draggable=${true}
+                  title="Folder. Drag onto the start menu to add one at the end of PRACTICE; onto a folder: its middle puts it inside, its top or bottom edge above or below."
+                  ...${grab({ kind: "new", what: "folder" })}><${FolderIcon} /> Folder</div>
+              <div class=${cx("mm-node mm-new pm-new-entry pm-chipnew", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
+                  title="Entry. Drag onto a folder. It shows on the machine but is not set up yet: Start on it begins a normal game."
+                  ...${grab({ kind: "new", what: "hold" })}>+ Entry</div>
+              <div class=${cx("mm-node mm-new pm-new-coop pm-chipnew", drag && drag.kind === "new" && drag.what === "coop" && "dragging")} draggable=${coopOn}
+                  title=${coopOn ? "Co-op game. Drag onto a folder, then pick its game and style on its box." : "Co-op game. Co-op Play is off for this card: switch it on in Play options > Co-op & Teams."}
+                  ...${coopOn ? grab({ kind: "new", what: "coop" }) : {}}>+ Co-op</div>
+              <div class=${cx("mm-node mm-new pm-new-timer pm-chipnew", drag && drag.kind === "timer" && "dragging")} draggable=${true}
+                  title="Timer. Drag onto an entry or a game mode (onto a folder: its entries). The player picks a length and gets a ball save for it. Starts at 10, 5 and 1 minutes."
+                  ...${grab({ kind: "timer" })}>⏱ Timer</div>
+              <div class=${cx("mm-node mm-new pm-new-back pm-chipnew", drag && drag.kind === "addback" && "dragging")} draggable=${true}
+                  title=${`BACK. Drag onto a folder or ${group}: that level ends with a BACK step (Action on it goes up one level). The folder's style box changes or removes it.`}
+                  ...${grab({ kind: "addback" })}>↩ BACK</div>
+              <div class=${cx("mm-node mm-new pm-new-alt pm-chipnew", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
+                  title="Alternative text. Drag onto a box: its name takes turns on screen with up to 2 more phrases, each for its own time (2 to 10 seconds). A tag appears under it: click it to type."
+                  ...${grab({ kind: "addalt" })}>⟳ Alt text</div>
+              <div class=${cx("mm-node mm-new pm-new-help pm-chipnew", drag && drag.kind === "addhelp" && "dragging")} draggable=${true}
+                  title="Help text. Drag onto a box: its help shows in small letters (a Step screen's hint line, a List's help box). A tag appears under it: click it to type."
+                  ...${grab({ kind: "addhelp" })}>? Help</div>
+              ${padFree.map((f) => html`<div key=${f.kind} class="mm-node mm-new pm-chipnew pm-padfree" draggable=${true}
+                  title=${`${f.tip} Not on the map: PAD shows it at the end of PRACTICE. Drag it onto the start menu or a folder to place it.`}
+                  ...${grab({ kind: "pad", what: f.kind })}><${FolderIcon} /> ${f.name}</div>`)}
             </div>
-            <p class="small muted">Drag this onto the start menu or a folder to make a new folder.</p>
-          </div>
-          <div class="mm-pool">
-            <div class="mm-pool-hd"><b>Entries</b> <span class="small muted"><b>${entries}</b> of ${lim.entries} the machine can show</span></div>
-            <div class=${cx("mm-node mm-new pm-new-entry", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
-                title="Drag onto a folder to add an entry that is shown but not set up yet. Start on it begins a normal game."
-                ...${grab({ kind: "new", what: "hold" })}>
-              <span class="mm-grip" aria-hidden="true">⠿</span> + Add entry
-            </div>
-            <p class="small muted">An entry goes in a folder. It shows on the machine but is not set up yet.</p>
-            ${padFree.map((f) => html`<div key=${f.kind} class="mm-tile in-pool" draggable=${true} style=${{ "--pc": POOL_COLOUR }}
-                title=${`${f.tip} Not on the map: PAD shows it at the end of PRACTICE. Drag it onto the start menu or a folder to place it.`}
-                ...${grab({ kind: "pad", what: f.kind })}>
-              <${FolderIcon} /><span class="mm-name">${f.name}</span></div>`)}
-            ${padFree.length ? html`<p class="small muted">PAD's own folders not on the map show at the end of PRACTICE.</p>` : null}
-          </div>
-          <div class=${cx("mm-pool", !coopOn && "pm-off-box")}
-              title=${coopOn ? "" : "Co-op Play is off for this card. Switch it on in Play options > Co-op & Teams."}>
-            <div class="mm-pool-hd"><b>Co-op</b></div>
-            <div class=${cx("mm-node mm-new pm-new-coop", drag && drag.kind === "new" && drag.what === "coop" && "dragging")} draggable=${coopOn}
-                title=${coopOn ? "Drag onto a folder to add a co-op game. Pick its game and style on its box." : "Co-op Play is off for this card."}
-                ...${coopOn ? grab({ kind: "new", what: "coop" }) : {}}>
-              <span class="mm-grip" aria-hidden="true">⠿</span> + Add co-op game
-            </div>
-            <${Button} size="sm" disabled=${!coopOn || !(scr.coop_today || []).length} onClick=${copyCoopToday}
-              title=${coopOn ? "Adds folders that play co-op's games the way its own start menu entries offer them today, with co-op's own words. Change anything after." : "Co-op Play is off for this card."}>Copy co-op as it is today<//>
-            <label class="small pm-coop-own" title=${"Co-op's own entries on the start menu.\nHidden: only your co-op games show. The games stay on, so your entries still play them."}>
-              Co-op's own entries:
-              <select class="mm-val" value=${scr.coop_own || "shown"} disabled=${!coopOn}
+            ${coopOn ? html`<div class="pm-coop-row">
+              <${Button} size="sm" disabled=${!(scr.coop_today || []).length} onClick=${copyCoopToday}
+                title="Adds folders that play co-op's games the way its own start menu entries offer them today, with co-op's own words. Change anything after.">Copy co-op<//>
+              <select class="mm-val" value=${scr.coop_own || "shown"} title=${"Co-op's own entries on the start menu.\nHidden: only your co-op games show. The games stay on, so your entries still play them."}
                 onChange=${(e) => setOpts({ coop_own: e.currentTarget.value })}>
-                <option value="shown">Shown</option><option value="off">Hidden</option>
-              </select></label>
+                <option value="shown">Co-op's own: shown</option><option value="off">Co-op's own: hidden</option>
+              </select></div>` : null}
           </div>
-          <div class="mm-pool">
-            <div class="mm-pool-hd"><b>Timer</b></div>
-            <div class=${cx("mm-node mm-new pm-new-timer", drag && drag.kind === "timer" && "dragging")} draggable=${true}
-                title="Drag onto an entry or a game mode to give it a timer. The player then picks a length on the machine and gets a ball save for that time."
-                ...${grab({ kind: "timer" })}>
-              ⏱ Timer
-            </div>
-            <p class="small muted">Drag onto an entry or a game mode. It starts at 10, 5 and 1 minutes: type your own lengths in the box that opens.</p>
-          </div>
-          <div class="mm-pool">
-            <div class="mm-pool-hd"><b>Back</b></div>
-            <div class=${cx("mm-node mm-new pm-new-back", drag && drag.kind === "addback" && "dragging")} draggable=${true}
-                title=${`Drag onto a folder, or onto ${group}. That level then ends with a BACK step: Action on it goes up one level.`}
-                ...${grab({ kind: "addback" })}>
-              ↩ Add BACK
-            </div>
-            <p class="small muted">Drag onto a folder. Its style becomes Step+BACK: change or remove it with the folder's style box.</p>
-          </div>
-          <div class="mm-pool">
-            <div class="mm-pool-hd"><b>Text</b></div>
-            <div class=${cx("mm-node mm-new pm-new-alt", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
-                title=${"Drag onto a folder or an entry. Its name then takes turns on screen with up to 2 more phrases, each shown for its own time (2 to 10 seconds)."}
-                ...${grab({ kind: "addalt" })}>
-              ⟳ Add alternative text
-            </div>
-            <div class=${cx("mm-node mm-new pm-new-help", drag && drag.kind === "addhelp" && "dragging")} draggable=${true}
-                title=${"Drag onto a folder or an entry. Its help text shows in small letters: on the hint line of a Step screen, in the help box of a List."}
-                ...${grab({ kind: "addhelp" })}>
-              ? Add help text
-            </div>
-            <p class="small muted">Drag onto a folder or an entry. A tag appears under it: click the tag to type.</p>
-          </div>
-          <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}>
+          <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
+              title="Not used: drag a folder or an entry here to leave it off the card, and back onto the map to use it again.">
             <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.own_hidden || []).length + (scr.coop_entries || []).filter((e) => e.hidden).length + (scr.styles_off || []).length + ((scr.own_hidden || []).includes("CHALLENGE") ? 0 : (scr.chal_hide || []).length)}</span></div>
-            <p class="small muted">Drag a folder or an entry here to leave it off the card. Drag it back onto the map to use it again.</p>
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${u.kind === "folder" ? `${u.name}, with what is in it. Drag it onto the start menu or a folder to use it again.`
                   : FILLED[u.kind] ? `PAD's own folder. Drag it onto the start menu or a folder to use it again.`

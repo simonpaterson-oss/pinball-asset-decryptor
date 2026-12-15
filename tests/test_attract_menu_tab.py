@@ -27,7 +27,7 @@ def test_play_options_no_longer_has_the_two_pages():
 def test_the_map_is_the_service_menus():
     js = _js("practice_map.js")
     assert 'from "./svcmenu.js"' in js
-    for word in ("sm-board-card", "Arrange the menu", "mm-wires", "mm-side", "+ Add Folder", "See it on the machine",
+    for word in ("sm-board-card", "Arrange the menu", "mm-wires", "mm-side", "pm-add-grid", "See it on the machine",
                  "Save layout…", "Load layout…", "Automatic layout", "Example layout", "sm-example-on", "mm-warn"):
         assert word in js, word
     for f in ("attractmenu.save_layout", "attractmenu.load_layout", "attractmenu.clear_layout",
@@ -349,7 +349,7 @@ def test_the_runtime_starts_coop_from_a_coop_game():
 def test_the_page_has_coop_games():
     pm = _js("practice_map.js")
     assert "function CoopPick" in pm and "pm-new-coop" in pm and "copyCoopToday" in pm
-    assert "Copy co-op as it is today" in pm and "Co-op's own entries" in pm
+    assert "Copy co-op" in pm and "Co-op's own: shown" in pm   # the compact dock (Simon, 2026-12-15)
 
 
 # Simon (2026-12-15: "COOP was implemented before Practice"): the map's co-op games go on with no Practice Mode, and a
