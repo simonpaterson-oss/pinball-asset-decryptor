@@ -18632,18 +18632,27 @@ static void phrase_line(const char *p)
 }
 static const char *phrase_now(const char *folder, const char *name)
 {
-    static char was[64];
-    static unsigned long since;
+    /* Simon (2026-12-15, emulator): two lines swap at once (an entry's big word and its challenge's line), so each line
+     * keeps its own clock - from its name again once it has not been asked for a moment (the cursor left it) */
+    static struct { char key[64]; unsigned long since, seen; } clk[4];
+    unsigned long since, now = pm_ms();
     char key[64];
     unsigned long total = 0, t;
-    int k, i, n;
+    int k, i, n, c, old = 0;
     if (!phrases_n || !name) return name;
     if (folder && folder[0]) pm_snprintf(key, sizeof key, "%s/%s", folder, name);
     else pm_snprintf(key, sizeof key, "%s", name);
-    if (!str_eq(key, was)) {
-        str_copy(was, sizeof was, key, sizeof was);
-        since = pm_ms();
+    for (c = 0; c < 4; c++) {
+        if (str_eq(clk[c].key, key) && now - clk[c].seen < 300ul) break;
+        if (clk[c].seen < clk[old].seen) old = c;
     }
+    if (c == 4) {
+        c = old;
+        str_copy(clk[c].key, sizeof clk[c].key, key, sizeof clk[c].key);
+        clk[c].since = now;
+    }
+    clk[c].seen = now;
+    since = clk[c].since;
     for (k = 0; k < phrases_n; k++)
         if (str_eq(phrases[k].key, key)) break;
     if (k >= phrases_n) return name;
@@ -18680,6 +18689,7 @@ static const char *flist_help_of(const char *folder, const char *name)
 #define OWN_TEXT_ID 0xC0094u                    /* our borrow of an own entry's big line (MSEL_MSG_ID + 1) */
 static struct { char key[16]; char words[40]; int idx; } own_text[OWN_TEXT_N];   /* idx: -2 not looked, -1 none */
 static int own_text_n, own_text_on, own_text_idx = -1;
+static unsigned own_text_cid;                   /* CHALLENGE's line lettered by the port's caption id (not by idx) */
 static const char *own_help_now;                /* the help of the own entry under the cursor */
 static unsigned long own_text_ms;               /* ... as of this menu frame */
 static int coop_msg_find(const char *);         /* below */
@@ -18701,21 +18711,39 @@ static void own_text_off(void)
     own_text_on = 0;
     own_text_idx = -1;
 }
+/* CHALLENGE's line back to the game's - not while the cursor is on ours, whose caption PAD letters by the same id */
+static void own_text_cid_off(int on)
+{
+    if (own_text_cid && !on) pm_message_restore(own_text_cid);
+    own_text_cid = 0;
+}
 /* each start menu frame: the entry under the cursor (not ours, not co-op's) */
-static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, int other)
+static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, int other, int on, int moving)
 {
     char key[20];
     const char *w;
     int k, hit = -1;
+    long cid;
     own_help_now = 0;
     own_text_ms = pm_ms() | 1ul;
     if (!own_text_n) return;
-    if (!other && cursor < cnt)
+    if (!other && cursor < cnt && !moving)
         for (k = 0; k < own_text_n; k++)
             if (list[cursor] == own_menu_index(own_text[k].key)) { hit = k; break; }
-    if (hit < 0) { own_text_off(); return; }
+    if (hit < 0) { own_text_off(); own_text_cid_off(on || moving); return; }   /* arriving on ours: PAD letters it */
     pm_snprintf(key, sizeof key, "@%s", own_text[hit].key);
     own_help_now = flist_help_of("", key);
+    /* Simon (2026-12-15, emulator): CHALLENGE's big word is the caption PAD's MODE CHALLENGE letters (the port's
+     * challenge_menu_frame_caption_msg) - the words "CHALLENGE" found in the table are another line */
+    cid = str_eq(own_text[hit].key, "CHALLENGE") ? pm_port_value("challenge_menu_frame_caption_msg", 0) : 0;
+    if (cid > 0) {
+        own_text_off();
+        w = phrase_now("", key);
+        if (w == key) w = own_text[hit].words;
+        if (pm_message_set((unsigned)cid, w)) own_text_cid = (unsigned)cid;
+        return;
+    }
+    own_text_cid_off(on);
     if (own_text[hit].idx == -2) {
         own_text[hit].idx = coop_msg_find(own_text[hit].words);
         if (own_text[hit].idx < 0) say("start menu: %s's line \"%s\" not found - its phrases stay off", own_text[hit].key, own_text[hit].words);
@@ -18727,12 +18755,60 @@ static void own_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, 
     if (own_text_on && own_text_idx != own_text[hit].idx) own_text_off();   /* another entry's line */
     if (message_borrow(OWN_TEXT_ID, (unsigned)own_text[hit].idx, w)) { own_text_on = 1; own_text_idx = own_text[hit].idx; }
 }
+/* Simon (2026-12-15: "Do the challenges"): each of the game's own challenges is a start menu entry of its own (the port's
+ * comp_menu_challenge_<n> index, its name line comp_menu_challenge_msg_<n> - the same message PAD's MODE CHALLENGE
+ * entry letters, so it is lettered by that same id and never put back while the cursor is on ours). modeselect.cfg
+ * `sname @chal/<n>|...`, `phrase @chal/<n>|...`, `help @chal/<n>|...`. Not on the frame the cursor arrives on ours
+ * (that frame shows the mode's name, PAD-1715) */
+#define CHAL_TEXT_N 8
+static int chal_text_n = -1;                   /* the challenge whose line is lettered now */
+static unsigned chal_text_msg;
+static char chal_orig[CHAL_TEXT_N][64];         /* each line's own words, read before it is first lettered */
+static const char *sname_of(const char *);      /* below */
+static int phrase_has(const char *);            /* below */
+static void chal_text_frame(const unsigned *list, unsigned cnt, unsigned cursor, int other, int on, int moving)
+{
+    char key[16], kv[40];
+    const char *w, *nm;
+    int n, hit = -1;
+    unsigned id;
+    if (!other && cursor < cnt && !moving)
+        for (n = 0; n < CHAL_TEXT_N; n++) {
+            long v;
+            pm_snprintf(kv, sizeof kv, "comp_menu_challenge_%d", n);
+            if ((v = pm_port_value(kv, -1)) < 0) break;
+            if (list[cursor] != (unsigned)v) continue;
+            pm_snprintf(key, sizeof key, "@chal/%d", n);
+            if (phrase_has(key) || sname_of(key) || flist_help_of("", key)) hit = n;
+            break;
+        }
+    if (hit < 0) {
+        if (chal_text_n >= 0 && !on && !moving) pm_message_restore(chal_text_msg);   /* on or arriving on ours: PAD letters it */
+        chal_text_n = -1;
+        return;
+    }
+    if (flist_help_of("", key)) own_help_now = flist_help_of("", key);
+    pm_snprintf(kv, sizeof kv, "comp_menu_challenge_msg_%d", hit);
+    id = (unsigned)pm_port_value(kv, 0);
+    if (!id || (!phrase_has(key) && !sname_of(key))) return;
+    if (chal_text_n >= 0 && chal_text_msg != id) pm_message_restore(chal_text_msg);
+    if (chal_text_n != hit && !chal_orig[hit][0] && message_text(id))
+        str_copy(chal_orig[hit], sizeof chal_orig[hit], message_text(id), sizeof chal_orig[hit] - 1);
+    nm = sname_of(key);
+    w = phrase_now("", key);
+    if (w == key) w = nm ? nm : chal_orig[hit][0] ? chal_orig[hit] : 0;
+    if (w && pm_message_set(id, w)) { chal_text_n = hit; chal_text_msg = id; }
+}
+
 /* each tick: the menu gone (a game began, it timed out to attract) - the game's own words again */
 static void own_text_stale(void)
 {
-    if ((own_text_on || own_help_now) && (pm_ms() - (own_text_ms & ~1ul) > 300ul || pm_in_game())) {
+    if ((own_text_on || own_text_cid || own_help_now || chal_text_n >= 0) && (pm_ms() - (own_text_ms & ~1ul) > 300ul || pm_in_game())) {
         own_text_off();
+        own_text_cid_off(0);
         own_help_now = 0;
+        if (chal_text_n >= 0) pm_message_restore(chal_text_msg);
+        chal_text_n = -1;
     }
 }
 /* the help the hint line shows on an own entry now, cut to the line at a whole word (0 none); the chooser's style
@@ -19425,7 +19501,8 @@ static void challenge_menu_frame(pm_reg *r)
         static const char *help_was;
         int other = on || cursor == ours_at || (team_frame_sp == (unsigned long)sp && cursor >= team_frame_at
                                                 && cursor < team_frame_at + team_frame_n);
-        own_text_frame(list, cnt, cursor, other);
+        own_text_frame(list, cnt, cursor, other, on, frame_moving > 0);
+        chal_text_frame(list, cnt, cursor, other, on, frame_moving > 0);   /* ... and its challenges' */
         if (own_help_now != help_was) { help_was = own_help_now; sty_menu_hint(0); }
     }
     frame_ours_g = ours_at;                               /* PAD-1715: challenge_frame_keeps */

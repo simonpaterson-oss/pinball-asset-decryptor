@@ -747,7 +747,8 @@ STY_LABELS = ("CO-OP", "STANDARD", "CHALLENGE", "2 VS 2", "2 VS 1", "3 VS 1")
 STEP_STYLES = ("NORMAL", "CHARACTERS", "ENHANCED")
 COOP_ENTRY_KIND = {"coop": 1, "teams": 9, "2v2": 4, "2v1": 3, "3v1": 5}
 STEP_KEYS = tuple("style/%s/%s" % (g, st) for g in STY_LABELS for st in STEP_STYLES) \
-    + tuple("shape/%s" % w for w in ("2 VS 2", "2 VS 1", "3 VS 1")) + tuple("coop/%d" % k for k in sorted(set(COOP_ENTRY_KIND.values())))
+    + tuple("shape/%s" % w for w in ("2 VS 2", "2 VS 1", "3 VS 1")) + tuple("coop/%d" % k for k in sorted(set(COOP_ENTRY_KIND.values()))) \
+    + tuple("chal/%d" % n for n in range(8))     # Simon (2026-12-15: "Do the challenges"): the game's own challenges
 #: co-op's own words for a step, as its code letters them today, 1.5 s each (sty_menu_words / sty_menu_shape_words /
 #: sty_menu_rest_words): the map shows them until the owner changes them
 COOP_STEP_SECS = 1.5
@@ -820,7 +821,8 @@ def game_challenges(project):
 BRANCH_TIPS = {
     "style": "Co-op's style step: the player picks how to play. Which styles show is set on Play options > Co-op & "
              "Teams. The operator can narrow them in the service menu.",
-    "challenge": "One of the game's own challenges. Stern made it: PAD can't change it.",
+    "challenge": "One of the game's own challenges: a start menu entry of its own, under the word CHALLENGE. The game "
+                 "decides where it goes; its words can be changed.",
     "shape": "One of co-op's team games. Which ones show is set on Play options > Co-op & Teams.",
 }
 
@@ -855,8 +857,8 @@ def own_branches(project, opts=None, entries=None):
     if step("standard", "STANDARD"):
         out["STANDARD"] = step("standard", "STANDARD")
     ch = []
-    for name in game_challenges(project):
-        node = leaf(name, "challenge", "CHALLENGE")
+    for i, name in enumerate(game_challenges(project)):
+        node = dict(leaf(name, "challenge", "CHALLENGE"), key="chal/%d" % i)   # its own words (no co-op words)
         if step("challenge", "CHALLENGE"):
             node["items"] = step("challenge", name)
         ch.append(node)

@@ -424,7 +424,7 @@ def test_the_runtime_reads_the_own_entries_lines():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
     assert 'str_starts(p, "ownword ")' in src and "own_text_line(p + 8)" in src
-    assert "own_text_frame(list, cnt, cursor, other)" in src and "own_text_stale();" in src
+    assert "own_text_frame(list, cnt, cursor, other, on, frame_moving > 0)" in src and "own_text_stale();" in src
     assert "if (own_help_shown(smn.open || smn.taken))" in src      # an IF in front of co-op's hint lines
 
 
@@ -462,3 +462,19 @@ def test_the_runtime_puts_the_owners_words_in_front_of_co_ops():
     assert "if (!sty_owner_words(w, sizeof w, &say_it)) {" in src      # an IF in front; co-op's three lines unchanged
     assert "    if (smn.open && smn.shaping) sty_menu_shape_words(smn.shape_at, phase, w, sizeof w), say_it = 1;" in src
     assert '"@style/%s/%s"' in src and '"@shape/%s"' in src and '"@coop/%u"' in src
+
+
+def test_the_games_challenges_take_the_owners_words(monkeypatch):
+    """Simon (2026-12-15: "Do the challenges"): each challenge keyed chal/<n>, worded by the owner only (no co-op words)."""
+    _coop(monkeypatch, False, 0, challenges=("King of the Monsters", "King of the Monsters Time Attack"))
+    ch = PMn.own_branches("p")["CHALLENGE"]
+    assert [(n["name"], n["key"]) for n in ch] == [("KING OF THE MONSTERS", "chal/0"),
+                                                   ("KING OF THE MONSTERS TIME ATTACK", "chal/1")]
+    assert "words" not in ch[0]
+    o = PMn.clean_options({"step_text": {"chal/0": {"name": "kotm", "phrases": ["one ball"], "phrase_secs": [5, 2],
+                                                    "help": "beat the clock"}}})
+    out = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines()
+    assert {"sname @chal/0|KOTM", "phrase @chal/0|5000|ONE BALL|2000", "help @chal/0|beat the clock"} <= set(out)
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
+    assert "chal_text_frame(list, cnt, cursor, other, on, frame_moving > 0);" in src

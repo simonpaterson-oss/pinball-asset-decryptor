@@ -290,3 +290,8 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-new-help { border: 1px dashed #4aa3df; color: #a9d4f1; margin-top: 6px; }
 /* Simon (2026-12-15): co-op's own words, not changed yet */
 .pm-board .pm-loz.pm-loz-def { border-style: dashed; opacity: .75; font-style: italic; }
+/* Simon (2026-12-15: "is there a reason they are still all greyed out?"): a fixed box whose words can be changed looks
+   like any other box; the lock says only that it can't be moved */
+.pm-board .pm-ro.pm-ed { opacity: 1; border-style: solid; }
+.pm-board .pm-ro.pm-ed .mm-name { font-style: normal; }
+.pm-board .pm-ro.pm-ed .icon { opacity: .55; }

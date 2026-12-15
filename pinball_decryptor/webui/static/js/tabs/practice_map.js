@@ -93,7 +93,7 @@ function itemsOf(m, shown) {
     for (const n of list) {
       if (n.key) {
         const s = st[n.key] || {};
-        step[n.key] = withEdit({ stepKey: n.key, name: s.name || n.words[0], ownerName: s.name, kind: "step", help: s.help || "",
+        step[n.key] = withEdit({ stepKey: n.key, name: s.name || (n.words ? n.words[0] : n.name), ownerName: s.name, kind: "step", help: s.help || "",
           phrases: s.phrases, phrase_secs: s.phrase_secs, defaults: n.words, caption: n.caption });
       }
       walk(n.items || []);
@@ -279,7 +279,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const topFolder = !!cur && !cur.of && !cur.root && OPENS[cur.kind] && !nav.folders.length;
   const top = !cur ? "" : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord
     || (cur.kind === "own" ? said_(cur.name) : topFolder && cur.caption ? cur.caption : scr.group);
-  const second0 = !cur ? "" : cur.ro ? cur.name : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  const second0 = !cur ? "" : cur.ro ? ((((m.options || {}).step_text || {})[cur.key] || {}).name || cur.name) : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens && cur.kind !== "own" ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
   const wf = nav.folders.filter((f) => f && !f.root && OPENS[f.kind]);
@@ -905,7 +905,7 @@ export function PracticeMap({ m }) {
   };
   // a box that takes the dock's text items: its ring while one is dragged
   const lozRing = (it) => (!drag || !LOZ[drag.kind] ? "" : over && over.to && keyOf(over.to) === keyOf(it) ? (over.bad ? "deny-over" : "over") : dragWhy(it) ? "full" : "can");
-  const STEP_TIP = "\nIts place is fixed. Its words can be changed: click its ⟳ tag, or drag Help text onto it.";
+  const STEP_TIP = "\nIts place is fixed. Its words can be changed: click its ⟳ tag, or drag Help text or Alternative text onto it.";
   const dragWhy = (to) => (drag.kind === "timer" ? timerWhy(to) : LOZ[drag.kind] ? lozWhy(to, LOZ[drag.kind]) : "");
   const dragPut = (to) => (drag.kind === "timer" ? putTimer(to) : putLoz(to, LOZ[drag.kind]));
   // a game mode's box takes only the Timer and the text items (it can't be moved)
@@ -1232,7 +1232,7 @@ export function PracticeMap({ m }) {
     // Simon (2026-12-15): the phrases a name line swaps with, and a folder's own helper text
     canPhrase: (c) => !!c && !c.root && !c.len && (c.ownKey || c.coopKey || c.stepKey || c.of ? true : ["folder", "hold", "flipper", "modes", "coop"].includes(c.kind)),
     phrases: (c, list, secs) => (c.coopKey ? setStepText(coopText(c), { phrases: list, phrase_secs: secs })
-      : c.stepKey ? setStepText(c.stepKey, { phrases: list, phrase_secs: secs, name: c.name })
+      : c.stepKey ? setStepText(c.stepKey, { phrases: list, phrase_secs: secs, name: c.ownerName || (c.defaults ? c.name : "") })
       : c.ownKey ? setOwnText(c.ownKey, { phrases: list, phrase_secs: secs }) : c.of
       ? edit2(c.of, (_t, n) => {
         n.entry_phrases = { ...(n.entry_phrases || {}) }; n.entry_phrase_secs = { ...(n.entry_phrase_secs || {}) };
@@ -1397,7 +1397,8 @@ export function PracticeMap({ m }) {
         ? html`<${PhraseBox} sel=${x.edit || x} max=${x.kind === "mode" ? 39 : lim.name || 32} most=${sc.phrases_max || 2}
             swaps=${sc.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${sc.phrase_gap_ms || 500}
             onRename=${(v) => edits.rename(x, null, v)} onSave=${(list, secs) => edits.phrases(x, list, secs)} />`
-        : html`<${HelpLine} sel=${x} max=${lim.help || 90} room=${sc.hint_room || 42} startOpen=${!x.help} onSave=${(v) => edits.help(x, null, v)} />`}
+        : html`<${HelpLine} sel=${x} max=${x.stepKey || x.coopKey ? sc.hint_room || 42 : lim.help || 90} room=${sc.hint_room || 42}
+            startOpen=${!x.help} onSave=${(v) => edits.help(x, null, v)} />`}
       <div class="row"><${Button} size="sm" onClick=${() => setLoz(null)}>Done<//></div>
     </div>`;
   };
@@ -1509,16 +1510,16 @@ export function PracticeMap({ m }) {
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
             </div>`;
           })}
-          ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", roPick === q.node && "pm-picked", stepItem[q.node.key] && lozRing(stepItem[q.node.key]))}
+          ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", stepItem[q.node.key] && "pm-ed", roPick === q.node && "pm-picked", stepItem[q.node.key] && lozRing(stepItem[q.node.key]))}
               style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": RO_COLOUR }}
               title=${q.node.tip + (stepItem[q.node.key] ? STEP_TIP : "")} onClick=${() => roShow(q)} ...${stepItem[q.node.key] ? timerTarget(stepItem[q.node.key]) : {}}>
             <${Icon} name="lock" /><span class="mm-name">${q.node.name}</span>
             <span class="small mm-count">${q.node.items.length}</span>
           </div>`)}
-          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile fixed pm-ro", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
+          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile fixed pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
               style=${{ left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": RO_COLOUR }}
               title=${t.node.tip + (stepItem[t.node.key] ? STEP_TIP : "")} onClick=${() => roShow(t)} ...${stepItem[t.node.key] ? timerTarget(stepItem[t.node.key]) : {}}>
-            <${Icon} name="lock" /><span class="mm-name">${t.node.name}</span>
+            <span title="Its place is fixed: it can't be moved."><${Icon} name="lock" /></span><span class="mm-name">${(stepItem[t.node.key] && stepItem[t.node.key].ownerName) || t.node.name}</span>
           </div>`)}
           ${nodes.map((q) => {
             const n = q.node, d = depthOf(n), col = colOf(n), bad = problems[fullOf(n)];
