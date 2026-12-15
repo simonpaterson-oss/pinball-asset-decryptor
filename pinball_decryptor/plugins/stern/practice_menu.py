@@ -51,6 +51,14 @@ COOP_STYLES = (("ask", 0, "Ask at ball 1"), ("normal", 1, "Normal"), ("character
                ("enhanced", 3, "Enhanced"))
 #: co-op's own entries on the start menu: shown, or hidden (the practice menu's co-op entries stand in for them)
 COOP_OWN = ("shown", "off")
+#: Simon (2026-12-15: "COOP was implemented before Practice"): a top-level folder's own big word over its name on the
+#: start menu (none: the menu's group word, PRACTICE) - pad_mode_runtime.c fcaption
+CAPTION_MAX = 16
+
+
+def has_coop_games(tree):
+    """Whether *tree* (the map) holds a co-op game anywhere."""
+    return any(n.get("kind") == "coop" for _p, n in _walk(clean(tree or [])))
 FILLED_KINDS = ("flipper", "modes")                 # the folders PAD fills
 #: Simon (2026-12-13): the menu's style and the List's setting, each with its default first. Simon (2026-12-14): Step
 #: through with BACK (``back``) beside them; no setting for the ends any more (they always go round)
@@ -206,6 +214,8 @@ def clean(tree):
         if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
             made["phrases"] = phrases_of(node.get("phrases"))
             made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(made["phrases"]))
+        if kind in ("folder", "flipper", "modes") and name_of(node.get("caption"))[:CAPTION_MAX]:
+            made["caption"] = name_of(node.get("caption"))[:CAPTION_MAX].strip()   # Simon (2026-12-15): its big word
         if kind == "coop":                              # Simon (2026-12-15): the co-op game it plays, at what style
             made["game"] = node.get("game") if node.get("game") in [g for g, _n, _l in COOP_GAMES] else "coop"
             made["coop_style"] = (node.get("coop_style") if node.get("coop_style") in [st for st, _n, _l in COOP_STYLES]
@@ -415,7 +425,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ")
+                  "coop_own ", "fcaption ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -424,6 +434,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
         out.append("start %d" % int(start))
     if opts["coop_own"] == "off":                    # Simon (2026-12-15): co-op's own entries off the start menu
         out.append("coop_own hidden")
+    for node in tree:                                   # ... and each top-level folder's own big word
+        if node.get("caption") and node["kind"] in ("folder", "flipper", "modes"):
+            out.append("fcaption %s|%s" % (node["name"], node["caption"]))
     if opts["hold"] != "both":                          # Simon (2026-12-14): the modder's controls
         out.append("back_hold %s" % opts["hold"])
     if opts["hold_ms"] != 1000:
@@ -678,7 +691,7 @@ def coop_today(project):
         if styles("teams"):
             out.append(_n("TEAM PLAY", "folder", [_coop_entry("TEAM PLAY " + w, g, "ask", [COOP_SHAPE_WORDS[g]])
                                                   for g, w in shapes]))
-        return out
+        return _captioned(out)
     if styles("coop"):
         out.append(_n("CO-OP PLAY", "folder", [_coop_entry("CO-OP " + st.upper(), "coop", st, [COOP_STYLE_WORDS[st]])
                                                for st in styles("coop")]))
@@ -690,7 +703,14 @@ def coop_today(project):
             folder["phrases"], folder["phrase_secs"] = [COOP_SHAPE_WORDS[g]], [2, 2]
             teams.append(folder)
         out.append(_n("TEAM PLAY", "folder", teams))
-    return out
+    return _captioned(out)
+
+
+def _captioned(folders):
+    """Co-op's folders lettered as co-op's own entries are: CO-OP or TEAMS big over the name."""
+    for f in folders:
+        f["caption"] = "CO-OP" if f["name"] == "CO-OP PLAY" else "TEAMS"
+    return folders
 
 
 SPIKE2_SCREEN = {

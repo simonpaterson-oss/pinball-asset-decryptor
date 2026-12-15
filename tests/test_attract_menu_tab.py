@@ -327,6 +327,7 @@ def test_coop_as_it_is_today_is_made_of_folders_and_coop_games(monkeypatch):
                         | CP.grid_bit("teams", "characters"))
     t = P.coop_today("project")
     assert [n["name"] for n in t] == ["CO-OP PLAY", "TEAM PLAY"]
+    assert [n["caption"] for n in t] == ["CO-OP", "TEAMS"]                    # lettered as co-op's own
     assert [(n["game"], n["coop_style"]) for n in t[0]["items"]] == [("coop", "normal"), ("coop", "enhanced")]  # the grid's
     assert [f["name"] for f in t[1]["items"]] == ["TEAMS 2 VS 2", "TEAMS 2 VS 1", "TEAMS 3 VS 1"]
     assert t[1]["items"][0]["items"][0]["game"] == "2v2" and t[1]["items"][0]["phrases"] == ["4 PLAYERS, 2 PER TEAM"]
@@ -349,3 +350,37 @@ def test_the_page_has_coop_games():
     pm = _js("practice_map.js")
     assert "function CoopPick" in pm and "pm-new-coop" in pm and "copyCoopToday" in pm
     assert "Copy co-op as it is today" in pm and "Co-op's own entries" in pm
+
+
+# Simon (2026-12-15: "COOP was implemented before Practice"): the map's co-op games go on with no Practice Mode, and a
+# top-level folder may have a big word of its own
+def test_a_top_folder_has_its_own_big_word_and_coop_games_need_no_practice():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    t = P.clean([{"name": "co-op games", "kind": "folder", "caption": "co-op play!!! and more words",
+                  "items": [{"name": "a", "kind": "coop"}, {"name": "inner", "kind": "folder", "caption": "x",
+                                                            "items": [{"name": "b", "kind": "hold"}]}]},
+                 {"name": "basic", "kind": "folder", "items": [{"name": "c", "kind": "hold"}]}])
+    assert t[0]["caption"] == "CO-OP PLAY!!! AN"[:P.CAPTION_MAX].strip()
+    out = P.arrange("", t).splitlines()
+    assert "fcaption CO-OP GAMES|%s" % t[0]["caption"] in out
+    assert not any(ln.startswith("fcaption CO-OP GAMES/INNER") or ln.startswith("fcaption INNER") for ln in out)   # top only
+    assert P.has_coop_games(t) and not P.has_coop_games(t[1:])
+
+
+def test_the_write_puts_the_coop_games_on_with_no_practice_mode():
+    import inspect
+    from pinball_decryptor.plugins.stern import engine as E
+    src = inspect.getsource(E)
+    assert "elif _coop_on and _map_has_coop_games(assets_dir):" in src and "msel_menu = _NoPracticeMenu(log)" in src
+    assert 'cfg += "practice off\\n"' in src
+    menu = E._NoPracticeMenu(lambda *a: None)
+    assert menu.setting.live == 0 and menu.no_practice                         # no row: the runtime reads none
+
+
+def test_the_runtime_shows_coop_games_with_practice_off():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert "if (msel_practice_off) return 0;" in src                          # no practice entries
+    assert "|| FRAME_IS_COOP(own_challenge[k].stock)))" in src                 # co-op games whatever the row says
+    assert 'str_starts(p, "practice off")' in src and 'str_starts(p, "fcaption ")' in src
+    assert "frame_folder_word ? frame_folder_word" in src

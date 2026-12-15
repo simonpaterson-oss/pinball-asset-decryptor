@@ -10936,6 +10936,11 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             if msel_menu is not None and msel_menu.ok:
                 # PAD-2004: MODE SELECT's value word; its modes are added once the card's port is known (below)
                 msel_cfg = _mode_select_cfg(msel_menu, grow_work, save_menu=psave_menu)
+            elif _coop_on and _map_has_coop_games(assets_dir):
+                # Simon (2026-12-15: "COOP was implemented before Practice"): the Attract menu map's co-op games go on
+                # with no Practice Mode - the map's folders that hold them, and no practice entries
+                msel_menu = _NoPracticeMenu(log)
+                msel_cfg = _mode_select_cfg(msel_menu, grow_work)
             if saved_menu is not None and saved_menu.ok:
                 # PAD-1402: no SAVED PROGRESS row (no spare setting left): the progress is kept, but nothing clears it
                 saved_setting = saved_menu.setting.live
@@ -14088,6 +14093,32 @@ class _ModeSelectMenu(_MusicModeMenu):
                  "practice mode." % self.why, "warning")
 
 
+def _map_has_coop_games(project):
+    """Whether *project*'s Attract menu map holds a co-op game (practice_menu.py)."""
+    from . import practice_menu as _PMn
+    try:
+        return _PMn.has_coop_games(_PMn.load(project))
+    except Exception:                                   # noqa: BLE001 - an unreadable map: none
+        return False
+
+
+class _NoPracticeMenu:
+    """Simon (2026-12-15): ``modeselect.cfg`` for the map's co-op games on a card with no PRACTICE MODE row - no row
+    (the runtime reads none) and ``practice off`` (no practice entries); the practice lines' log stays quiet."""
+
+    no_practice = True
+    ok = True
+    ftq = False
+
+    def __init__(self, log):
+        self._log = log
+        self.setting = type("_Row", (), {"live": 0})()   # no row: the runtime reads none
+
+    def log(self, text, level="info"):
+        if not str(text).startswith(("Practice mode:", "Flipper Techniques:", "Practice menu: under PRACTICE")):
+            self._log(text, level)
+
+
 class _PracticeSaveMenu(_MusicModeMenu):
     """PAD-2004 round 7: PRACTICE BALL SAVE in the game's own service menu (:mod:`.mode_select`), ticked on the Service
     menu tab beside PRACTICE MODE: seconds added to the game's own ball save at each practice ball. Off by default."""
@@ -14507,7 +14538,10 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
         save_row = save_menu.setting.live if save_menu is not None and save_menu.ok else None
         save_adj = _MSel.save_adj_of(game_elf) if save_row and game_elf else None
         cfg = _MSel.cfg_text(menu.setting.live, modes, only, buttons, ball_line, reset, gfx, save_row, save_adj)
-        if modes and game_elf and project and _MSel.menu_fits(text):
+        no_practice = getattr(menu, "no_practice", False)   # Simon (2026-12-15): the map's co-op games alone
+        if no_practice:
+            cfg += "practice off\n"
+        if modes and game_elf and project and _MSel.menu_fits(text) and not no_practice:
             # Simon (2026-12-12): FLIPPER TECHNIQUES beside GAME MODES under PRACTICE (flipper_techniques.py)
             from . import flipper_techniques as _FT
             try:
@@ -14538,6 +14572,9 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                              "through one at a time.", "warning")
                 cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project))
                 menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
+                if no_practice:
+                    menu.log("Start menu: the Attract menu map's co-op games are on the start menu. Practice Mode is "
+                             "not ticked, so no practice entries are.", "info")
         f.write(cfg)
     return path
 

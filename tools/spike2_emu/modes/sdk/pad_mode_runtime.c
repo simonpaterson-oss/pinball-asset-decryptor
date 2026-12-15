@@ -18383,6 +18383,31 @@ static int frame_wrap_step(int n, int sub, int left, int right, unsigned *eat)
 /* ... and modeselect.cfg `coop_own hidden`: co-op's own entries are left off the start menu (the practice menu's co-op
  * entries stand in for them); the games stay on, so those entries still play them */
 static int msel_coop_own_hidden;
+/* Simon (2026-12-15: "COOP was implemented before Practice"): modeselect.cfg `practice off` - a card with the map's
+ * co-op games and no Practice Mode: the practice entries stay off the start menu (msel_shows), the co-op games show */
+static int msel_practice_off;
+/* ... and `fcaption <top folder>|<word>`: a top-level folder's own big word over its name (none: the menu's group
+ * word, PRACTICE) */
+#define FCAPS_N 16
+static struct { char folder[40]; char word[24]; } fcaps[FCAPS_N];
+static int fcaps_n;
+static const char *frame_folder_word;          /* the word for the folder step the caption is lettered for now */
+static void fcaption_line(const char *p)
+{
+    unsigned l = 0;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || !p[l + 1] || fcaps_n >= FCAPS_N || l >= sizeof fcaps[0].folder) return;
+    str_copy(fcaps[fcaps_n].folder, sizeof fcaps[0].folder, p, l);
+    str_copy(fcaps[fcaps_n].word, sizeof fcaps[0].word, p + l + 1, sizeof fcaps[0].word);
+    fcaps_n++;
+}
+static const char *fcaption_of(const char *folder)
+{
+    int k;
+    for (k = 0; k < fcaps_n; k++)
+        if (str_eq(fcaps[k].folder, folder)) return fcaps[k].word;
+    return 0;
+}
 /* the co-op entry the menu showed last, and when (a game beginning just after was begun on it: frame_coop_begin) */
 static struct { unsigned kind, style; unsigned long ms; } fcoop;
 #define FRAME_COOP_START_MS 2000ul
@@ -18891,7 +18916,8 @@ static void frame_caption(long cmsg, int stock, int back, int arriving)
 {
     long cap = pm_port_value("challenge_menu_caption", 0);
     if (stock < 0 && !FRAME_SPECIAL(stock) && !back) ftq_ahead();     /* its clip read ahead while the start menu shows it */
-    const char *w = back ? 0 : FRAME_IS_COOP(stock) && frame_coop_caption(stock) ? frame_coop_caption(stock)   /* Simon
+    const char *w = back ? 0 : frame_folder_word ? frame_folder_word   /* Simon (2026-12-15): a top folder's own word */
+                   : FRAME_IS_COOP(stock) && frame_coop_caption(stock) ? frame_coop_caption(stock)   /* Simon
                      * (2026-12-15): a co-op entry is lettered as co-op's own: CO-OP or TEAMS */
                    : stock ? pw_word(PW_GROUP, "PRACTICE") : cap > 0 ? message_text((unsigned)cap) : 0;
     if (cmsg <= 0) return;
@@ -18948,7 +18974,9 @@ static void challenge_menu_frame(pm_reg *r)
     }
     cursor = (unsigned)r[creg];
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && (!own_challenge[k].stock || msel_shows())) own[n++] = k;   /* PAD-2004: Off hides them */
+        if (own_challenge[k].fn && (!own_challenge[k].stock || msel_shows()   /* PAD-2004: Off hides them */
+                                    || FRAME_IS_COOP(own_challenge[k].stock)))   /* Simon (2026-12-15): not co-op's */
+            own[n++] = k;
     if (!n || cnt > cap) return;
     frame_ms = pm_ms() | 1ul;
     /* PAD-1715: the folders - only where Start on one can be held back (the game's start wrapped; a `moved` menu has
@@ -19100,8 +19128,10 @@ static void challenge_menu_frame(pm_reg *r)
                                          : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
+        frame_folder_word = !back_row && item < 0 && !frame_path[0] ? fcaption_of(name) : 0;   /* Simon (2026-12-15) */
         if (!back_row)
             frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
+        frame_folder_word = 0;
         if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay || !str_eq(prev_path, frame_path))
             say("challenge menu: MODE CHALLENGE shows %s%s (%d of %d%s%s%s)", name,
                 back_row ? " - Action goes up a level" : item < 0 ? ", a folder - Action opens it"
@@ -19161,9 +19191,11 @@ static void challenge_menu_frame(pm_reg *r)
                                            ? own_challenge[own[top[frame_sub]]].stock : 0;
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
+        frame_folder_word = frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]]) : 0;
         if (frame_moving)
             frame_caption(cmsg, top[frame_sub] < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - top[frame_sub]]].stock)
                                                     : own_challenge[own[top[frame_sub]]].stock, 0, 1);
+        frame_folder_word = 0;
         if (frame_moving && msg > 0)
             pm_message_set((unsigned)msg, top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
                                                              : own_challenge[own[top[frame_sub]]].name);
@@ -40038,6 +40070,7 @@ static int msel_on_in(int has_row, unsigned value)
 
 static int msel_shows(void)
 {
+    if (msel_practice_off) return 0;                  /* Simon (2026-12-15): co-op games only on this card */
     return msel.armed && msel_on_in(msel.at != 0, msel.at ? *(volatile const unsigned *)(unsigned long)msel.at : 0u);
 }
 
@@ -40347,6 +40380,10 @@ static void msel_arm(void)
                 msel_coop(p + 9);
             } else if (str_starts(p, "coop_own hidden")) {  /* ... co-op's own entries off the start menu */
                 msel_coop_own_hidden = 1;
+            } else if (str_starts(p, "practice off")) {     /* ... co-op games and no Practice Mode */
+                msel_practice_off = 1;
+            } else if (str_starts(p, "fcaption ")) {        /* ... a top folder's own big word */
+                fcaption_line(p + 9);
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
                 msel_hold(p + 5);
             } else if (str_starts(p, "left ") || str_starts(p, "right ") || str_starts(p, "action ")) {

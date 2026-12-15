@@ -210,7 +210,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const coopE = cur && cur.kind === "own" ? (scr.coop_entries || []).find((e) => !e.hidden && e.name === cur.name) : null;
   // Simon (2026-12-15): one of the map's co-op games is lettered as co-op's own (pad_mode_runtime.c frame_coop_caption)
   const coopWord = cur && cur.kind === "coop" ? (cur.game === "coop" ? "CO-OP" : cur.game === "standard" ? "" : "TEAMS") : "";
-  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord || (cur.kind === "own" ? said_(cur.name) : scr.group);
+  // Simon (2026-12-15: "COOP was implemented before Practice"): a folder at the top of the menu may have a big word of
+  // its own over its name (pad_mode_runtime.c fcaption), else the menu's word
+  const topFolder = !!cur && !cur.of && !cur.root && OPENS[cur.kind] && !nav.folders.length;
+  const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord
+    || (cur.kind === "own" ? said_(cur.name) : topFolder && cur.caption ? cur.caption : scr.group);
   const second0 = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
@@ -262,6 +266,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const zones = !shot || inList ? [] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
+      : topFolder ? { text: cur.caption || "", max: 16, save: (v) => edits.caption(cur, v),
+        tip: `${cur.name}'s own big word on the start menu. Empty: the menu's word, ${scr.group || "PRACTICE"}` }
       : wordZone("group", top, "The word over PAD's entries on the start menu")) },
     { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "The co-op entry's name",
         save: (v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [coopE.key]: v } }) }
@@ -983,6 +989,7 @@ export function PracticeMap({ m }) {
         return null;
       })
       : edit2(c, (t, n) => { if (list.length) { n.phrases = list; n.phrase_secs = secs; } else { delete n.phrases; delete n.phrase_secs; } pickIn(t, n); return null; })),
+    caption: (c, v) => edit2(c, (_t, n) => { const w = nameOf(v, 16); if (w) n.caption = w; else delete n.caption; return null; }),
     words: (folder, k, v) => {
       const most = Object.fromEntries(((m.screen || {}).word_list || []).map(([kk, _w, n]) => [kk, n]));
       const t = String(v || "").replace(/\|/g, " ").toUpperCase().trim().slice(0, most[k] || 60);
@@ -1205,6 +1212,7 @@ export function PracticeMap({ m }) {
               ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]}
                 tip="Flipper Techniques' lengths in minutes. The player picks one of them on the machine."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
+              ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title=${`Its own big word on the start menu: ${n.caption}. Click the folder, then the word on the screen below to change it.`}>${n.caption}</span>` : null}
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own helper text: " + Object.values(n.words).join(" / ") + "\nIts sub-folders use it too, unless they have their own. Open the folder on the screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />

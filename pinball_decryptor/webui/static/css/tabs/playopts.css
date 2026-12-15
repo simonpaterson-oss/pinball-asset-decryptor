@@ -267,3 +267,4 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-coop-pick { flex: none; display: inline-flex; gap: 3px; margin-left: auto; }
 .pm-board .pm-coop-pick select { font-size: 10px; max-width: 92px; }
 .pm-board .pm-coop-pick + .mm-x { margin-left: 6px; }
+.pm-board .pm-chip.pm-chip-cap { border-color: #e8862a; color: #ffb066; }
