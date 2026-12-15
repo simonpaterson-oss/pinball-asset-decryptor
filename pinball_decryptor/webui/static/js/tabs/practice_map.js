@@ -1114,6 +1114,9 @@ export function PracticeMap({ m }) {
       roNodes.push({ node: n, d, parent, path: p, root, key, y: at });
     } else { roTiles.push({ node: n, parent, path: p, root, key, y }); y += MAP.row + (stepItem[n.key] ? lozOf(stepItem[n.key]).length * LOZ_H : 0); }
   });
+  // Simon (2026-12-15: "the UI is just coloured in a really strange way. You start with grey at the top"): each of the
+  // start menu's own entries has a colour of its own, as each PRACTICE folder has, and so has all that hangs from it
+  const ownColourOf = (name) => PAGE_COLOURS[(folders.length + Math.max(0, own.indexOf(name))) % PAGE_COLOURS.length];
   const ownNodes = ownObjs.map((o) => {
     const under = ownItem[o.name] ? lozOf(ownItem[o.name]).length * LOZ_H : 0;   // its text lozenges
     if (!o.items.length) { const q = { own: o.name, obj: o, y }; y += MAP.pageH + 10 + under; return q; }
@@ -1158,14 +1161,14 @@ export function PracticeMap({ m }) {
     : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
     : [colX[1] + colW[1], pracY + MAP.pageH / 2]);                       // the top level hangs from PRACTICE
   lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
-  for (const q of ownNodes) lines.push({ key: "wown" + q.own, from: [MAP.rootW, rootY + 40], x: colX[1], y: q.y + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
+  for (const q of ownNodes) lines.push({ key: "wown" + q.own, from: [MAP.rootW, rootY + 40], x: colX[1], y: q.y + MAP.pageH / 2, c: ownColourOf(q.own), node: null, parent: "start" });
   for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[colOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
   // the greyed branches' lines, from the entry (or branch) they hang from
   const ownAt = new Map(ownNodes.map((q) => [q.obj, q])), roAt = new Map(roNodes.map((q) => [q.node, q]));
   const roFrom = (par) => (par.kind === "own" ? [colX[1] + colW[1], ownAt.get(par).y + MAP.pageH / 2]
     : [colX[roAt.get(par).d + 1] + colW[roAt.get(par).d + 1], roAt.get(par).y + MAP.pageH / 2]);
-  for (const q of roNodes) lines.push({ key: "rn" + q.key, from: roFrom(q.parent), x: colX[q.d + 1], y: q.y + MAP.pageH / 2, c: RO_COLOUR, node: null, parent: "ro", ro: true });
-  for (const t of roTiles) lines.push({ key: "rt" + t.key, from: roFrom(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: RO_COLOUR, node: null, parent: "ro", ro: true });
+  for (const q of roNodes) lines.push({ key: "rn" + q.key, from: roFrom(q.parent), x: colX[q.d + 1], y: q.y + MAP.pageH / 2, c: ownColourOf(q.root.name), node: null, parent: "ro", ro: true });
+  for (const t of roTiles) lines.push({ key: "rt" + t.key, from: roFrom(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: ownColourOf(t.root.name), node: null, parent: "ro", ro: true });
   for (const t of tiles) lines.push({ key: "t" + t.id, from: outOf(t.parent), x: tileX, y: t.y + MAP.tileH / 2, c: t.parent && t.parent !== "start" ? t.c : ROOT_COLOUR, node: t.node, parent: t.parent });
   // the hovered box's line and the lines up to the start menu, and for a folder the lines to all it holds
   const hotLines = new Set();
@@ -1509,9 +1512,9 @@ export function PracticeMap({ m }) {
             if (ce) {
               return html`<div key=${"own" + q.own} class=${cx("mm-node mm-page pm-own pm-coop", ownItem[q.own] && lozRing(ownItem[q.own]))} draggable=${edit !== "coop:" + ce.key}
                   ...${ownItem[q.own] ? timerTarget(ownItem[q.own]) : {}}
-                  style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+                  style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ownColourOf(q.own) }}
                   title=${"A co-op entry: co-op is on for this card. Co-op is a part of PAD: set it up on Play options > Co-op & Teams. Click the name to rename it. Drag it to Not used to hide it."
-                    + (q.obj.items.length ? "\nThe grey boxes beside it are its steps on the machine. Their place is fixed; their words can be changed." : "")}
+                    + (q.obj.items.length ? "\nThe boxes beside it are its steps on the machine, in its colour. Their place is fixed; their words can be changed." : "")}
                   onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                   ...${grab({ kind: "coop", key: ce.key })}>
                 <${Icon} name="coop" />
@@ -1526,28 +1529,28 @@ export function PracticeMap({ m }) {
               : !game || !drag || (drag.kind !== "gown" && drag.kind !== "gownoff") ? ""
               : over && over.to === "own:" + q.own ? (over.bad ? "deny-over" : over.how === "before" ? "over-before" : "over-after") : "can";
             return html`<div key=${"own" + q.own} class=${cx("mm-node mm-page pm-own", oRing, drag && drag.kind === "gown" && drag.name === q.own && "dragging")}
-                style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ROOT_COLOUR }}
+                style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ownColourOf(q.own) }}
                 draggable=${game}
                 title=${(scr.coop || []).includes(q.own)
                   ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
                   : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Drag it onto another of the game's entries to move it, or to Not used to hide it. Its words can be changed on the screen below.`
-                    + (q.obj.items.length ? "\nThe greyed boxes beside it show what it opens on the machine. They can't be changed here." : "")}
+                    + (q.obj.items.length ? "\nThe boxes beside it, in its colour, are what it opens on the machine. Their place is fixed; their words can be changed." : "")}
                 onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                 ...${game ? grab({ kind: "gown", name: q.own }) : {}} ...${game ? ownTarget(q.own) : {}}>
-              ${game ? html`<span class="mm-grip" aria-hidden="true">⠿</span>` : html`<${Icon} name="lock" />`}<span class="mm-name">${gtx(q.own)}</span>
+              ${game ? html`<span class="mm-grip" aria-hidden="true">⠿</span>` : html`<${Icon} name="coop" />`}<span class="mm-name">${gtx(q.own)}</span>
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
             </div>`;
           })}
           ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", stepItem[q.node.key] && "pm-ed", roPick === q.node && "pm-picked", stepItem[q.node.key] && lozRing(stepItem[q.node.key]))}
-              style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": RO_COLOUR }}
+              style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": ownColourOf(q.root.name) }}
               title=${q.node.tip + (stepItem[q.node.key] ? STEP_TIP : "")} onClick=${() => roShow(q)} ...${stepItem[q.node.key] ? timerTarget(stepItem[q.node.key]) : {}}>
-            <${Icon} name="lock" /><span class="mm-name">${q.node.name}</span>
+            <${FolderIcon} /><span class="mm-name">${q.node.name}</span>
             <span class="small mm-count">${q.node.items.length}</span>
           </div>`)}
-          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile fixed pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
-              style=${{ left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": RO_COLOUR }}
+          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
+              style=${{ left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": ownColourOf(t.root.name) }}
               title=${t.node.tip + (stepItem[t.node.key] ? STEP_TIP : "")} onClick=${() => roShow(t)} ...${stepItem[t.node.key] ? timerTarget(stepItem[t.node.key]) : {}}>
-            <span title="Its place is fixed: it can't be moved."><${Icon} name="lock" /></span><span class="mm-name">${(stepItem[t.node.key] && stepItem[t.node.key].ownerName) || t.node.name}</span>
+            <${Icon} name="play" /><span class="mm-name">${(stepItem[t.node.key] && stepItem[t.node.key].ownerName) || t.node.name}</span>
           </div>`)}
           ${nodes.map((q) => {
             const n = q.node, d = depthOf(n), col = colOf(n), bad = problems[fullOf(n)];

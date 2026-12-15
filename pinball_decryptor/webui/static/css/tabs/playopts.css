@@ -84,7 +84,7 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-node.over-inside { box-shadow: 0 0 0 4px #4cc47c; }
 .pm-node.over-before { box-shadow: 0 -4px 0 0 #4cc47c; }
 .pm-node.over-after { box-shadow: 0 4px 0 0 #4cc47c; }
-.pm-own { border: 1px solid #8a8f98; background: var(--panel-2, #2a2d33); cursor: default; }
+.pm-own { cursor: default; }
 .pm-gen { border: 1px dashed var(--pc); background: transparent; cursor: default; font-size: 12px; color: var(--ink-3, #aaa); }
 .pm-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .pm-gen .pm-name, .pm-node.k-hold .pm-name { font-weight: 400; }
@@ -271,7 +271,7 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-coop-pick + .mm-x { margin-left: 6px; }
 .pm-board .pm-chip.pm-chip-cap { border-color: #e8862a; color: #ffb066; }
 /* Simon (2026-12-15): what the start menu's fixed entries open, greyed and read only */
-.pm-board .pm-ro { background: var(--panel-2, #2a2d33); cursor: pointer; }
+.pm-board .pm-ro { cursor: pointer; }
 /* Simon (2026-12-15): the help text and alternative text lozenges under a map box, and the dock's two items */
 .pm-board .pm-loz { position: absolute; height: 18px; box-sizing: border-box; display: flex; align-items: center; gap: 5px;
   padding: 0 4px 0 6px; border-radius: 9px; font-size: 11px; cursor: pointer; overflow: hidden; z-index: 2; }
@@ -293,7 +293,6 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
    like any other box; the lock says only that it can't be moved */
 .pm-board .pm-ro.pm-ed { opacity: 1; border-style: solid; }
 .pm-board .pm-ro.pm-ed .mm-name { font-style: normal; }
-.pm-board .pm-ro.pm-ed .icon { opacity: .55; }
 /* Simon (2026-12-15): the dock's BACK item */
 .pm-new-back { border: 1px dashed #c9c04a; color: #e6df8a; }
 /* the dock's BACK and text items: in the flow of their box, in their own colours (over .mm-pool .mm-new's) */
