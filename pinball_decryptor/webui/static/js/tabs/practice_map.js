@@ -41,6 +41,7 @@ function filledKids(node, m) {
 const minutesWords = (n) => `${n} MINUTE${n === 1 ? "" : "S"}`;
 function madeKids(node, m) {
   const dress = (orig, kind) => ({ name: (node.names || {})[orig] || orig, orig, kind, help: (node.helps || {})[orig] || "", of: node,
+    phrases: (node.entry_phrases || {})[orig] || [],
     times: kind === "mode" ? ((node.times || {})[orig] || []) : [] });
   const off = new Set(node.off || []);                 // Simon (2026-12-14): the ones moved to Not used are off the card
   const ft = (node.times || []).length ? node.times.map(minutesWords) : (m.minutes || []);   // the owner's lengths, else PAD's
@@ -205,11 +206,32 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // a co-op entry as the machine draws it (emulator, 2026-12-14): co-op's word big, the entry's name under it
   const coopE = cur && cur.kind === "own" ? (scr.coop_entries || []).find((e) => !e.hidden && e.name === cur.name) : null;
   const top = !cur ? "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : cur.kind === "own" ? said_(cur.name) : scr.group;
-  const second = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  const second0 = !cur ? "" : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
-  const hint = !cur ? "" : coopE ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : hintKind === "game" ? said_(GAME_HINT) : hints[hintKind] || "";
+  // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
+  const wf = nav.folders.filter((f) => f && !f.root && OPENS[f.kind]);
+  const wordHere = (k) => wordAt(k, wf, m);
+  const playOwn = hintKind === "game" && wordHere("hint_play")[1] !== "game";
+  const hint = !cur ? "" : coopE ? "USE FLIPPERS TO CHANGE / ACTION TO CHOOSE" : hintKind === "game" ? (playOwn ? wordHere("hint_play")[0] : said_(GAME_HINT))
+    : wordHere("hint_" + hintKind)[0] || hints[hintKind] || "";
+  // Simon (2026-12-15: "The preview window will also need to reflect the cycling"): the name line swaps between the
+  // name and its phrases every `swap` seconds, from the name each time the step changes (pad_mode_runtime.c phrase_now)
+  const phr = cur && !inList && cur.kind !== "own" && cur.kind !== "back" && !cur.root ? [cur.name, ...(cur.phrases || [])] : [];
+  const [pi, setPi] = useState(0);
+  const swapMs = ((m.options || {}).swap || 2) * 1000;
+  useEffect(() => {
+    setPi(0);
+    if (phr.length < 2) return undefined;
+    const t = setInterval(() => setPi((k) => k + 1), swapMs);
+    return () => clearInterval(t);
+  }, [curKey, phr.join("|"), swapMs]);
   const count = String(m.countdown || 10);
+  const second = phr.length > 1 ? phr[pi % phr.length] : second0;
   const shot = useShot(inList ? { dim: true, count, title } : { entry: top, sub: second, hint, count, title });
+  useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
+    if (phr.length < 2 || inList) return;
+    for (const p of phr) call("attractmenu.screen_picture", { entry: top, sub: p, hint, count, title }).then(() => {}, () => {});
+  }, [phr.join("|"), top, hint, count, title, inList]);
   const words = (m.options || {}).words || {};
   const wordMost = Object.fromEntries((scr.word_list || []).map(([k, _w, n]) => [k, n]));
   const setWord = (k, v) => call("attractmenu.set_practice_options", { words: { ...words, [k]: v } });
@@ -220,6 +242,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     : { locked: "PAD can't find these words in this project's text." });
   const wordZone = (k, shown, what) => ({ text: shown, max: wordMost[k] || 40, save: (v) => setWord(k, v),
     tip: `${what}. PAD writes these words. Leave it empty for PAD's own.` });
+  // a hint line: the open folder's own words (its sub-folders take them too), at the top the menu's
+  const fHere = wf.length ? wf[wf.length - 1] : null;
+  const folderZone = (k, shown, what) => ({ text: wordHere(k)[1] === "game" ? "" : shown, max: wordMost[k] || 42,
+    save: (v) => edits.words(fHere, k, v),
+    tip: `${what}${fHere ? `, in ${fHere.name} and the folders in it` : ""}. Leave it empty for ${fHere ? "its parent's" : "PAD's own"}. The Helper text box below lists them all.` });
   const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "The entry's name." }
     : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
   const zones = !shot || inList ? [] : [
@@ -230,8 +257,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         save: (v) => call("attractmenu.set_practice_options", { coop_names: { ...((m.options || {}).coop_names || {}), [coopE.key]: v } }) }
       : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
       : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
-    { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own hint for its entries." } : hintKind === "game" ? gameZone(GAME_HINT, hint)
-      : wordZone("hint_" + hintKind, hint, hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
+    { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own hint for its entries." } : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
+      : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
+        : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
     { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
     { id: "cr", top: 78, h: 9, left: 86, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
     { id: "foot", top: 89, h: 11, locked: "The game's prices and credits, from the machine's own settings." },
@@ -299,10 +327,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${anyHelp ? (editing === "help" ? html`<div class="pm-l-text">${helpEdit()}</div>`
         : html`<div class=${cx("pm-l-text", canHelp && "sm-editable")} title=${canHelp ? "Click to write its help line" : ""}
             onClick=${() => canHelp && setEditing("help")}>${(cur && cur.help) || (canHelp ? html`<span class="pm-l-none">Click to add a help line</span>` : "")}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`) : null}
-      ${zoneEdit === "lhelp" ? html`<div class="pm-l-help">${html`<${EditBox} text=${help[kindOf(cur)] || ""} max=${wordMost["help_" + kindOf(cur)] || 60}
-          onClose=${() => setZoneEdit(null)} onSave=${(v) => setWord("help_" + kindOf(cur), v)} />`}</div>`
-        : html`<div class="pm-l-help sm-editable" title=${"The buttons' help for this kind of row. Click to change it. Leave it empty for PAD's own."}
-            onClick=${() => setZoneEdit("lhelp")}>${help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
+      ${zoneEdit === "lhelp" ? html`<div class="pm-l-help">${html`<${EditBox} text=${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""} max=${wordMost["help_" + kindOf(cur)] || 60}
+          onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
+        : html`<div class="pm-l-help sm-editable" title=${`The buttons' help for this kind of row${fHere ? `, in ${fHere.name} and the folders in it` : ""}. Click to change it. Leave it empty for ${fHere ? "its parent's" : "PAD's own"}.`}
+            onClick=${() => setZoneEdit("lhelp")}>${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
@@ -470,6 +498,88 @@ function HelpLine({ sel, max, onSave }) {
     ${on ? html`<${EditBox} text=${sel.help || ""} max=${max} rows=${2} onClose=${() => setOn(false)} onSave=${onSave} />`
       : html`<div class="pm-helpline-text sm-editable" title="Click to change it" onClick=${() => setOn(true)}>
           ${sel.help || html`<span class="muted">No help line yet. Click to add one.</span>`}<span class="sm-pencil">✎</span></div>`}
+  </div>`;
+}
+
+// Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases"): the picked entry's or folder's
+// name line and the phrases it swaps with on the machine (Step styles; a List row shows the name only)
+function PhraseBox({ sel, max, most, swap, onRename, onSave }) {
+  const list = [sel.name, ...(sel.phrases || [])];
+  const [vals, setVals] = useState(list);
+  useEffect(() => setVals([sel.name, ...(sel.phrases || [])]), [sel, (sel.phrases || []).join("|")]);
+  const save = (k, v) => {
+    const t = nameOf(v, max);
+    if (k === 0) { if (t && t !== sel.name) onRename(t); return; }
+    const next = [1, 2].slice(0, most).map((j) => (j === k ? t : nameOf(vals[j], max))).filter(Boolean);
+    if (next.join("|") !== (sel.phrases || []).join("|")) onSave(next);
+  };
+  return html`<div class="pm-phrases">
+    <div class="small muted">Name line for <b>${sel.name}</b>: phrases 2 and 3 swap with the name every ${swap} s on the machine.
+      Leave them empty and the name stays still. A List row shows the name only.</div>
+    ${[0, 1, 2].slice(0, most + 1).map((k) => html`<label key=${k} class="pm-phrase-row">
+      <span class="small">Phrase ${k + 1}</span>
+      <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${max} placeholder=${k ? "Optional" : ""}
+        title=${k ? "Shown in turn with the name. Empty: not used." : "The name."}
+        onInput=${(e) => { const v = [...vals]; v[k] = e.currentTarget.value; setVals(v); }}
+        onBlur=${(e) => save(k, e.currentTarget.value)}
+        onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} />
+      <span class="sm-count">${(vals[k] || "").length}/${max}</span>
+      <span class="small muted">${k ? "" : "the name"}</span></label>`)}
+  </div>`;
+}
+
+// Simon (2026-12-15: "We also need the helper text ... This also needs to be editable and per folder"): the open
+// folder's hint lines (Step styles) or its List's bottom line, each its own or its parent's (the top: the menu's)
+const WORD_ROWS = {
+  step: [["hint_open", "A folder"], ["hint_play", "An entry that plays"], ["hint_hold", "An entry not set up yet"], ["hint_back", "The BACK step"]],
+  list: [["help_folder", "A folder"], ["help_entry", "An entry that plays"], ["help_hold", "An entry not set up yet"], ["help_back", "The BACK row"]],
+};
+// the words key k has in the open folders (outermost first): [text, where from] - the innermost folder with its own,
+// else the menu's own, else PAD's (none: the game's own line)
+export function wordAt(k, folders, m) {
+  for (let j = folders.length - 1; j >= 0; j--) {
+    const f = folders[j];
+    if (f && !f.root && (f.words || {})[k]) return [f.words[k], j === folders.length - 1 ? "own" : f.name];
+  }
+  const own = ((m.options || {}).words || {})[k];
+  if (own) return [own, "menu"];
+  const scr = m.screen || {};
+  if (k.startsWith("help_")) return [(scr.help || {})[k.slice(5)] || "", "pad"];
+  const pad = (scr.pad_words || {})[k] || "";
+  return [pad, pad ? "pad" : "game"];
+}
+function FolderWords({ m, folders, style, group, onSave }) {
+  const [ed, setEd] = useState(null);
+  const real = folders.filter((f) => f && !f.root && OPENS[f.kind]);
+  const here = real.length ? real[real.length - 1] : null;
+  useEffect(() => setEd(null), [here]);
+  const most = Object.fromEntries(((m.screen || {}).word_list || []).map(([k, _w, n]) => [k, n]));
+  const gameHint = (m.game_text || {})["USE FLIPPERS TO CHANGE / START TO SELECT"];
+  // at the top: every line (each folder takes them unless it has its own), else the lines of the folder's own style
+  const rows = here ? WORD_ROWS[style === "list" ? "list" : "step"].filter(([k]) => k !== "hint_back" || style === "back")
+    : [...WORD_ROWS.step.map(([k, w]) => [k, "Step: " + w[0].toLowerCase() + w.slice(1)]), ...WORD_ROWS.list.map(([k, w]) => [k, "List: " + w[0].toLowerCase() + w.slice(1)])];
+  const fromWords = (from) => ({ own: here ? "This folder" : group, menu: group, pad: "PAD's own", game: "The game's own line" }[from] || from);
+  return html`<div class="pm-fwords">
+    <div class="pm-fwords-hd"><b>Helper text ${here ? html`for <span class="pm-fw-name">${here.name}</span>` : html`for ${group}`}</b>
+      <span class="small muted">${here ? `Its sub-folders use these too, unless they have their own. Open another folder on the screen to set its own.`
+        : `Every folder uses these unless it has its own. Open a folder on the screen to set its own.`}
+        ${!here ? "" : style === "list" ? " In a List these are the bottom line." : " These are the bottom line of the start menu."}</span></div>
+    <table class="pm-fw-table"><thead><tr><th>When the picked item is</th><th>Text the player sees</th><th>Comes from</th><th></th></tr></thead>
+    <tbody>${rows.map(([k, what]) => {
+      const [text, from] = wordAt(k, real, m);
+      const shown = from === "game" ? (gameHint ? gameHint.now : "USE FLIPPERS TO CHANGE / START TO SELECT") : text;
+      const mine = from === "own" || (!here && from === "menu");
+      return html`<tr key=${k} class=${mine ? "own" : ""}>
+        <td>${what}</td>
+        <td class="pm-fw-text">${ed === k ? html`<${EditBox} text=${from === "game" ? "" : text} max=${most[k] || 60}
+            onClose=${() => setEd(null)} onSave=${(v) => onSave(here, k, v)} />`
+          : html`<span class=${from === "game" ? "muted" : ""}>${shown}</span>`}</td>
+        <td><span class=${cx("pm-fw-from", mine && "own")}>${fromWords(from)}</span></td>
+        <td class="pm-fw-btns"><${Button} size="sm" onClick=${() => setEd(k)}
+            title=${from === "game" ? "Write PAD's own words for this line. Empty: the game's own line again." : "Change it. Empty: the parent's words again."}>Edit<//>
+          ${mine ? html`<${Button} size="sm" kind="ghost" onClick=${() => onSave(here, k, "")}
+            title=${here ? "Use the parent's words again" : "Use PAD's own words again"}>Reset<//>` : null}</td></tr>`;
+    })}</tbody></table>
   </div>`;
 }
 
@@ -777,6 +887,17 @@ export function PracticeMap({ m }) {
     canHelp: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
     rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
     help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
+    // Simon (2026-12-15): the phrases a name line swaps with, and a folder's own helper text
+    canPhrase: (c) => !!c && !c.root && !c.len && (c.of ? true : ["folder", "hold", "flipper", "modes"].includes(c.kind)),
+    phrases: (c, list) => (c.of
+      ? edit2(c.of, (_t, n) => { n.entry_phrases = { ...(n.entry_phrases || {}) }; if (list.length) n.entry_phrases[c.orig] = list; else delete n.entry_phrases[c.orig]; if (!Object.keys(n.entry_phrases).length) delete n.entry_phrases; return null; })
+      : edit2(c, (t, n) => { if (list.length) n.phrases = list; else delete n.phrases; pickIn(t, n); return null; })),
+    words: (folder, k, v) => {
+      const most = Object.fromEntries(((m.screen || {}).word_list || []).map(([kk, _w, n]) => [kk, n]));
+      const t = String(v || "").replace(/\|/g, " ").toUpperCase().trim().slice(0, most[k] || 60);
+      if (!folder || folder.root || !find(tree, folder)) return call("attractmenu.set_practice_options", { words: { ...words, [k]: t } });
+      return edit2(folder, (_t, n) => { n.words = { ...(n.words || {}) }; if (t) n.words[k] = t; else delete n.words[k]; if (!Object.keys(n.words).length) delete n.words; return null; });
+    },
   };
 
   // ---- drag and drop
@@ -975,6 +1096,8 @@ export function PracticeMap({ m }) {
               ${nameEl(n)}
               ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]} tip="Flipper Techniques' lengths."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
+              ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own helper text: " + Object.values(n.words).join(" / ") + "\nIts sub-folders use it too, unless they have their own. Open the folder on the screen to change it."}>own help</span>` : null}
+              ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
@@ -995,6 +1118,7 @@ export function PracticeMap({ m }) {
                     onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
                   : html`<span class="mm-name">${g.name}</span>`}
                 ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
+                ${(g.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[g.name, ...g.phrases].join("\n")}>⟳ ${g.phrases.length + 1}</span>` : null}
                 ${g.kind === "mode" ? html`<${TimeChip} times=${g.times} tip="A timer gives this mode a ball save for the time you pick."
                   onSave=${(list) => edit2(g.of, (_t, x) => { x.times = { ...(x.times || {}) }; if (list.length) x.times[g.orig] = list; else delete x.times[g.orig]; if (!Object.keys(x.times).length) delete x.times; return null; })} />` : null}
               </div>`;
@@ -1006,6 +1130,7 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
+              ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${TimeChip} times=${n.times} tip="A timer makes this a timed practice: a game with a ball save for the time you pick."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
@@ -1067,7 +1192,12 @@ export function PracticeMap({ m }) {
         extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Scroll back up to the map, where you arrange the menu">↑ Back to the map<//>`}>
       <div class="pm-hero-row">
         <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
+        ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${(m.screen || {}).phrases_max || 2}
+          swap=${(m.options || {}).swap || 2} onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list) => edits.phrases(sel, list)} />` : null}
         ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} onSave=${(v) => edits.help(sel, null, v)} />` : null}
+        <${FolderWords} m=${m} folders=${nav.folders} group=${group}
+          style=${(nav.folders.length && nav.folders[nav.folders.length - 1].style) || (m.options || {}).style || "step"}
+          onSave=${(f, k, v) => edits.words(f, k, v)} />
       </div>
     <//>
   </div>`;

@@ -227,3 +227,30 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-time-edit { flex: none; margin-left: auto; font-size: 11px; white-space: nowrap; }
 .pm-board .pm-time-in { width: 74px; font: inherit; font-size: 11px; padding: 0 3px; background: var(--panel, #1e2126); color: inherit;
   border: 1px solid #e8862a; border-radius: 4px; }
+
+/* Simon (2026-12-15): phrases a name line swaps with, a folder's own helper text, and the swap time */
+.pm-phrases { display: flex; flex-direction: column; gap: 4px; max-width: 900px; }
+.pm-phrase-row { display: flex; gap: 8px; align-items: center; }
+.pm-phrase-row > span:first-child { width: 64px; flex: none; color: var(--ink-2); }
+.pm-phrase-row .sm-input { flex: 1; max-width: 420px; text-transform: uppercase; }
+.pm-phrase-row .sm-count { width: 44px; font-size: 11px; color: var(--ink-3); }
+.pm-fwords { max-width: 1100px; }
+.pm-fwords-hd { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.pm-fw-name { color: var(--accent); }
+.pm-fw-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.pm-fw-table th { text-align: left; font-weight: 500; color: var(--ink-3); font-size: 11.5px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.pm-fw-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.pm-fw-table td:first-child { width: 190px; color: var(--ink-2); }
+.pm-fw-text { font-family: var(--mono); font-size: 12px; }
+.pm-fw-from { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--ink-3); white-space: nowrap; }
+.pm-fw-from.own { border-color: rgba(127,176,230,.5); color: var(--info); background: var(--info-soft); }
+.pm-fw-btns { width: 130px; white-space: nowrap; }
+.pm-fw-btns > * + * { margin-left: 4px; }
+.pm-board .pm-chip { flex: none; font-size: 10.5px; line-height: 16px; border: 1px solid var(--line-2); border-radius: 9px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
+.pm-board .pm-chip-cyc { border-color: var(--accent-line); color: var(--accent); }
+.pm-board .pm-chip-help { border-color: rgba(127,176,230,.5); color: var(--info); }
+.am-step { display: inline-flex; align-items: center; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.am-step button { width: 28px; height: 28px; border: 0; background: var(--panel-2); color: var(--ink); font-size: 16px; cursor: pointer; }
+.am-step button:hover:not(:disabled) { background: var(--panel-3); color: var(--accent); }
+.am-step button:disabled { color: var(--ink-3); cursor: default; }
+.am-step .am-step-v { min-width: 56px; text-align: center; font-family: var(--mono); font-size: 13px; }

@@ -18429,6 +18429,8 @@ static unsigned coop_action;                /* below (PAD-1449) */
 static unsigned frame_eat_id;               /* Action / Start the folder took: hidden from the game till released */
 static const char *frame_folder_name = "";   /* the folder shown */
 static int frame_hinted;                    /* the hint line is the folder's (1) or a placeholder's (2) */
+static const char *frame_hint_was;          /* Simon (2026-12-15): the words it had then */
+static const char *challenge_frame_hint_text(int kind);   /* below */
 /* Simon (2026-12-13): "a list mode where it can scroll vertically" - the Practice menu page's Menu style List
  * (modeselect.cfg `style list`): an open PRACTICE folder is drawn as a list of 5 rows over the dimmed start menu, with
  * PAD's own lettering (the practice menu's font set, `gfx`); the game's caption, name and hint lines blank under it.
@@ -18473,9 +18475,10 @@ static int flist_n_helps;
 #define PW_HELP_FOLDER 6
 #define PW_HELP_HOLD 7
 #define PW_HELP_BACK 8
-#define PW_N 9
+#define PW_HINT_PLAY 9                          /* Simon (2026-12-15): on an entry that plays - none: the game's own */
+#define PW_N 10
 static const char *const pw_keys[PW_N] = { "group", "back", "hint_open", "hint_back", "hint_hold", "help_entry",
-                                           "help_folder", "help_hold", "help_back" };
+                                           "help_folder", "help_hold", "help_back", "hint_play" };
 static char pw_words[PW_N][64];
 static const char *pw_word(int k, const char *pad)
 {
@@ -18494,6 +18497,98 @@ static void pw_line(const char *p)                      /* word <key>|<text> */
             return;
         }
     }
+}
+
+/* Simon (2026-12-15: "We also need the helper text ... This also needs to be editable and per folder"): modeselect.cfg
+ * `fword <folder path>|<key>|<text>` - a folder's own hint / List help words; a folder with none uses its parent's,
+ * the top the menu's own (`word`) */
+#define FWORDS 96
+static struct { char path[64]; int key; char text[64]; } fwords[FWORDS];
+static int fwords_n;
+static void fword_line(const char *p)
+{
+    unsigned l = 0, m, j;
+    int k;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || fwords_n >= FWORDS || l >= sizeof fwords[0].path) return;
+    for (m = l + 1; p[m] && p[m] != '|'; m++) ;
+    if (p[m] != '|') return;
+    for (k = 0; k < PW_N; k++) {
+        for (j = 0; l + 1 + j < m && pw_keys[k][j] == p[l + 1 + j]; j++) ;
+        if (l + 1 + j == m && !pw_keys[k][j]) break;
+    }
+    if (k >= PW_N) return;
+    str_copy(fwords[fwords_n].path, sizeof fwords[0].path, p, l + 1);
+    fwords[fwords_n].path[l] = 0;
+    fwords[fwords_n].key = k;
+    str_copy(fwords[fwords_n].text, sizeof fwords[0].text, p + m + 1, sizeof fwords[0].text);
+    fwords_n++;
+}
+/* the owner's words for key k in the open folder: its own, else its parents' (innermost first), else the menu's, else 0 */
+static const char *pw_owner(int k)
+{
+    char at[FRAME_PATH_MAX];
+    int i;
+    unsigned l;
+    str_copy(at, sizeof at, frame_path, sizeof at);
+    for (;;) {
+        if (!at[0]) break;
+        for (i = 0; i < fwords_n; i++)
+            if (fwords[i].key == k && str_eq(fwords[i].path, at)) return fwords[i].text;
+        for (l = 0; at[l]; l++) ;
+        while (l && at[l - 1] != '/') l--;
+        at[l ? l - 1 : 0] = 0;
+    }
+    return pw_words[k][0] ? pw_words[k] : 0;
+}
+static const char *pw_word_at(int k, const char *pad)
+{
+    const char *w = pw_owner(k);
+    return w ? w : pad;
+}
+
+/* Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases", "set a cycle time 1-5
+ * seconds"): modeselect.cfg `phrase <path>|<phrase 2>[|<phrase 3>]` - the entry's or folder's name line swaps between
+ * its name and these, each `swap_ms` (2 s) on, from its name whenever the cursor comes to it. Not in the List */
+#define PHRASES_N 96
+static struct { char key[64]; char p[2][40]; } phrases[PHRASES_N];
+static int phrases_n;
+static unsigned long phrase_swap_ms = 2000;
+static void phrase_line(const char *p)
+{
+    unsigned l = 0, b, e;
+    while (p[l] && p[l] != '|') l++;
+    if (p[l] != '|' || phrases_n >= PHRASES_N || l >= sizeof phrases[0].key) return;
+    str_copy(phrases[phrases_n].key, sizeof phrases[0].key, p, l);
+    phrases[phrases_n].p[0][0] = phrases[phrases_n].p[1][0] = 0;
+    p += l + 1;
+    for (b = 0; b < 2 && *p; b++) {
+        for (e = 0; p[e] && p[e] != '|'; e++) ;
+        str_copy(phrases[phrases_n].p[b], sizeof phrases[0].p[0], p, e);
+        p += e;
+        if (*p == '|') p++;
+    }
+    if (phrases[phrases_n].p[0][0]) phrases_n++;
+}
+static const char *phrase_now(const char *folder, const char *name)
+{
+    static char was[64];
+    static unsigned long since;
+    char key[64];
+    int k, n;
+    if (!phrases_n || !name) return name;
+    if (folder && folder[0]) pm_snprintf(key, sizeof key, "%s/%s", folder, name);
+    else pm_snprintf(key, sizeof key, "%s", name);
+    if (!str_eq(key, was)) {
+        str_copy(was, sizeof was, key, sizeof was);
+        since = pm_ms();
+    }
+    for (k = 0; k < phrases_n; k++)
+        if (str_eq(phrases[k].key, key)) break;
+    if (k >= phrases_n) return name;
+    n = 1 + (phrases[k].p[0][0] ? 1 : 0) + (phrases[k].p[1][0] ? 1 : 0);
+    n = (int)(((pm_ms() - since) / phrase_swap_ms) % (unsigned long)n);
+    return !n ? name : phrases[k].p[n - 1];
 }
 
 static const char *flist_help_of(const char *folder, const char *name)
@@ -18953,7 +19048,8 @@ static void challenge_menu_frame(pm_reg *r)
         frame_moving = leaving ? -1 : 0;
         if (msg > 0 && leaving) pm_message_restore((unsigned)msg);
         else if (msg > 0 && flist_up) pm_message_set((unsigned)msg, " ");   /* under the list: blank */
-        else if (msg > 0) pm_message_set((unsigned)msg, name);
+        else if (msg > 0) pm_message_set((unsigned)msg, back_row ? name   /* Simon (2026-12-15): its phrases swap */
+                                         : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
         if (!back_row)
@@ -19031,8 +19127,10 @@ static void challenge_menu_frame(pm_reg *r)
     frame_on = on;
     frame_ours_g = ours_at;                               /* PAD-1715: challenge_frame_keeps */
     frame_m_g = m;
-    if (challenge_frame_hint_kind() != frame_hinted) {     /* PAD-1715: the hint line says what Action does */
+    if (challenge_frame_hint_kind() != frame_hinted                 /* PAD-1715: the hint line says what Action does */
+        || challenge_frame_hint_text(frame_hinted) != frame_hint_was) {   /* Simon (2026-12-15): a folder's own words */
         frame_hinted = challenge_frame_hint_kind();
+        frame_hint_was = challenge_frame_hint_text(frame_hinted);
         sty_menu_hint(0);
     }
 }
@@ -19041,21 +19139,35 @@ static void challenge_menu_frame(pm_reg *r)
 static const char *challenge_frame_hint_words(void)
 {
     if (flist_up) return " ";                                /* Simon (2026-12-13): the list has its own */
-    return pw_word(PW_HINT_OPEN, "USE FLIPPERS TO CHANGE / ACTION TO OPEN");
+    return pw_word_at(PW_HINT_OPEN, "USE FLIPPERS TO CHANGE / ACTION TO OPEN");
 }
 
 /* Simon (2026-12-14): ... and on a BACK step (Step through with BACK) */
 static const char *challenge_frame_hint_back_words(void)
 {
     if (flist_up) return " ";
-    return pw_word(PW_HINT_BACK, "USE FLIPPERS TO CHANGE / ACTION TO GO BACK");
+    return pw_word_at(PW_HINT_BACK, "USE FLIPPERS TO CHANGE / ACTION TO GO BACK");
 }
 
 /* Simon (2026-12-13): ... and on a placeholder */
 static const char *challenge_frame_hint_hold_words(void)
 {
     if (flist_up) return " ";                                /* Simon (2026-12-13): the list has its own */
-    return pw_word(PW_HINT_HOLD, "USE FLIPPERS TO CHANGE / NOT SET UP YET");
+    return pw_word_at(PW_HINT_HOLD, "USE FLIPPERS TO CHANGE / NOT SET UP YET");
+}
+
+/* Simon (2026-12-15): ... and on an entry that plays, when the owner wrote one (else the game's own line stays) */
+static const char *challenge_frame_hint_play_words(void)
+{
+    if (flist_up) return " ";
+    return pw_word_at(PW_HINT_PLAY, " ");
+}
+
+/* the words the hint line has for kind *kind* (challenge_frame_hint_kind), 0 the game's own */
+static const char *challenge_frame_hint_text(int kind)
+{
+    return kind == 1 ? challenge_frame_hint_words() : kind == 2 ? challenge_frame_hint_hold_words()
+         : kind == 3 ? challenge_frame_hint_back_words() : kind == 5 ? challenge_frame_hint_play_words() : 0;
 }
 
 /* the entry shows a folder (1), a placeholder (2), the List's BACK row (3) or an entry under the List (4) now: the menu's
@@ -19064,8 +19176,9 @@ static int challenge_frame_hint_kind(void)
 {
     if (!((frame_on ? frame_moving >= 0 : frame_moving > 0) && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 1000ul))
         return 0;
-    return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : frame_shows_back ? 3 : flist_up ? 4 : 0;   /* 4: an
+    return frame_shows_folder >= 0 ? 1 : frame_shows_hold ? 2 : frame_shows_back ? 3 : flist_up ? 4   /* 4: an
                                                              * entry under the List - the game's hint blank too */
+         : pw_owner(PW_HINT_PLAY) ? 5 : 0;                  /* Simon (2026-12-15): 5 an entry with the owner's hint */
 }
 
 /* PAD-1715 (David's recording: stepping MODE CHALLENGE, the hint line flashed the game's "USE FLIPPERS TO CHANGE /
@@ -25071,13 +25184,15 @@ static int challenge_frame_edge(unsigned id, int press)
     }
     if (id && id == frame_act_id() && fact_entry_none && frame_on && !frame_released && !sty_menu_up()
         && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 500ul
-        && (challenge_frame_hint_kind() == 4 || (!challenge_frame_hint_kind() && frame_moving >= 0))) {
+        && (challenge_frame_hint_kind() == 4 || challenge_frame_hint_kind() == 5
+            || (!challenge_frame_hint_kind() && frame_moving >= 0))) {
         frame_eat_id = id;                                    /* Simon (2026-12-14): Action on an entry does nothing */
         say("challenge menu: Action on an entry of MODE CHALLENGE - kept from the game (only Start plays)");
         return 1;
     }
     if (!id || id != frame_act_id() || !challenge_frame_hint_kind()) return 0;
-    if (challenge_frame_hint_kind() == 4) return 0;           /* an entry in the List: Action is the game's, as Step through's */
+    if (challenge_frame_hint_kind() == 4 || challenge_frame_hint_kind() == 5) return 0;   /* an entry (in the List, or
+                                                              * with the owner's hint): Action is the game's, as Step through's */
     frame_eat_id = id;
     if (challenge_frame_hint_kind() == 2) {                   /* Simon (2026-12-13): a placeholder - nothing */
         say("challenge menu: Action on a placeholder of MODE CHALLENGE - kept from the game, nothing opens");
@@ -25202,9 +25317,8 @@ static void sty_menu_hint(int chooser)
     if (sty_hint_idx == -2) sty_hint_idx = sty_hint_find();
     if (sty_hint_idx < 0) return;
     if (!chooser && challenge_frame_hint_kind()) {           /* PAD-1715: a folder of MODE CHALLENGE shown */
-        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, challenge_frame_hint_kind() == 2
-                           ? challenge_frame_hint_hold_words() : challenge_frame_hint_kind() == 3
-                           ? challenge_frame_hint_back_words() : challenge_frame_hint_words())) sty_hint_on = 1;
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, challenge_frame_hint_text(challenge_frame_hint_kind())))
+            sty_hint_on = 1;
         return;
     }
     if (!chooser) {
@@ -40091,6 +40205,15 @@ static void msel_arm(void)
                 str_copy(msel_folder, sizeof msel_folder, p + 13, sizeof msel_folder);
             } else if (str_starts(p, "word ")) {            /* Simon (2026-12-14): the menu's own words */
                 pw_line(p + 5);
+            } else if (str_starts(p, "fword ")) {           /* Simon (2026-12-15): a folder's own */
+                fword_line(p + 6);
+            } else if (str_starts(p, "phrase ")) {          /* ... and the phrases a name line swaps with */
+                phrase_line(p + 7);
+            } else if (str_starts(p, "swap_ms ")) {         /* their swap time */
+                long v;
+                p += 8;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 1000 && v <= 5000) phrase_swap_ms = (unsigned long)v;
             } else if (str_starts(p, "help ")) {            /* Simon (2026-12-14): help <path>|<text> */
                 const char *bar = p + 5;
                 unsigned l = 0;
@@ -40771,11 +40894,11 @@ static const char *flist_help(int kind)
     static char w[96];
     static const char *const hold[4] = { "", "   HOLD LEFT FLIPPER: BACK", "   HOLD RIGHT FLIPPER: BACK",
                                          "   HOLD BOTH FLIPPERS: BACK" };   /* Simon (2026-12-14): the modder's hold */
-    pm_snprintf(w, sizeof w, "%s%s", kind == 1 ? pw_word(PW_HELP_FOLDER, "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY")
-                : kind == 2 ? pw_word(PW_HELP_HOLD, "FLIPPERS: UP / DOWN   NOT SET UP YET")
-                : kind == 3 ? pw_word(PW_HELP_BACK, "FLIPPERS: UP / DOWN   ACTION: BACK")
-                : pw_word(PW_HELP_ENTRY, "FLIPPERS: UP / DOWN   START: PLAY"),
-                pw_words[PW_HELP_ENTRY + (kind == 1 ? 1 : kind == 2 ? 2 : kind == 3 ? 3 : 0)][0] ? "" : hold[fhold_side & 3]);
+    pm_snprintf(w, sizeof w, "%s%s", kind == 1 ? pw_word_at(PW_HELP_FOLDER, "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY")
+                : kind == 2 ? pw_word_at(PW_HELP_HOLD, "FLIPPERS: UP / DOWN   NOT SET UP YET")
+                : kind == 3 ? pw_word_at(PW_HELP_BACK, "FLIPPERS: UP / DOWN   ACTION: BACK")
+                : pw_word_at(PW_HELP_ENTRY, "FLIPPERS: UP / DOWN   START: PLAY"),     /* Simon (2026-12-15): the folder's own */
+                pw_owner(PW_HELP_ENTRY + (kind == 1 ? 1 : kind == 2 ? 2 : kind == 3 ? 3 : 0)) ? "" : hold[fhold_side & 3]);
     return w;
 }
 

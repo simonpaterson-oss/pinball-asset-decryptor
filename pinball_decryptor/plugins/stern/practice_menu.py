@@ -93,8 +93,20 @@ WORDS = (("group", "PRACTICE", 16), ("back", "BACK", 16),
          ("help_entry", "FLIPPERS: UP / DOWN   START: PLAY", 60),
          ("help_folder", "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY", 60),
          ("help_hold", "FLIPPERS: UP / DOWN   NOT SET UP YET", 60),
-         ("help_back", "FLIPPERS: UP / DOWN   ACTION: BACK", 60))
+         ("help_back", "FLIPPERS: UP / DOWN   ACTION: BACK", 60),
+         # Simon (2026-12-15: helper text per folder): the hint on an entry that plays - none = the game's own line
+         ("hint_play", "", 42))
 WORD_KEYS = tuple(k for k, _w, _n in WORDS)
+#: Simon (2026-12-15: "We also need the helper text ... This also needs to be editable and per folder"): the words a
+#: folder may have of its own (``fword <folder path>|<key>|<text>``); a folder with none uses its parent's, the top the
+#: menu's own (``word``)
+FOLDER_WORD_KEYS = ("hint_open", "hint_play", "hint_hold", "hint_back", "help_entry", "help_folder", "help_hold",
+                    "help_back")
+#: Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases", "set a cycle time 1-5
+#: seconds"): an entry's or folder's name line swaps between its name and up to two more phrases, each shown SWAP seconds
+PHRASES_MAX = 2                                     # more phrases after the name
+SWAPS = (1, 2, 3, 4, 5)
+SWAP_DEFAULT = 2
 
 
 def word_of(text, most):
@@ -140,6 +152,20 @@ def help_of(text):
     return " ".join(text.split())[:HELP_MAX]
 
 
+def phrases_of(raw):
+    """Up to :data:`PHRASES_MAX` more phrases for a name line, each as :func:`name_of` makes a name; empty ones
+    dropped."""
+    out = [name_of(p) for p in (raw if isinstance(raw, (list, tuple)) else ())]
+    return [p for p in out if p][:PHRASES_MAX]
+
+
+def folder_words(raw):
+    """A folder's own words (:data:`FOLDER_WORD_KEYS`), each :func:`word_of` at its word's length."""
+    most = {k: n for k, _w, n in WORDS}
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: word_of(raw.get(k), most[k]) for k in FOLDER_WORD_KEYS if word_of(raw.get(k), most[k])}
+
+
 def clean(tree):
     """*tree* with every node checked: known kinds, names made screen-ready, nameless nodes dropped, items only on
     folders."""
@@ -152,6 +178,10 @@ def clean(tree):
         if not name:
             continue
         made = _n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help")))
+        if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
+            made["phrases"] = phrases_of(node.get("phrases"))
+        if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
+            made["words"] = folder_words(node.get("words"))
         # Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system"): a folder's
         # own menu style (none: the menu's style)
         if kind in ("folder", "flipper", "modes") and node.get("style") in STYLES:
@@ -172,10 +202,14 @@ def clean(tree):
             names = {entry_key(k): name_of(v) for k, v in (node.get("names") or {}).items()
                      if kind == "modes" and entry_key(k) and name_of(v) and name_of(v) != entry_key(k)}
             helps = {entry_key(k): help_of(v) for k, v in (node.get("helps") or {}).items() if entry_key(k) and help_of(v)}
+            phr = {entry_key(k): phrases_of(v) for k, v in (node.get("entry_phrases") or {}).items()
+                   if entry_key(k) and phrases_of(v)}
             if names:
                 made["names"] = names
             if helps:
                 made["helps"] = helps
+            if phr:
+                made["entry_phrases"] = phr
             # Simon (2026-12-14: "removing to make it dormant - invisible to the user"): entries of the folder moved to
             # Not used - left off the card, kept to put back
             off = sorted({entry_key(k) for k in (node.get("off") or ()) if entry_key(k)})
@@ -213,6 +247,7 @@ def clean_options(raw):
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
+           "swap": raw.get("swap") if raw.get("swap") in SWAPS else SWAP_DEFAULT,
            "colors": {}, "words": {}, "coop_names": {}}
     cn = raw.get("coop_names") if isinstance(raw.get("coop_names"), dict) else {}
     for k, pad, _g in COOP_KINDS:                       # Simon (2026-12-14): the owner's names for co-op's entries
@@ -305,7 +340,7 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "swap")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -346,7 +381,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ", "list_text ")
+                  "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -377,6 +412,15 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     for full, st in [(_path(p, n), n["style"]) for p, n in _walk(tree) if n.get("style")]:   # each folder's own style
         if len(full) <= PATH_MAX:
             out.append("fstyle %s|%s" % (full, st))
+    for path, node in _walk(tree):                      # Simon (2026-12-15): each folder's own helper text
+        for k, w in (node.get("words") or {}).items():
+            if len(_path(path, node)) <= PATH_MAX:
+                out.append("fword %s|%s|%s" % (_path(path, node), k, w))
+    phrased = False
+    for path, node in _walk(tree):                      # ... and the phrases a name line swaps with
+        if node.get("phrases") and len(_path(path, node)) <= PATH_MAX and not (node["kind"] == "hold" and not path):
+            out.append("phrase %s|%s" % (_path(path, node), "|".join(node["phrases"])))
+            phrased = True
     if opts["style"] == "back":
         out.append("style back")
     if opts["style"] == "list":
@@ -428,6 +472,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
                 shown = _time_words(ln)
                 if shown and node.get("helps", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
                     out.append("help %s/%s|%s" % (full, shown, node["helps"][shown]))
+                if shown and node.get("entry_phrases", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
+                    out.append("phrase %s/%s|%s" % (full, shown, "|".join(node["entry_phrases"][shown])))
+                    phrased = True
             entries += len(times)
             used_times = True
         elif kind == "modes" and modes and not used_modes:
@@ -439,6 +486,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
                 out.append(_mode_renamed(ln, shown) if shown != orig else ln)
                 if node.get("helps", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
                     out.append("help %s/%s|%s" % (full, shown, node["helps"][orig]))
+                if node.get("entry_phrases", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
+                    out.append("phrase %s/%s|%s" % (full, shown, "|".join(node["entry_phrases"][orig])))
+                    phrased = True
             for ln in modes:                            # Simon (2026-12-14): a game mode's lengths, after its line
                 orig = _mode_name(ln)
                 if (node.get("times") or {}).get(orig):
@@ -452,6 +502,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None):
     if modes and not used_modes:
         out += modes
         entries += len(modes)
+    if phrased and opts["swap"] != SWAP_DEFAULT:        # Simon (2026-12-15): the swap time (the runtime's own: 2 s)
+        out.append("swap_ms %d" % (opts["swap"] * 1000))
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"
@@ -596,7 +648,10 @@ def screen(project=None, opts=None):
     coop = [e["name"] for e in entries if not e["hidden"]]
     return dict(SPIKE2_SCREEN, own=list(SPIKE2_SCREEN["own"]) + coop, coop=coop, coop_entries=entries, help=list_help(o), rows=o["rows"], width=o["width"],
                 group=word("group"), back=word("back"),
-                hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold")},
+                hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),
+                       "play": word("hint_play")},
+                pad_words={k: w for k, w, _n in WORDS}, folder_keys=list(FOLDER_WORD_KEYS), swap=o["swap"],
+                swaps=list(SWAPS), phrases_max=PHRASES_MAX,
                 words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],
                 text=o["text"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})

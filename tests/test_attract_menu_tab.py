@@ -227,3 +227,59 @@ def test_co_op_entries_are_exposed_not_changed(tmp_path):
     assert '"CO-OP PLAY", "START ADDS PLAYERS", "UP TO 4 PLAYERS"' in src   # co-op's own words untouched
     from pinball_decryptor.webui.tabs import attractmenu as AMt
     assert hasattr(AMt.AttractMenuTab, "set_coop_shown")
+
+
+# Simon (2026-12-15: "how would we implement a cycle on any menu - max three phrases", "we need to be able to set a
+# cycle time 1-5 seconds use +/- style controls", "We also need the helper text ... editable and per folder")
+def test_phrases_and_folder_words_are_kept():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    t = P.clean([{"name": "basic", "kind": "folder", "phrases": ["start here", "", "the basics", "extra"],
+                  "words": {"hint_hold": "not ready", "group": "no", "hint_play": "start to play"},
+                  "items": [{"name": "target", "kind": "hold", "phrases": ["hit|them"]}]},
+                 {"name": "GAME MODES", "kind": "modes", "entry_phrases": {"Battle vs Gigan": ["gigan"], "X": []}}])
+    assert t[0]["phrases"] == ["START HERE", "THE BASICS"]               # two more at most, empty ones dropped
+    assert t[0]["words"] == {"hint_hold": "NOT READY", "hint_play": "START TO PLAY"}   # folder keys only
+    assert t[0]["items"][0]["phrases"] == ["HIT THEM"]
+    assert t[1]["entry_phrases"] == {"BATTLE VS GIGAN": ["GIGAN"]}
+    assert P.clean_options({})["swap"] == 2 and P.clean_options({"swap": 5})["swap"] == 5
+    assert P.clean_options({"swap": 9})["swap"] == 2
+
+
+def test_phrases_and_folder_words_go_on_the_card():
+    from pinball_decryptor.plugins.stern import practice_menu as P
+    tree = [{"name": "BASIC", "kind": "folder", "phrases": ["START HERE"], "words": {"hint_hold": "NOT READY"},
+             "items": [{"name": "TARGET", "kind": "hold", "phrases": ["HIT", "TWO"]}]},
+            {"name": "GAME MODES", "kind": "modes", "names": {"BATTLE VS GIGAN": "GIGAN FIGHT"},
+             "entry_phrases": {"BATTLE VS GIGAN": ["ON HIS OWN"]}}]
+    text = "mode\trule 14\tBattle vs Gigan\n"
+    out = P.arrange(text, tree, opts={"swap": 3}).splitlines()
+    assert "phrase BASIC|START HERE" in out
+    assert "phrase BASIC/TARGET|HIT|TWO" in out
+    assert "phrase GAME MODES/GIGAN FIGHT|ON HIS OWN" in out            # by the name the machine shows
+    assert "fword BASIC|hint_hold|NOT READY" in out
+    assert "swap_ms 3000" in out
+    assert not any(ln.startswith("swap_ms") for ln in P.arrange(text, tree, opts={"swap": 2}).splitlines())
+    plain = [{"name": "BASIC", "kind": "folder", "items": [{"name": "TARGET", "kind": "hold"}]}]
+    assert not any(ln.startswith(("swap_ms", "phrase", "fword")) for ln in P.arrange("", plain, opts={"swap": 4}).splitlines())
+
+
+def test_the_runtime_swaps_phrases_and_reads_folder_words():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert 'str_starts(p, "phrase ")' in src and "phrase_line(p + 7)" in src
+    assert 'str_starts(p, "fword ")' in src and "fword_line(p + 6)" in src
+    assert 'str_starts(p, "swap_ms ")' in src and "v >= 1000 && v <= 5000" in src
+    assert "phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name)" in src
+    for k in ("PW_HINT_OPEN", "PW_HINT_BACK", "PW_HINT_HOLD", "PW_HINT_PLAY", "PW_HELP_FOLDER", "PW_HELP_ENTRY"):
+        assert "pw_word_at(%s" % k in src
+    assert '"hint_play" }' in src
+
+
+def test_the_page_has_the_swap_time_phrases_and_helper_text():
+    base = os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs")
+    pm = open(os.path.join(base, "practice_map.js"), encoding="utf-8").read()
+    am = open(os.path.join(base, "attractmenu.js"), encoding="utf-8").read()
+    assert "function SwapTime" in am and "Phrase swap time" in am and 'title="Timing"' in am
+    assert "function PhraseBox" in pm and "function FolderWords" in pm and "export function wordAt" in pm
+    assert "pm-chip-cyc" in pm and "pm-chip-help" in pm
+    assert "phr[pi % phr.length]" in pm                                # the preview swaps too
