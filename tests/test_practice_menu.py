@@ -183,7 +183,7 @@ def test_one_practice_step_counts_its_folder_in_the_room():
     tree = PMn.clean([{"name": "A" * 24, "kind": "folder", "items": [{"name": "B" * 24, "kind": "folder", "items": [
         {"name": "C", "kind": "hold"}]}]}])
     assert PMn.problems(tree) == {}
-    assert any("one PRACTICE folder" in w for w in PMn.problems(tree, {"style": "list", "top": "one"}).values())
+    assert any("all folders in one step" in w for w in PMn.problems(tree, {"style": "list", "top": "one"}).values())
 
 
 def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():

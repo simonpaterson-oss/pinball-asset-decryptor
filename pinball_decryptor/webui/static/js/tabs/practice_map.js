@@ -16,11 +16,11 @@ const COL = 44, ROW = 38, NODE_W = 270, NODE_H = 30, ROOT_W = 220;   // a level 
 const FILLED = { flipper: true, modes: true };
 const OPENS = { folder: true, flipper: true, modes: true };   // Action opens these
 const KIND_TIP = {
-  folder: "A folder. On the machine, Action opens it.",
-  hold: "Shown on the start menu, but not set up yet. Start on it begins a normal game.",
-  flipper: "PAD puts Flipper Techniques' lengths in this folder. Move or rename it. It can't be removed.",
-  modes: "PAD puts the game's own modes in this folder. Move or rename it. It can't be removed.",
-  coop: "A co-op game. Start on it plays the co-op or team game picked here, at the style picked here.",
+  folder: "A folder. Action opens it on the machine.",
+  hold: "An entry that is not set up yet. It shows on the machine; Start on it begins a normal game.",
+  flipper: "PAD fills this folder with the flipper practice lengths. You can move or rename it.",
+  modes: "PAD fills this folder with the game's own modes. You can move or rename it.",
+  coop: "A co-op game. Start on it plays the game and style picked on this box.",
 };
 
 const nameOf = (t, max) => String(t || "").replace(/[/|]/g, " ").split(/\s+/).filter(Boolean).join(" ").toUpperCase().slice(0, max);
@@ -258,7 +258,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     if (!cur) return;
     setSaid(cur.ro ? `Starts ${cur.caption.toLowerCase()}: ${cur.name.toLowerCase()}. This part of the menu can't be changed here.`
       : cur.kind === "own" ? `Starts a ${cur.name.toLowerCase()} game.`
-      : cur.kind === "time" ? `Starts Flipper Techniques for ${cur.name.toLowerCase()}.`
+      : cur.kind === "time" ? `Starts flipper practice for ${cur.name.toLowerCase()}.`
       : cur.kind === "mode" ? `Starts a practice game of ${cur.name}.`
       : cur.kind === "coop" ? `Starts ${((scr.coop_games || []).find(([k]) => k === cur.game) || [0, "a co-op game"])[1]}, ${
         cur.coop_style && cur.coop_style !== "ask" ? `at ${cur.coop_style}` : "the style asked at ball 1"}.`
@@ -344,17 +344,17 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const setGame = (line, v) => call("attractmenu.set_game_text", line, v);
   const gameZone = (line, shown) => (gt(line)
     ? { text: shown, max: gt(line).most, save: (v) => setGame(line, v),
-        tip: `The game's own words (the Text tab's "${line}"). A change shows wherever the game uses these words.` }
+        tip: "The game's own words. A change here shows everywhere the game uses them, and on the Text tab." }
     : { locked: "PAD can't find these words in this project's text." });
   const wordZone = (k, shown, what) => ({ text: shown, max: wordMost[k] || 40, save: (v) => setWord(k, v),
-    tip: `${what}. PAD writes these words. Leave it empty for PAD's own.` });
+    tip: `${what}. Leave it empty for PAD's own words.` });
   // a hint line: the open folder's own words (its sub-folders take them too), at the top the menu's
   const fHere = wf.length ? wf[wf.length - 1] : null;
   const folderZone = (k, shown, what) => ({ text: wordHere(k)[1] === "game" ? "" : shown, max: wordMost[k] || 42,
     save: (v) => edits.words(fHere, k, v),
-    tip: `${what}${fHere ? `, in ${fHere.name} and the folders in it` : ""}. Leave it empty for ${fHere ? "its parent's" : "PAD's own"}. The Helper text box below lists them all.` });
-  const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "The entry's name." }
-    : { locked: cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself." : "" });
+    tip: `${what}${fHere ? ", in this folder and the folders inside it" : ""}. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.` });
+  const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "Its name." }
+    : { locked: cur && cur.kind === "time" ? "PAD names the practice lengths itself." : "" });
   // a read-only branch (practice_menu.own_branches): every line locked, its tooltip says where it is set
   // Simon (2026-12-15: "We still have a lot of greyed out stuff"): a step's or a challenge's name and help are changed
   // here too; its big word is the game's or co-op's own
@@ -362,25 +362,25 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const zones = !shot || inList ? [] : cur && cur.ro ? [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, locked: `${cur.caption || "Its"} big word is the game's own here: it can't be changed.` },
-    { id: "sub", top: 49.5, h: 11.5, ...(roIt ? { text: roIt.name, max: lim.name || 32, tip: "The name it shows", save: (v) => edits.rename(roIt, null, v) }
+    { id: "sub", top: 49.5, h: 11.5, ...(roIt ? { text: roIt.name, max: lim.name || 32, tip: "Its name.", save: (v) => edits.rename(roIt, null, v) }
       : { locked: cur.tip || "" }) },
-    { id: "hint", top: 65, h: 13, ...(roIt ? { text: roIt.help || "", max: room, tip: "Its help line, in small letters", save: (v) => edits.help(roIt, null, v) }
+    { id: "hint", top: 65, h: 13, ...(roIt ? { text: roIt.help || "", max: room, tip: "Its help line, in small letters.", save: (v) => edits.help(roIt, null, v) }
       : { locked: cur.tip || "" }) },
   ] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
       : topFolder ? { text: cur.caption || "", max: 16, save: (v) => edits.caption(cur, v),
-        tip: `${cur.name}'s own big word on the start menu. Empty: the menu's word, ${scr.group || "PRACTICE"}` }
+        tip: "This folder's own big word on the start menu. Leave it empty to use the top folder's word." }
       : wordZone("group", top, "The word over PAD's entries on the start menu")) },
-    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "The co-op entry's name",
+    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "Its name.",
         save: (v) => edits.setOpts({ coop_names: { ...(edits.optsNow().coop_names || {}), [coopE.key]: v } }) }
       : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
       : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
     { id: "hint", top: 65, h: 13, ...(!cur ? {} : coopE ? { text: coopHints[coopE.key] || "", max: room,
-        tip: `The hint on ${coopE.name}, while no style is being picked. Empty: co-op's own words`,
+        tip: "Its help line, shown until a style is being picked. Leave it empty for co-op's own words.",
         save: (v) => edits.setOpts({ coop_hints: { ...(edits.optsNow().coop_hints || {}), [coopE.key]: v } }) }
       : ownHelp && canHelp ? { text: cur.help, max: lim.help || 90, save: (v) => edits.help(cur, folder, v),
-        tip: `${cur.name}'s own help line. A Step screen shows its first ${room} characters here. Empty: the hint` } : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
+        tip: `Its help line. This screen shows the first ${room} characters. Leave it empty for the usual hint.` } : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
       : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
         : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
     { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The countdown: the game counts it down. Set its length in the Countdown box above." },
@@ -401,7 +401,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     onClose=${() => setEditing(null)} onSave=${(v) => edits.rename(cur, folder, v)} />`;
   const helpEdit = () => html`<${EditBox} text=${cur.help || ""} max=${lim.help || 90} rows=${2} cls="pm-help-edit-in"
     onClose=${() => setEditing(null)} onSave=${(v) => edits.help(cur, folder, v)} />`;
-  const tipName = canName ? "Click to rename it" : cur && cur.kind === "time" ? "PAD names Flipper Techniques' lengths itself" : "";
+  const tipName = canName ? "Click to rename it" : cur && cur.kind === "time" ? "PAD names the practice lengths itself" : "";
   // the List as runtime draws it (pad_mode_runtime.c flist_show), over the game's dimmed screen
   let listView = null;
   if (inList) {
@@ -423,7 +423,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
       <div class="pm-l-head">${zoneEdit === "lhead" ? html`<span class="pm-l-path">${html`<${EditBox} text=${scr.group || "PRACTICE"} max=${wordMost.group || 16}
           onClose=${() => setZoneEdit(null)} onSave=${(v) => setWord("group", v)} />`}</span>`
-        : html`<span class="pm-l-path sm-editable" title=${"The list's heading starts with PAD's word over its entries. Click to change that word."}
+        : html`<span class="pm-l-path sm-editable" title=${"The list's heading starts with the top folder's word. Click to change that word."}
             onClick=${() => setZoneEdit("lhead")}>${[scr.group || "PRACTICE", ...heads].join(" / ")}<span class="sm-pencil">✎</span></span>`}
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
@@ -437,7 +437,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
             <span class="pm-l-ic">${icon(kd)}</span>
             ${on && n.kind === "back" ? (editing === "name" ? html`<${EditBox} text=${n.name} max=${wordMost.back || 16}
                 onClose=${() => setEditing(null)} onSave=${(v) => setWord("back", v)} />`
-              : html`<span class="pm-l-name sm-editable" title="The BACK row's name. Click to change it."
+              : html`<span class="pm-l-name sm-editable" title="The name of the row that goes back. Click to change it."
                   onClick=${(e) => { e.stopPropagation(); setEditing("name"); }}>${n.name}<span class="sm-pencil">✎</span></span>`)
             : on && editing === "name" ? nameEdit()
               : html`<span class=${cx("pm-l-name", on && canName && "sm-editable")} title=${on ? tipName : ""}
@@ -452,12 +452,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
             onClick=${() => canHelp && setEditing("help")}>${(cur && cur.help) || (canHelp ? html`<span class="pm-l-none">Click to add a help line</span>` : "")}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`) : null}
       ${zoneEdit === "lhelp" ? html`<div class="pm-l-help">${html`<${EditBox} text=${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""} max=${wordMost["help_" + kindOf(cur)] || 60}
           onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
-        : html`<div class="pm-l-help sm-editable" title=${`The buttons' help for this kind of row${fHere ? `, in ${fHere.name} and the folders in it` : ""}. Click to change it. Leave it empty for ${fHere ? "its parent's" : "PAD's own"}.`}
+        : html`<div class="pm-l-help sm-editable" title=${`The help for this kind of row${fHere ? ", in this folder and the folders inside it" : ""}. Click to change it. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.`}
             onClick=${() => setZoneEdit("lhelp")}>${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
-    <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here, then use the arrow keys: Left and Right are the flippers, Up is Action, Enter is Start, Down holds the flippers.">
+    <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here to use the keyboard. Left and Right: the flipper buttons. Up: Action. Enter: Start. Down: hold the flippers.">
       ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
       ${zoneEls}
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
@@ -469,16 +469,16 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${listView}
     </div>
     <div class="pm-pad">
-      <${Button} size="sm" icon="left" onClick=${() => step(-1)} title=${inList ? "The left flipper button: the row above." : "The left flipper button: the entry before."}>Left flipper<//>
+      <${Button} size="sm" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
       <${Button} size="sm" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
-        title=${cur && cur.kind === "back" ? "The Action button: back up a level." : opens ? "The Action button: opens this folder." : "The Action button opens folders only."}>Action<//>
-      <${Button} size="sm" onClick=${start} title="The Start button: starts what is shown. On a folder, BACK or an entry that is not set up yet, it starts a normal game.">Start<//>
-      <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "The right flipper button: the row below." : "The right flipper button: the next entry."}>Right flipper<//>
+        title=${cur && cur.kind === "back" ? "Action: goes back a level." : opens ? "Action: opens it." : "Action opens folders only."}>Action<//>
+      <${Button} size="sm" onClick=${start} title="Start: plays what is shown. On a folder, a back row or an entry not set up yet, it starts a normal game.">Start<//>
+      <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "Right flipper: the row below." : "Right flipper: the next one."}>Right flipper<//>
     </div>
     ${opts.hold !== "none" ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur || cur.kind === "own"}
-      title=${!cur || cur.kind === "own" ? "Works on PRACTICE only." : nav.folders.length
+      title=${!cur || cur.kind === "own" ? "Works inside the top folder only." : nav.folders.length
         ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
-        : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move between the start menu's entries again.`}>${
+        : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move along the start menu again.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
     <div class="pm-said small">${said || " "}</div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it: the game's own lines change on the Text tab too."
@@ -504,16 +504,16 @@ export function StyleBar({ m }) {
   return html`<div class="pm-style">
     <div class="pm-style-row"><span class="pm-style-k">Menu style</span>
       <${Seg} value=${opts.style} onChange=${(v) => set("style", v)} options=${[
-        { value: "step", label: "Step through", disabled: !!m.step_why, title: m.step_why || "One entry at a time on the game's own start menu screen. The flipper buttons step through a folder and go round at its ends. Action opens a folder. A flipper hold goes back a level." },
-        { value: "back", label: "Step through with BACK", title: "The same, with a BACK step at the end of every folder. Action on BACK goes back a level." },
-        { value: "list", label: "List", title: "An open folder shows as a list of up to 10 rows over the dimmed start menu. The last row is BACK." },
+        { value: "step", label: "Step through", disabled: !!m.step_why, title: m.step_why || "One at a time, on the game's own start menu screen. The flippers step through a folder and go round at its ends. Action opens a folder. Holding the flippers goes back a level." },
+        { value: "back", label: "Step through with BACK", title: "The same, with a back step at the end of every folder. Action on it goes back a level." },
+        { value: "list", label: "List", title: "An open folder shows as a list over the dimmed start menu. Its last row goes back." },
       ]} /></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Folders on the start menu</span>
       <${Seg} value=${opts.top} disabled=${off} onChange=${(v) => set("top", v)} options=${[
-        { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step beside STANDARD, COMPETITION and CHALLENGE. Action opens it as a list." },
-        { value: "one", label: "One PRACTICE step", title: off ? why : "One PRACTICE step beside STANDARD. Action on it opens a list of the folders." },
+        { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step of its own on the start menu, beside the game's entries. Action opens it as a list." },
+        { value: "one", label: "All in one step", title: off ? why : "One step on the start menu holds all the folders. Action on it opens a list of them." },
       ]} /></div>
-    <div class="pm-style-row pm-style-off" title="The game always hears the Start button, so PAD can't give it another job."><span class="pm-style-k">Start button</span>
+    <div class="pm-style-row pm-style-off" title="The game always uses the Start button, so it can't be changed."><span class="pm-style-k">Start button</span>
       <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
     <div class="pm-style-row"><span class="pm-style-k">Action on an entry</span>
       <${Seg} value=${opts.action} onChange=${(v) => set("action", v)} options=${[
@@ -550,7 +550,7 @@ export function StyleBar({ m }) {
         <input type="color" disabled=${off} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
         <span class="small">${words}</span></label>`)}
         <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
-          title="Back to PAD's colors.">Reset<//></div></div>
+          title="Use PAD's own colors again.">Reset<//></div></div>
   </div>`;
 }
 
@@ -570,8 +570,8 @@ const FOLDER_CHROME = 200, TILE_CHROME = 170;     // a folder box: icon, count, 
 const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
 let hoverTimer = null;
 const PAD_FOLDERS = [
-  { kind: "modes", name: "GAME MODES", tip: "PAD lists the game's own modes in this folder." },
-  { kind: "flipper", name: "FLIPPER TECHNIQUES", tip: "PAD lists Flipper Techniques' lengths in this folder." },
+  { kind: "modes", name: "GAME MODES", tip: "A folder PAD fills with the game's own modes." },
+  { kind: "flipper", name: "FLIPPER TECHNIQUES", tip: "A folder PAD fills with the flipper practice lengths." },
 ];
 
 // Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system ... sometimes it is
@@ -582,12 +582,12 @@ const PAD_FOLDERS = [
 function CoopPick({ n, scr, onPick }) {
   const stop = (e) => e.stopPropagation();
   return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
-    <select class="mm-val" value=${n.game || "coop"} title="The co-op or team game Start on it plays."
+    <select class="mm-val" value=${n.game || "coop"} title="The co-op or team game it plays."
       onChange=${(e) => onPick("game", e.currentTarget.value)}>
       ${(scr.coop_games || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
     </select>
     <select class="mm-val" value=${n.coop_style || "ask"}
-      title=${"The style it plays at.\nAsk at ball 1: co-op's own style card asks the player.\nIf the operator has switched a style off, the game plays at one that is allowed."}
+      title=${"The style it plays at.\nAsk at ball 1: co-op asks the player.\nIf the operator has switched that style off, the game uses one that is allowed."}
       onChange=${(e) => onPick("coop_style", e.currentTarget.value)}>
       ${(scr.coop_styles || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
     </select></span>`;
@@ -614,7 +614,7 @@ function TimeChip({ times, onSave, tip, open, onOpened, canClear, dragOff }) {
   return html`<button type="button" class=${cx("pm-time-chip", shown && "on")} draggable=${!!dragOff}
       onDragStart=${(e) => { if (!dragOff) return; e.stopPropagation(); e.dataTransfer.setData("text/plain", "x"); dragOff.start(); }}
       onDragEnd=${(e) => { if (dragOff) { e.stopPropagation(); dragOff.end(); } }}
-      title=${(tip || "") + (shown ? `\nLengths: ${shown} minutes. Click to change them; drag it off its box (or empty the box) to take the timer off.`
+      title=${(tip || "") + (shown ? `\nLengths: ${shown} minutes. Click to change them. Drag it off the box to take the timer off.`
         : "\nNo timer. Click to give it lengths in minutes, for example 10, 5, 1.")}
       onClick=${(e) => { e.stopPropagation(); setOn(true); }} onMouseDown=${(e) => e.stopPropagation()}>⏱${shown ? " " + shown : ""}${canClear && shown
         ? html`<span class="pm-time-x" role="button" title="Take the timer off" onClick=${(e) => { e.stopPropagation(); onSave([]); }}>×</span>` : null}</button>`;
@@ -625,11 +625,11 @@ function StyleChip({ value, top, m, onPick }) {
   const menu = (m.options || {}).style || "step";
   const noStep = (m.options || {}).hold === "none";     // no hold and no BACK step: no way back
   return html`<select class="mm-val pm-style-chip" value=${value} onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
-      title=${top ? "The menu's style: how a folder opens unless it has a style of its own."
+      title=${top ? "How folders open, unless a folder has a style of its own."
         : "How this folder opens on the machine. Step: one entry at a time on the game's own screen. Step + BACK: the same, with a BACK step at the end. List: a list over the start menu."}
       onChange=${(e) => onPick(e.currentTarget.value)}>
     ${top ? null : html`<option value="" title=${`The menu's style: ${STYLE_SHORT[menu]}`}>Menu</option>`}
-    <option value="step" disabled=${noStep} title=${noStep ? "Step through needs the flipper hold to go back, which is off." : ""}>Step</option>
+    <option value="step" disabled=${noStep} title=${noStep ? "Step through needs a flipper hold to go back, and the hold is off." : ""}>Step</option>
     <option value="back">Step+BACK</option>
     <option value="list">List</option>
   </select>`;
@@ -701,7 +701,7 @@ function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
     ${[0, 1, 2].slice(0, most + 1).map((k) => html`<label key=${k} class="pm-phrase-row">
       <span class="small">Phrase ${k + 1}</span>
       <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${max} placeholder=${k ? "Optional" : ""}
-        title=${k ? "Shown in turn with the name. Empty: not used." : "The name."}
+        title=${k ? "Shown in turn with the name. Leave it empty to not use it." : "The name."}
         onInput=${(e) => { const v = [...vals]; v[k] = e.currentTarget.value; setVals(v); }}
         onBlur=${(e) => save(k, e.currentTarget.value)}
         onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} />
@@ -766,9 +766,9 @@ function FolderWords({ m, folders, style, group, onSave }) {
           : html`<span class=${from === "game" ? "muted" : ""}>${shown}</span>`}</td>
         <td><span class=${cx("pm-fw-from", mine && "own")}>${fromWords(from)}</span></td>
         <td class="pm-fw-btns"><${Button} size="sm" onClick=${() => setEd(k)}
-            title=${from === "game" ? "Write PAD's own words for this line. Empty: the game's own line again." : "Change it. Empty: the parent's words again."}>Edit<//>
+            title=${from === "game" ? "Write your own words for this line. Leave it empty to use the game's own again." : "Change it. Leave it empty to use the words of the folder it is in."}>Edit<//>
           ${mine ? html`<${Button} size="sm" kind="ghost" onClick=${() => onSave(here, k, "")}
-            title=${here ? "Use the parent's words again" : "Use PAD's own words again"}>Reset<//>` : null}</td></tr>`;
+            title=${here ? "Use the words of the folder it is in again" : "Use PAD's own words again"}>Reset<//>` : null}</td></tr>`;
     })}</tbody></table>
   </div>`;
 }
@@ -942,10 +942,10 @@ export function PracticeMap({ m }) {
       if (to && to.roKey) {
         const [kind, label] = to.roKey.split("/");
         return kind === "style" && groupOf(label) === d.group ? ""
-          : `${d.name} goes above or below another of ${GROUP_WORD[d.group]}'s styles, or to Not used to switch it off.`;
+          : `${d.name} goes above or below one of the styles beside it, or to Not used to switch it off.`;
       }
-      if (to !== "unused") return `Drag ${d.name} above or below another of ${GROUP_WORD[d.group]}'s styles to change their order, or to Not used to switch it off.`;
-      return (d.group === "standard" || d.group === "challenge") && d.style === "normal" ? `${GROUP_WORD[d.group]} always offers NORMAL: it can't be switched off.` : "";
+      if (to !== "unused") return `Drag ${d.name} above or below one of the styles beside it to change their order, or to Not used to switch it off.`;
+      return (d.group === "standard" || d.group === "challenge") && d.style === "normal" ? "This style is always offered: it can't be switched off." : "";
     }
     if (d.kind === "chaloff") return to === "unused" ? "" : `The game lists its challenges in its own order. Drag ${d.name} to Not used to leave it off the start menu.`;
     return to === "unused" ? "Drag it onto the map to use it again." : "";   // styleon, chalon: anywhere on the map
@@ -991,13 +991,13 @@ export function PracticeMap({ m }) {
     if (drag.kind === "genoff") return find(tree, drag.of) ? "" : `Put ${drag.of.name} back on the map first.`;
     const src = drag.kind === "node" || drag.kind === "unused" ? drag.node : null;
     const isEntry = drag.kind === "new" ? drag.what === "hold" || drag.what === "coop" : src ? src.kind === "hold" || src.kind === "coop" : false;
-    if (to === "root") return isEntry ? "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder." : "";
+    if (to === "root") return isEntry ? "An entry has to go in a folder. Drop it on a folder." : "";
     if (src && drag.kind === "node" && (src === to || within(src, to))) return "A folder can't go inside itself.";
     if (how === "inside") {
       if (FILLED[to.kind]) return `PAD fills ${to.name} itself, so nothing else goes in it.`;
       if (to.kind === "hold" || to.kind === "coop") return "An entry can't hold anything. Drop it on a folder.";
     } else if (isEntry && depthOf(to) === 1) {
-      return "An entry needs a folder: the machine leaves an entry outside one off. Drop it on a folder.";
+      return "An entry has to go in a folder. Drop it on a folder.";
     }
     return "";
   };
@@ -1009,10 +1009,10 @@ export function PracticeMap({ m }) {
     if (to === "root") return "A timer goes on an entry. Drop it on an entry or a game mode.";
     if (to === "unused") return "A timer goes on an entry on the map.";
     if (to.of) {
-      if (to.kind !== "mode") return "Flipper Techniques' lengths are its own entries. Click the ⏱ on its folder to change them.";
+      if (to.kind !== "mode") return "These lengths are set on their folder: click the ⏱ on it.";
       return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
     }
-    if (to.kind === "flipper") return "Flipper Techniques always has its lengths. Click its ⏱ to change them.";
+    if (to.kind === "flipper") return "This folder has its lengths already. Click its ⏱ to change them.";
     if (to.kind === "coop") return "A co-op game can't have a timer.";
     if (OPENS[to.kind]) return timedKids(to).length ? "" : `Nothing in ${to.name} can take a timer: its entries have one already, or it holds only folders.`;
     if (to.kind !== "hold") return "A timer goes on an entry or a game mode.";
@@ -1079,16 +1079,16 @@ export function PracticeMap({ m }) {
   const roRing = (n) => (!drag || (drag.kind !== "styleoff" && drag.kind !== "shapemove") || !over || !over.to || over.to.roKey !== n.key ? ""
     : over.bad ? "deny-over" : over.how === "before" ? "over-before" : "over-after");
   const lozRing = (it) => (!drag || !LOZ[drag.kind] ? "" : over && over.to && keyOf(over.to) === keyOf(it) ? (over.bad ? "deny-over" : "over") : dragWhy(it) ? "full" : "can");
-  const CHAL_TIP = "\nIts words can be changed: click its tags, or drag Help text or Alternative text onto it. The game lists its challenges in its own order.";
-  const STEP_TIP = "\nIts words can be changed: click its tags, or drag Help text or Alternative text onto it. Drag it above or below another of its kind to change their order on the machine.";
+  const CHAL_TIP = "\nClick its tags to change its words. Drag it to Not used to leave it off.";
+  const STEP_TIP = "\nClick its tags to change its words. Drag it above or below another one beside it to change their order.";
   // Simon (2026-12-15: "add the BACK button as a dock item"): dropped on a folder (or on PRACTICE itself) that level ends
   // with a BACK step - the folder's style Step through with BACK (pad_mode_runtime.c frame_backs)
   const backWhy = (to) => {
     const menu = (m.options || {}).style || "step";
-    const has = (st, name) => `${name} already ends with BACK (its style is ${st === "list" ? "List: a BACK row" : "Step+BACK"}).`;
-    if (to === "root") return menu === "step" ? "" : has(menu, group);
+    const has = (st, name) => `${name} already ends with a back step (its style is ${st === "list" ? "List" : "Step+BACK"}).`;
+    if (to === "root") return menu === "step" ? "" : has(menu, "The top folder");
     if (!to || typeof to === "string" || !OPENS[to.kind] || to.of || to.ro || to.ownKey || to.coopKey || to.stepKey)
-      return `BACK goes on a folder. Drop it on a folder, or on ${group}.`;
+      return "A back step goes on a folder. Drop it on a folder.";
     const st = to.style || menu;
     return st === "step" ? "" : has(st, to.name);
   };
@@ -1549,9 +1549,9 @@ export function PracticeMap({ m }) {
     if (drag.kind === "timer" && !why) {
       return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>⏱ Give ${name} a timer</div>`;
     }
-    const text = why || (to === "root" ? `At the end of ${group}`
+    const text = why || (to === "root" ? "At the end of the top folder"
       : over.how === "inside" ? `Inside ${name}`
-      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? `, straight under ${group}` : ""}`);
+      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", in the top folder" : ""}`);
     const end = to !== "root" && !nodeAt.get(to);         // an entry's label ends at the box's right edge
     return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + tW : x) + "px", top: Math.max(0, y) + "px" }}>
       ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
@@ -1588,14 +1588,14 @@ export function PracticeMap({ m }) {
       : helpDef ? `${x.defBy === "game" ? "game's" : "co-op's"} own: ${x.defHelp}` : x.help || "";
     return html`<div key=${"z" + what + key} class=${cx("pm-loz", "pm-loz-" + what, open && "on", coopOwn && "pm-loz-def")}
         style=${{ left: left + "px", top: top + k * LOZ_H + "px", width: w + "px" }}
-        title=${(helpDef ? "The help line the machine shows for it today. Click to write your own.\n" + text
-          : coopOwn ? "Co-op's own words, as the machine shows them today. Click to change them: once changed, each phrase has its own time.\n" + text
+        title=${(helpDef ? "The help line the machine shows today. Click to write your own.\n" + text
+          : coopOwn ? "Co-op's own words, as the machine shows them today. Click to change them.\n" + text
           : what === "alt" ? "Alternative text: the name line takes turns with these phrases, each for its own time, half a second blank between.\n" + text
           : "Help text, in small letters on the machine:\n" + text) + "\nClick to change it."}
         onClick=${(e) => { e.stopPropagation(); setLoz(open ? null : { key, what }); }}>
       <span class="pm-loz-i">${what === "alt" ? "⟳" : "?"}</span>
       <span class="pm-loz-t">${text || (what === "alt" ? "No phrases yet" : "No help text yet")}</span>
-      ${coopOwn ? null : html`<button type="button" class="mm-x" title=${what === "alt" ? (x.defaults ? "Back to co-op's own words" : "Take the alternative text off") : "Take the help text off"}
+      ${coopOwn ? null : html`<button type="button" class="mm-x" title=${what === "alt" ? (x.defaults ? "Use co-op's own words again" : "Take the alternative text off") : "Take the help text off"}
         onClick=${(e) => { e.stopPropagation(); setLoz(null); if (what !== "alt") edits.help(x, null, ""); else if (x.stepKey && x.defaults) setStepText(x.stepKey, { name: "", phrases: [], phrase_secs: [] }); else if (x.stepKey) setStepText(x.stepKey, { phrases: [], phrase_secs: [] }); else edits.phrases(x, [], []); }}>×</button>`}
     </div>`;
   });
@@ -1638,10 +1638,10 @@ export function PracticeMap({ m }) {
       <p>These entries in <b>${ask.node.name}</b> get one, starting at 10, 5 and 1 minutes:</p>
       <ul class="mm-hit">${timedKids(ask.node).map((n) => html`<li key=${n.orig || n.name}><b>${n.name}</b></li>`)}</ul>
       <p class="small muted">Change each one's lengths on its ⏱ afterwards.</p>
-    <//>` : html`<${Modal} title=${`Take ${ask.node.name}'s lengths off?`} onClose=${() => setAsk(null)}
+    <//>` : html`<${Modal} title=${`Take these lengths off?`} onClose=${() => setAsk(null)}
       footer=${html`<${Button} kind="ghost" onClick=${() => setAsk(null)}>Cancel<//>
         <${Button} kind="primary" onClick=${() => { const n = ask.node; setAsk(null); remove(n); }}>Move it to Not used<//>`}>
-      <p><b>${ask.node.name}</b> is Flipper Techniques: its lengths are what the player picks. Without them it has nothing to play.</p>
+      <p>This folder's lengths are what the player picks. Without them it has nothing to play.</p>
       <p>Move the whole folder to Not used instead? It is left off the card until you put it back.</p>
     <//>`;
   return html`<div>
@@ -1649,23 +1649,23 @@ export function PracticeMap({ m }) {
     <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
       extra=${html`<div class="row sm-jump">
         <${Button} size="sm" onClick=${() => back("undo", "redo")} disabled=${!hist.undo.length}
-          title=${hist.undo.length ? "Undo the last change to the menu (Ctrl+Z)" : "Nothing to undo yet"}>↶ Undo<//>
+          title=${hist.undo.length ? "Undo the last change (Ctrl+Z)" : "Nothing to undo yet"}>↶ Undo<//>
         <${Button} size="sm" onClick=${() => back("redo", "undo")} disabled=${!hist.redo.length}
           title=${hist.redo.length ? "Redo the change you undid (Ctrl+Y)" : "Nothing to redo"}>↷ Redo<//>
         <${Button} size="sm" onClick=${() => call("attractmenu.save_layout")}
-          title="Save this layout to a file: the folders and entries, their help lines, the menu style and the countdown">Save layout…<//>
+          title="Save this menu to a file, to use again or on another project.">Save layout…<//>
         <${Button} size="sm" onClick=${() => { remember(); call("attractmenu.load_layout"); }}
-          title="Load a layout saved before, from this project or another.">Load layout…<//>
+          title="Load a menu saved before.">Load layout…<//>
         <${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-hero")}
-          title="Scroll down to the machine screen below: the menu as the player will see it">See it on the machine ↓<//>
+          title="Show the menu as the player will see it.">See it on the machine ↓<//>
         <${Button} size="sm" kind="ghost" icon="refresh" onClick=${() => { remember(); call("attractmenu.set_practice_layout", false); }}
-          title="PAD's own menu: GAME MODES and FLIPPER TECHNIQUES under PRACTICE, nothing else.">Automatic layout<//>
+          title="PAD's plain menu: only the folders PAD fills itself.">Automatic layout<//>
         <${Button} size="sm" kind="ghost" icon="list" cls=${m.example ? "sm-example-on" : ""}
           onClick=${() => { remember(); call("attractmenu.set_practice_layout", true); }}
           title=${(m.example ? "The menu is laid out as the example now. It is only an example: arrange it for your own card before a Write.\n\n" : "")
-            + "Puts an example layout on the map: training folders with entries not set up yet, and GAME MODES."}>Example layout<//>
+            + "Put an example menu on the map: a few training folders and the game's modes."}>Example layout<//>
         <${Button} size="sm" kind="ghost" icon="x" onClick=${() => { remember(); call("attractmenu.clear_layout"); }}
-          title=${"Removes every folder and entry from the map.\nPAD's own folders then show at the end of PRACTICE. Undo puts it back."}>Clear<//>
+          title=${"Take every folder and entry off the map. Undo puts them back."}>Clear<//>
       </div>`}>
       <p class="small muted">The start menu's own entries first, then PRACTICE, top to bottom as the machine lists them. Drop on the
         top or bottom edge of a box to put it above or below, or on the middle of a folder to put it inside. Click a name to
@@ -1701,14 +1701,14 @@ export function PracticeMap({ m }) {
           </svg>
           ${dropTag()}
           <div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
-              title=${`The start menu: both flipper buttons in attract. Its own entries are the game's; ${group} is PAD's. Folders dropped here go at the end of ${group}.`}
+              title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             <b>Start menu</b>
             <span class="small">${own.length} entries + ${group}</span>
             <span class="small muted mm-path">Both flippers in attract</span>
           </div>
           <div class=${cx("mm-node mm-page pm-prac", ring("root"))} style=${{ left: colX[1] + "px", top: pracY + "px", width: colW[1] + "px", "--pc": "#e8862a" }}
-              title=${`PAD's entries on the start menu, under the word ${group}. Click the name to change the word. It can't be moved or removed. Drop a folder here to put it at the end.`}
+              title="The top folder: everything you add goes in here. Click its name to change it. A folder dropped on it goes at the end."
               onClick=${() => { setNav({ folders: [], i: own.length }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("prac")}>
             <${FolderIcon} />
             <${MapName} value=${group} placeholder=${group} max=${16} editing=${edit === "prac"}
@@ -1725,8 +1725,8 @@ export function PracticeMap({ m }) {
               return html`<div key=${"own" + q.own} class=${cx("mm-node mm-page pm-own pm-coop", ownItem[q.own] && lozRing(ownItem[q.own]))} draggable=${edit !== "coop:" + ce.key}
                   ...${ownItem[q.own] ? timerTarget(ownItem[q.own]) : {}}
                   style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ownColourOf(q.own) }}
-                  title=${"A co-op entry: co-op is on for this card. Co-op is a part of PAD: set it up on Play options > Co-op & Teams. Click the name to rename it. Drag it to Not used to hide it."
-                    + (q.obj.items.length ? "\nThe boxes beside it are its steps on the machine, in its colour. Their place is fixed; their words can be changed." : "")}
+                  title=${"One of co-op's entries. Click its name to rename it. Drag it to Not used to hide it. Set co-op up on Play options > Co-op & Teams."
+                    + (q.obj.items.length ? "\nThe boxes beside it, in its colour, are its steps on the machine." : "")}
                   onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                   ...${grab({ kind: "coop", key: ce.key })}>
                 <${Icon} name="coop" />
@@ -1744,9 +1744,9 @@ export function PracticeMap({ m }) {
                 style=${{ left: colX[1] + "px", top: q.y + "px", width: colW[1] + "px", "--pc": ownColourOf(q.own) }}
                 draggable=${game}
                 title=${(scr.coop || []).includes(q.own)
-                  ? "A co-op entry: co-op is on for this card. Its styles cycle on the machine. Set it up on Play options > Co-op & Teams."
-                  : `The game's own entry${sub ? ` (${gtx(sub)} under it)` : ""}. Drag it onto another of the game's entries to move it, or to Not used to hide it. Its words can be changed on the screen below.`
-                    + (q.obj.items.length ? "\nThe boxes beside it, in its colour, are what it opens on the machine. Their place is fixed; their words can be changed." : "")}
+                  ? "One of co-op's entries. Set co-op up on Play options > Co-op & Teams."
+                  : "One of the game's own entries. Drag it above or below another of them to move it, or to Not used to hide it."
+                    + (q.obj.items.length ? "\nThe boxes beside it, in its colour, are what it opens on the machine." : "")}
                 onClick=${() => { setNav({ folders: [], i: own.indexOf(q.own) }); setSel(null); setRoPick(null); jumpTo(".pm-hero"); }}
                 ...${game ? grab({ kind: "gown", name: q.own }) : {}} ...${game ? ownTarget(q.own) : {}}>
               ${game ? html`<span class="mm-grip" aria-hidden="true">⠿</span>` : html`<${Icon} name="coop" />`}<span class="mm-name">${gtx(q.own)}</span>
@@ -1758,7 +1758,7 @@ export function PracticeMap({ m }) {
               title=${q.node.tip + (stepItem[q.node.key] ? (q.node.key.startsWith("chal/") ? CHAL_TIP : STEP_TIP) : "")} onClick=${() => roShow(q)} ...${roTarget(q.node, stepItem[q.node.key])}
               draggable=${true} ...${grab(roGrab(q.node))}>
             <${FolderIcon} /><span class="mm-name">${q.node.name}</span>
-            <span class="pm-chip pm-chip-step" title=${"Co-op's own step screen: the flippers go through what is in it one at a time and Action takes one. Co-op draws it, so it has no style box: Step, Step+BACK and List are for the folders you make."}>Co-op step</span>
+            <span class="pm-chip pm-chip-step" title=${"Co-op shows this one at a time on its own screen. It has no style box: styles are for the folders you make."}>Co-op step</span>
             <span class="small mm-count">${q.node.items.length}</span>
           </div>`)}
           ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]), roRing(t.node))}
@@ -1773,20 +1773,20 @@ export function PracticeMap({ m }) {
             return html`<div key=${"p" + fullOf(n)} draggable=${edit !== n}
                 class=${cx("mm-node mm-page", d > 1 && "mm-sub", ring(n), flash === n && "flash", isSel(n) && "pm-picked", bad && "pm-bad", !listed(n, m) && "pm-unlisted")}
                 style=${{ left: colX[col] + "px", top: q.y + "px", width: colW[col] + "px", "--pc": q.c }}
-                title=${bad || (!listed(n, m) ? "Not shown on the machine: there is nothing in it." : KIND_TIP[n.kind])}
+                title=${bad || (!listed(n, m) ? "It is empty, so the machine does not show it." : KIND_TIP[n.kind])}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <${FolderIcon} />
               ${nameEl(n)}
               ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]} dragOff=${offTimer({ node: n })}
-                tip="Flipper Techniques' lengths in minutes. The player picks one of them on the machine."
+                tip="The practice lengths in minutes. The player picks one on the machine."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
-              ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title=${`Its own big word on the start menu: ${n.caption}. Click the folder, then the word on the screen below to change it.`}>${n.caption}</span>` : null}
-              ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own helper text: " + Object.values(n.words).join(" / ") + "\nIts sub-folders use it too, unless they have their own. Open the folder on the screen to change it."}>own help</span>` : null}
+              ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the folder, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
+              ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
-                title="Move it to Not used, with everything in it: it is left off the card until you put it back.">×</button>
+                title="Move it, and all it holds, to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
           })}
           ${tiles.map((t) => {
@@ -1797,7 +1797,7 @@ export function PracticeMap({ m }) {
                 : drag && (drag.kind === "timer" || LOZ[drag.kind]) ? (over && over.to === g ? (over.bad ? "deny-over" : "over") : dragWhy(g) ? "full" : "can") : "";
               return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging", tRing)} style=${style}
                   draggable=${edit !== keyOf(g)}
-                  title=${(g.kind === "mode" ? "One of the game's own modes: PAD lists it here. Click the name to rename it." : "PAD lists Flipper Techniques' lengths here and names them itself.")
+                  title=${(g.kind === "mode" ? "One of the game's own modes. Click its name to rename it." : "A flipper practice length. PAD names it.")
                     + " Drag it to Not used to leave it off the card."}
                   onClick=${() => show(g)} ...${grab({ kind: "gen", g })} ...${timerTarget(g)} ...${hoverOn({ node: t.parent })}>
                 <${Icon} name="play" />
@@ -1814,7 +1814,7 @@ export function PracticeMap({ m }) {
             const n = t.node, bad = problems[fullOf(n)];
             return html`<div key=${t.id} draggable=${edit !== n}
                 class=${cx("mm-tile", flash === n && "flash", drag && drag.node === n && "dragging", ring(n), isSel(n) && "pm-picked", bad && "pm-bad")}
-                style=${style} title=${bad || (n.kind === "coop" ? KIND_TIP.coop : (n.times || []).length ? "A timed practice: a game with a ball save for the time picked." : KIND_TIP.hold)}
+                style=${style} title=${bad || (n.kind === "coop" ? KIND_TIP.coop : (n.times || []).length ? "A timed practice: the player picks a length and gets a ball save for it." : KIND_TIP.hold)}
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
@@ -1823,7 +1823,7 @@ export function PracticeMap({ m }) {
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
-              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used: it is left off the card until you put it back.">×</button>
+              <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
           })}
           ${nodes.map((q) => lozEls(q.node, colX[colOf(q.node)] + 14, q.y + MAP.pageH + 2, colW[colOf(q.node)] - 14))}
@@ -1836,73 +1836,73 @@ export function PracticeMap({ m }) {
           ${/* Simon (2026-12-15: "Lets reduce the panels (within reason) remove any text that can be"): one Add box, each
              item a small chip in two columns, what it does in its tooltip; Not used below it, the dock kept in view */""}
           <div class="mm-pool pm-add">
-            <div class="mm-pool-hd"><b>Add</b> <span class="small muted" title=${`${entries} of the ${lim.entries} entries the machine can show are used`}>${entries}/${lim.entries}</span></div>
+            <div class="mm-pool-hd"><b>Add</b> <span class="small muted" title=${`Entries used, of the most the machine can show.`}>${entries}/${lim.entries}</span></div>
             <div class="pm-add-grid">
               <div class=${cx("mm-node mm-new pm-new-folder pm-chipnew", drag && drag.kind === "new" && drag.what === "folder" && "dragging")} draggable=${true}
-                  title="Folder. Drag onto the start menu to add one at the end of PRACTICE; onto a folder: its middle puts it inside, its top or bottom edge above or below."
+                  title="A new folder. Drop it on a folder's middle to put it inside, on its top or bottom edge to put it above or below."
                   ...${grab({ kind: "new", what: "folder" })}><${FolderIcon} /> Folder</div>
               <div class=${cx("mm-node mm-new pm-new-entry pm-chipnew", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
-                  title="Entry. Drag onto a folder. It shows on the machine but is not set up yet: Start on it begins a normal game."
+                  title="A new entry. Drop it on a folder. It shows on the machine but is not set up yet."
                   ...${grab({ kind: "new", what: "hold" })}>+ Entry</div>
               <div class=${cx("mm-node mm-new pm-new-coop pm-chipnew", drag && drag.kind === "new" && drag.what === "coop" && "dragging")} draggable=${coopOn}
-                  title=${coopOn ? "Co-op game. Drag onto a folder, then pick its game and style on its box." : "Co-op game. Co-op Play is off for this card: switch it on in Play options > Co-op & Teams."}
+                  title=${coopOn ? "A co-op game. Drop it on a folder, then pick its game and style on its box." : "Co-op is off for this card. Switch it on in Play options > Co-op & Teams."}
                   ...${coopOn ? grab({ kind: "new", what: "coop" }) : {}}>+ Co-op</div>
               <div class=${cx("mm-node mm-new pm-new-timer pm-chipnew", drag && drag.kind === "timer" && "dragging")} draggable=${true}
-                  title="Timer. Drag onto an entry or a game mode (onto a folder: its entries). The player picks a length and gets a ball save for it. Starts at 10, 5 and 1 minutes."
+                  title="A timer. Drop it on an entry or a game mode: the player picks a length and gets a ball save for it. On a folder it asks to time everything in it."
                   ...${grab({ kind: "timer" })}>⏱ Timer</div>
               <div class=${cx("mm-node mm-new pm-new-back pm-chipnew", drag && drag.kind === "addback" && "dragging")} draggable=${true}
-                  title=${`BACK. Drag onto a folder or ${group}: that level ends with a BACK step (Action on it goes up one level). The folder's style box changes or removes it.`}
+                  title="A back step. Drop it on a folder: it gets a last step that goes back a level. The folder's style box takes it off again."
                   ...${grab({ kind: "addback" })}>↩ BACK</div>
               <div class=${cx("mm-node mm-new pm-new-alt pm-chipnew", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
-                  title="Alternative text. Drag onto a box: its name takes turns on screen with up to 2 more phrases, each for its own time (2 to 10 seconds). A tag appears under it: click it to type."
+                  title="Alternative text. Drop it on a box: its name takes turns with up to 2 more phrases, each shown for 2 to 10 seconds."
                   ...${grab({ kind: "addalt" })}>⟳ Alt text</div>
               <div class=${cx("mm-node mm-new pm-new-help pm-chipnew", drag && drag.kind === "addhelp" && "dragging")} draggable=${true}
-                  title="Help text. Drag onto a box: its help shows in small letters (a Step screen's hint line, a List's help box). A tag appears under it: click it to type."
+                  title="Help text. Drop it on a box: its help shows in small letters under it on the machine."
                   ...${grab({ kind: "addhelp" })}>? Help</div>
               ${padFree.map((f) => html`<div key=${f.kind} class="mm-node mm-new pm-chipnew pm-padfree" draggable=${true}
-                  title=${`${f.tip} Not on the map: PAD shows it at the end of PRACTICE. Drag it onto the start menu or a folder to place it.`}
+                  title=${`${f.tip} It is not on the map, so PAD puts it at the end of the top folder. Drag it where you want it.`}
                   ...${grab({ kind: "pad", what: f.kind })}><${FolderIcon} /> ${f.name}</div>`)}
             </div>
             ${coopOn ? html`<div class="pm-coop-row">
               <${Button} size="sm" disabled=${!(scr.coop_today || []).length} onClick=${copyCoopToday}
-                title="Adds folders that play co-op's games the way its own start menu entries offer them today, with co-op's own words. Change anything after.">Copy co-op<//>
-              <select class="mm-val" value=${scr.coop_own || "shown"} title=${"Co-op's own entries on the start menu.\nHidden: only your co-op games show. The games stay on, so your entries still play them."}
+                title="Add folders that offer co-op's games as co-op's own entries do now. Change anything afterwards.">Copy co-op<//>
+              <select class="mm-val" value=${scr.coop_own || "shown"} title=${"Show or hide co-op's own entries. Hidden, only your co-op games show; they still play."}
                 onChange=${(e) => setOpts({ coop_own: e.currentTarget.value })}>
                 <option value="shown">Co-op's own: shown</option><option value="off">Co-op's own: hidden</option>
               </select></div>` : null}
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
-              title="Not used: drag a folder or an entry here to leave it off the card, and back onto the map to use it again.">
+              title="Drop anything here to leave it off the card. Drag it back onto the map to use it again.">
             <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.own_hidden || []).length + (scr.coop_entries || []).filter((e) => e.hidden).length + (scr.styles_off || []).length + ((scr.own_hidden || []).includes("CHALLENGE") ? 0 : (scr.chal_hide || []).length)}</span></div>
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${u.kind === "folder" ? `${u.name}, with what is in it. Drag it onto the start menu or a folder to use it again.`
-                  : FILLED[u.kind] ? `PAD's own folder. Drag it onto the start menu or a folder to use it again.`
-                  : "An entry. Drag it onto a folder to use it again."}
+                title=${u.kind === "folder" ? "A folder, with what is in it. Drag it onto the map to use it again."
+                  : FILLED[u.kind] ? "A folder PAD fills. Drag it onto the map to use it again."
+                  : "An entry. Drag it into a folder to use it again."}
                 ...${grab({ kind: "unused", node: u })}>
               ${OPENS[u.kind] ? html`<${FolderIcon} />` : html`<span class="mm-grip" aria-hidden="true">⠿</span>`}
               <span class="mm-name">${u.name}</span>
               ${u.kind === "folder" && (u.items || []).length ? html`<span class="small muted">${u.items.length}</span>` : null}
               ${FILLED[u.kind] ? null : html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); forget(u); }}
-                title="Delete it for good, with what is in it. Undo puts it back.">×</button>`}
+                title="Delete it, and all it holds. Undo puts it back.">×</button>`}
             </div>`)}
             ${(scr.styles_off || []).map(([g, st]) => html`<div key=${"so" + g + st} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${`Co-op's ${st.toUpperCase()} style for ${GROUP_WORD[g]}, switched off. Drag it onto the map to switch it on again (Play options > Co-op & Teams shows the same).`}
+                title=${"A co-op style that is switched off. Drag it onto the map to switch it on."}
                 ...${grab({ kind: "styleon", group: g, style: st })}>
               <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${GROUP_WORD[g]} ${st.toUpperCase()}</span></div>`)}
             ${((scr.own_hidden || []).includes("CHALLENGE") ? [] : scr.chal_hide || []).map((ix) => html`<div key=${"ch" + ix} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${"One of the game's challenges, left off the start menu. Drag it onto the map to show it again."}
+                title=${"A challenge left off the start menu. Drag it onto the map to show it again."}
                 ...${grab({ kind: "chalon", index: ix })}>
               <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${(scr.chal_names || {})[ix] || "CHALLENGE " + ix}</span></div>`)}
             ${(scr.own_hidden || []).map((name) => html`<div key=${"go" + name} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${`The game's own ${name}, hidden: the start menu leaves it out. Drag it onto the start menu or one of the game's entries to show it again.`}
+                title=${"One of the game's own entries, hidden. Drag it onto the map to show it again."}
                 ...${grab({ kind: "gownoff", name })}>
               <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${gtx(name)}</span></div>`)}
             ${(scr.coop_entries || []).filter((e) => e.hidden).map((e) => html`<div key=${"c" + e.key} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${`A co-op entry, hidden: co-op's grid offers it no style. Drag it onto the map to show it again with the styles it had.`}
+                title=${"One of co-op's entries, hidden. Drag it onto the map to show it again."}
                 ...${grab({ kind: "coopoff", key: e.key })}>
               <${Icon} name="coop" /><span class="mm-name">${e.name}</span></div>`)}
             ${offGen.map((g) => html`<div key=${"g" + g.of.name + g.orig} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${`From ${g.of.name}. Drag it onto the map to put it back in ${g.of.name}.`}
+                title=${"Left out of the folder PAD fills. Drag it onto the map to put it back."}
                 ...${grab({ kind: "genoff", of: g.of, orig: g.orig })}>
               <${Icon} name="play" /><span class="mm-name">${g.name}</span>
             </div>`)}
@@ -1911,7 +1911,7 @@ export function PracticeMap({ m }) {
       </div>
     <//>
     <${Card} cls="sm-hero pm-hero" title="On the machine"
-        extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Scroll back up to the map, where you arrange the menu">↑ Back to the map<//>`}>
+        extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Back up to the map.">↑ Back to the map<//>`}>
       <div class="pm-hero-row">
         <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
         ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${(m.screen || {}).phrases_max || 2}

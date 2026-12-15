@@ -861,11 +861,10 @@ def game_challenges(project):
 
 #: the tooltips of the read-only branches (plain words, CLAUDE.md "Words the user reads")
 BRANCH_TIPS = {
-    "style": "Co-op's style step: the player picks how to play. Which styles show is set on Play options > Co-op & "
-             "Teams. The operator can narrow them in the service menu.",
-    "challenge": "One of the game's own challenges: a start menu entry of its own, under the word CHALLENGE. The game "
-                 "decides where it goes; its words can be changed.",
-    "shape": "One of co-op's team games. Which ones show is set on Play options > Co-op & Teams.",
+    "style": "One of co-op's styles: the player picks how to play. Which styles there are is set on Play options > "
+             "Co-op & Teams.",
+    "challenge": "One of the game's own challenges.",
+    "shape": "One of co-op's team games.",
 }
 
 
@@ -1049,7 +1048,7 @@ def problems(tree, opts=None):
     for path, node in _walk(tree):
         full = _path(path, node)
         if lead and len(full) + lead > PATH_MAX:
-            out[full] = ("Too deep for the machine: with one PRACTICE folder the folder names come to more than %d "
+            out[full] = ("Too deep for the machine: with all folders in one step the folder names come to more than %d "
                          "characters." % PATH_MAX)
             continue
         if len(full) > PATH_MAX:
