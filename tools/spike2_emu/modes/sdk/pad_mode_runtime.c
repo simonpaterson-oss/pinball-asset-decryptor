@@ -23523,6 +23523,68 @@ static int sty_grid_skip(unsigned kind, int at, int w)
     return at;
 }
 
+/* Simon (2026-12-15: "I cannot re-order characters in teams above normal in teams by dragging"): the owner's order of
+ * co-op's styles on the start menu's style step, for each of the grid's groups (modeselect.cfg
+ * `sorder <group 0 standard, 1 co-op, 2 teams, 3 challenge>|<style>,<style>,<style>`, 0 NORMAL 1 CHARACTERS 2 ENHANCED),
+ * and of TEAMS' team games (`shorder <a>,<b>,<c>`, TEAM_SHAPES' places: 0 2 VS 2, 1 2 VS 1, 2 3 VS 1). Read by IF lines
+ * in front of co-op's own walk; none set: co-op's order, its lines unchanged */
+static signed char sty_ord[4][3] = { { -1, -1, -1 }, { -1, -1, -1 }, { -1, -1, -1 }, { -1, -1, -1 } };
+static signed char shape_ord[3] = { -1, -1, -1 };
+static void order_list(const char *p, signed char *out)
+{
+    signed char got[3];
+    int n = 0, k;
+    while (*p && *p != '\r' && *p != '\n' && n < 3) {
+        if (*p < '0' || *p > '2') return;
+        got[n++] = (signed char)(*p - '0');
+        p++;
+        if (*p == ',') p++;
+    }
+    if (n != 3 || got[0] == got[1] || got[0] == got[2] || got[1] == got[2]) return;   /* each place once */
+    for (k = 0; k < 3; k++) out[k] = got[k];
+}
+static void sorder_line(const char *p)
+{
+    if (p[0] >= '0' && p[0] <= '3' && p[1] == '|') order_list(p + 2, sty_ord[p[0] - '0']);
+}
+static int sty_order_on(unsigned kind)
+{
+    unsigned g = sty_group(kind);
+    return g <= 3u && sty_ord[g][0] >= 0;
+}
+/* the next style the grid allows, w steps (+1 / -1) along the owner's order from style `at` */
+static int sty_order_walk(unsigned kind, int at, int w)
+{
+    unsigned g = sty_group(kind);
+    int p = 0, k, s;
+    for (k = 0; k < 3; k++)
+        if (sty_ord[g][k] == at) p = k;
+    for (k = 0; k < 3; k++) {
+        p = ((p + (w < 0 ? -1 : 1)) % 3 + 3) % 3;
+        s = sty_ord[g][p];
+        if (sty_grid_style(kind, (unsigned)s + 1u) == s + 1) return s;
+    }
+    return at;
+}
+/* the first style of the owner's order the grid allows */
+static int sty_order_first(unsigned kind)
+{
+    unsigned g = sty_group(kind);
+    int k, s;
+    for (k = 0; k < 3; k++) {
+        s = sty_ord[g][k];
+        if (sty_grid_style(kind, (unsigned)s + 1u) == s + 1) return s;
+    }
+    return 0;
+}
+static int shape_order_walk(int at, int w)
+{
+    int p = 0, k;
+    for (k = 0; k < 3; k++)
+        if (shape_ord[k] == at) p = k;
+    return shape_ord[((p + (w < 0 ? -1 : 1)) % 3 + 3) % 3];
+}
+
 /* the start menu's entries of ours, less those whose game the grid (and MODES AVAILABLE) leaves no style for */
 static unsigned team_menu_kinds(unsigned *kinds);
 static unsigned team_menu_kinds_shown(unsigned *kinds)
@@ -25474,12 +25536,17 @@ static void sty_menu_walk(pm_reg *buttons, unsigned lbit, unsigned rbit)
     if (!w) return;
     smn.walk_ms = pm_ms();
     if (smn.shaping) {                                        /* round 3: TEAMS' first step */
+        if (shape_ord[0] >= 0) smn.shape_at = shape_order_walk(smn.shape_at, w);   /* Simon (2026-12-15): owner's order */
+        else
         smn.shape_at = ((smn.shape_at + w) % 3 + 3) % 3;
         say("teams: the start menu's TEAMS shows %s", sty_label(TEAM_SHAPES[smn.shape_at]));
         return;
     }
+    if (sty_order_on(smn.kind)) smn.at = sty_order_walk(smn.kind, smn.at, w);   /* Simon (2026-12-15): owner's order */
+    else {
     smn.at = ((smn.at + w) % 3 + 3) % 3;
     smn.at = sty_grid_skip(smn.kind, smn.at, w);              /* Nathan: past a style the grid leaves out */
+    }
     say("styles: the start menu's %s shows %s", sty_label(smn.kind), STY_NAMES[smn.at]);
 }
 
@@ -25868,6 +25935,7 @@ static void sty_menu_frame(unsigned c, int teams, int ours, unsigned std_msg, un
         smn.kind = kind;
         smn.at = smn.taken ? smn.taken - 1 : 0;
         smn.at = sty_grid_skip(kind, smn.at, 1);              /* Nathan: the first style the grid allows */
+        if (!smn.taken && sty_order_on(kind)) smn.at = sty_order_first(kind);   /* Simon (2026-12-15): owner's first */
         smn.taken = 0;
         smn.open = 1;
         smn.walk_ms = pm_ms();
@@ -25876,6 +25944,7 @@ static void sty_menu_frame(unsigned c, int teams, int ours, unsigned std_msg, un
         break;
     case 2:
         smn.shape_at = 0;
+        if (shape_ord[0] >= 0) smn.shape_at = shape_ord[0];  /* Simon (2026-12-15): the owner's first team game */
         smn.team = 0;
         smn.taken = 0;
         smn.shaping = 1;
@@ -25890,6 +25959,7 @@ static void sty_menu_frame(unsigned c, int teams, int ours, unsigned std_msg, un
         smn.shaping = 0;
         smn.at = 0;
         smn.at = sty_grid_skip(smn.kind, smn.at, 1);          /* Nathan: the first style the grid allows */
+        if (sty_order_on(smn.kind)) smn.at = sty_order_first(smn.kind);   /* Simon (2026-12-15): owner's first */
         if (sty_grid_closes(smn.kind)) {                      /* Nathan: one style ticked - taken with the team */
             smn.taken = sty_grid_style(smn.kind, 0u);
             smn.taken_kind = smn.kind;
@@ -40762,6 +40832,10 @@ static void msel_arm(void)
                 pw_line(p + 5);
             } else if (str_starts(p, "fword ")) {           /* Simon (2026-12-15): a folder's own */
                 fword_line(p + 6);
+            } else if (str_starts(p, "sorder ")) {          /* Simon (2026-12-15): co-op's styles in the owner's order */
+                sorder_line(p + 7);
+            } else if (str_starts(p, "shorder ")) {         /* ... and TEAMS' team games */
+                order_list(p + 8, shape_ord);
             } else if (str_starts(p, "sname ")) {           /* Simon (2026-12-15): co-op's step's first words */
                 sname_line(p + 6);
             } else if (str_starts(p, "ownword ")) {         /* Simon (2026-12-15): a game's own entry's line */

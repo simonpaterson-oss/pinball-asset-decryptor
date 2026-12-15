@@ -431,7 +431,7 @@ def test_the_runtime_reads_the_own_entries_lines():
 def test_the_page_may_save_the_own_entries_text():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "pinball_decryptor/webui/tabs/playopts.py").read_text(encoding="utf-8")
-    assert '"own_hide", "own_text", "step_text", "chal_hide")' in src   # set_practice_options lets them through
+    assert '"chal_hide", "style_order", "shape_order")' in src   # set_practice_options lets them through
 
 
 def test_co_ops_own_words_change_only_when_the_owner_changes_them():
@@ -487,3 +487,21 @@ def test_a_challenge_left_off_goes_on_the_hide_line_by_its_index():
     assert o["chal_hide"] == ["5", "7"]
     assert "own_hide COMPETITION,5,7" in PMn.arrange("", [], None, opts=o).splitlines()
     assert "own_hide 5" in PMn.arrange("", [], None, opts=PMn.clean_options({"chal_hide": [5]})).splitlines()
+
+
+def test_co_ops_styles_and_team_games_in_the_owners_order():
+    """Simon (2026-12-15: "I cannot re-order characters in teams above normal in teams by dragging")."""
+    o = PMn.clean_options({"style_order": {"teams": ["characters", "normal", "enhanced"], "coop": ["normal"],
+                                           "nope": ["normal", "characters", "enhanced"]},
+                           "shape_order": ["3v1", "2v2", "2v1"]})
+    assert o["style_order"] == {"teams": ["characters", "normal", "enhanced"]}   # a full order of a known group only
+    assert o["shape_order"] == ["3v1", "2v2", "2v1"]
+    out = PMn.arrange("", [], None, opts=o).splitlines()
+    assert "sorder 2|1,0,2" in out and "shorder 2,0,1" in out
+    same = PMn.clean_options({"style_order": {"coop": ["normal", "characters", "enhanced"]}, "shape_order": ["2v2", "2v1", "3v1"]})
+    assert not [ln for ln in PMn.arrange("", [], None, opts=same).splitlines() if "order" in ln]   # co-op's own order: no line
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "tools/spike2_emu/modes/sdk/pad_mode_runtime.c").read_text(encoding="utf-8")
+    assert 'str_starts(p, "sorder ")' in src and 'str_starts(p, "shorder ")' in src
+    assert "if (sty_order_on(smn.kind)) smn.at = sty_order_walk(smn.kind, smn.at, w);" in src   # IF in front of co-op's walk
+    assert "    smn.at = ((smn.at + w) % 3 + 3) % 3;\n    smn.at = sty_grid_skip(smn.kind, smn.at, w);" in src   # unchanged

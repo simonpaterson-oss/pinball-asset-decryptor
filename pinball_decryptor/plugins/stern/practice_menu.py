@@ -313,6 +313,13 @@ def clean_options(raw):
            # start menu lists after CHALLENGE (Godzilla: King of the Monsters Time Attack), left off by their game-mode
            # index - pad_mode_runtime.c own_menu_hidden takes an index as it takes a name
            "chal_hide": list(dict.fromkeys(str(e) for e in (raw.get("chal_hide") or ()) if str(e).isdigit() and 0 < int(e) < 100)),
+           # Simon (2026-12-15: "I cannot re-order characters in teams above normal in teams by dragging"): co-op's
+           # styles in the owner's order for each grid group, and TEAMS' team games (a full order each, else none)
+           "style_order": {g: list(v) for g, v in (raw.get("style_order") or {}).items()
+                           if g in ORDER_GROUPS and isinstance(v, (list, tuple)) and sorted(v) == sorted(ORDER_STYLES)}
+           if isinstance(raw.get("style_order"), dict) else {},
+           "shape_order": list(raw.get("shape_order")) if isinstance(raw.get("shape_order"), (list, tuple))
+           and sorted(raw.get("shape_order")) == sorted(ORDER_SHAPES) else [],
            "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}, "own_text": {}, "step_text": {}}
     # Simon (2026-12-15: "All timers wherever possible should be editable"): co-op's own start menu words - its entries'
     # name lines, TEAMS' team games and each style's step - the owner's name, phrases (each its own seconds) and help
@@ -440,7 +447,8 @@ def save_options(project, **changes):
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide")}))
+                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide",
+                                                                                 "style_order", "shape_order")}))
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     data[STAGED_KEY] = dict(opts, tree=tree)
     if isinstance(old.get("unused"), list) and old["unused"]:
@@ -483,7 +491,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ")
+                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -502,6 +510,11 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             out.append(_phrase_line("@" + e, v["phrases"], v.get("phrase_secs")))
         if v.get("help"):
             out.append("help @%s|%s" % (e, v["help"]))
+    for g, v in opts["style_order"].items():            # ... co-op's styles in the owner's order (pad_mode_runtime.c sorder)
+        if v != list(ORDER_STYLES):
+            out.append("sorder %d|%s" % (ORDER_GROUPS.index(g), ",".join(str(ORDER_STYLES.index(st)) for st in v)))
+    if opts["shape_order"] and opts["shape_order"] != list(ORDER_SHAPES):   # ... and TEAMS' team games (shorder)
+        out.append("shorder %s" % ",".join(str(ORDER_SHAPES.index(x)) for x in opts["shape_order"]))
     for key, v in opts["step_text"].items():            # ... and co-op's own words where the owner changed them
         if v.get("name"):
             out.append("sname @%s|%s" % (key, v["name"]))
@@ -748,6 +761,10 @@ COOP_SHAPE_WORDS = {"2v2": "4 PLAYERS, 2 PER TEAM", "2v1": "3 PLAYERS, 2 AGAINST
 #: Simon (2026-12-15): the keys of co-op's own start menu steps the owner may word (pad_mode_runtime.c sty_owner_key):
 #: each style of each game (the runtime's sty_label), TEAMS' team games, and co-op's own entries by the runtime's kind
 STY_LABELS = ("CO-OP", "STANDARD", "CHALLENGE", "2 VS 2", "2 VS 1", "3 VS 1")
+#: the grid's groups as the runtime numbers them (sty_group), co-op's styles and TEAMS' team games in co-op's own order
+ORDER_GROUPS = ("standard", "coop", "teams", "challenge")
+ORDER_STYLES = ("normal", "characters", "enhanced")
+ORDER_SHAPES = ("2v2", "2v1", "3v1")
 STEP_STYLES = ("NORMAL", "CHARACTERS", "ENHANCED")
 COOP_ENTRY_KIND = {"coop": 1, "teams": 9, "2v2": 4, "2v1": 3, "3v1": 5}
 STEP_KEYS = tuple("style/%s/%s" % (g, st) for g in STY_LABELS for st in STEP_STYLES) \
@@ -869,7 +886,8 @@ def own_branches(project, opts=None, entries=None):
             except Exception:                           # noqa: BLE001 - co-op's own default
                 team = "YOUR TEAM"
             names = dict(zip(CP.STYLES_DEFAULT, [s[0] for s in CP.STYLES]))
-            styles = lambda g: [names[st] for st in CP.STYLES_DEFAULT if mask & CP.grid_bit(g, st)]   # noqa: E731
+            order = clean_options(opts)["style_order"]
+            styles = lambda g: [names[st] for st in (order.get(g) or CP.STYLES_DEFAULT) if mask & CP.grid_bit(g, st)]   # noqa: E731
     except Exception:                                   # noqa: BLE001 - co-op unreadable: no style steps
         pass
     leaf = lambda name, kind, cap: {"name": name, "tip": BRANCH_TIPS[kind], "caption": cap}   # noqa: E731
@@ -899,7 +917,8 @@ def own_branches(project, opts=None, entries=None):
             out[e["name"]] = step("coop", "CO-OP")
         elif e["key"] == "teams" and styles("teams"):
             shapes = []
-            for w in ("2 VS 2", "2 VS 1", "3 VS 1"):
+            shape_word = {"2v2": "2 VS 2", "2v1": "2 VS 1", "3v1": "3 VS 1"}
+            for w in [shape_word[x] for x in (clean_options(opts)["shape_order"] or ORDER_SHAPES)]:
                 node = keyed(leaf("TEAMS " + w, "shape", "TEAMS"), "shape/" + w)
                 if step("teams", "TEAMS"):
                     node["items"] = step("teams", w)

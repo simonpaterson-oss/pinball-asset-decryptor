@@ -806,7 +806,7 @@ export function PracticeMap({ m }) {
   if (optsSeen.current !== m.options) { optsSeen.current = m.options; optsLive.current = m.options || {}; }
   const optsNow = () => optsLive.current || m.options || {};
   const OPT_KEYS = ["style", "top", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words", "coop_names",
-    "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide"];
+    "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide", "style_order", "shape_order"];
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const optsSnap = () => Object.fromEntries(OPT_KEYS.filter((k) => optsNow()[k] !== undefined).map((k) => [k, clone(optsNow()[k])]));
   const stylesSnap = () => clone((m.screen || {}).styles_off || []);
@@ -915,7 +915,8 @@ export function PracticeMap({ m }) {
   // Simon (2026-12-15: "ALL of the original boxes that were grey are not draggable"): every box picks up. Co-op's styles
   // go to Not used and back (co-op's own grid, as Play options > Co-op & Teams); a challenge after the first goes to Not
   // used and back (left off the start menu); what the game or co-op orders itself says why it stays
-  const FIXED_KINDS = { styleoff: 1, styleon: 1, chaloff: 1, chalon: 1, fixed: 1 };
+  const FIXED_KINDS = { styleoff: 1, styleon: 1, chaloff: 1, chalon: 1, fixed: 1, shapemove: 1 };
+  const SHAPE_KEY = { "2 VS 2": "2v2", "2 VS 1": "2v1", "3 VS 1": "3v1" };
   const STYLE_GROUP = { STANDARD: "standard", "CO-OP": "coop", CHALLENGE: "challenge" };
   const groupOf = (label) => STYLE_GROUP[label] || "teams";
   const GROUP_WORD = { standard: "STANDARD", coop: "CO-OP", teams: "TEAMS", challenge: "CHALLENGE" };
@@ -924,22 +925,46 @@ export function PracticeMap({ m }) {
     if (k.startsWith("style/")) { const [, label, st] = k.split("/"); return { kind: "styleoff", group: groupOf(label), style: st.toLowerCase(), label, name: st }; }
     if (k.startsWith("chal/") && Number(k.slice(5)) > 0 && n.index) return { kind: "chaloff", index: String(n.index), name: n.name };
     if (k.startsWith("chal/")) return { kind: "fixed", why: `${n.name} is the CHALLENGE entry itself: drag CHALLENGE to move it or leave it off.` };
-    return { kind: "fixed", why: "Co-op offers its three team games together. Drag TEAM PLAY to Not used to leave them all off." };
+    if (k.startsWith("shape/")) return { kind: "shapemove", shape: SHAPE_KEY[k.slice(6)], name: n.name };
+    return { kind: "fixed", why: "This box stays where it is." };
   };
+  // Simon (2026-12-15: "I cannot re-order characters in teams above normal in teams by dragging"): a style dropped on
+  // another style of its group (above or below it) sets the group's order; a team game on another team game, theirs
   const fixedWhy = (to) => {
     const d = drag;
     if (d.kind === "fixed") return d.why;
+    if (d.kind === "shapemove") {
+      if (to && to.roKey && to.roKey.startsWith("shape/")) return "";
+      return to === "unused" ? "Co-op offers its three team games together: drag TEAM PLAY to Not used to leave them all off."
+        : `Drag ${d.name} above or below another team game to change their order.`;
+    }
     if (d.kind === "styleoff") {
-      if (to !== "unused") return `Co-op offers its styles in its own order, so ${d.name} can't be moved. Drag it to Not used to switch it off.`;
+      if (to && to.roKey) {
+        const [kind, label] = to.roKey.split("/");
+        return kind === "style" && groupOf(label) === d.group ? ""
+          : `${d.name} goes above or below another of ${GROUP_WORD[d.group]}'s styles, or to Not used to switch it off.`;
+      }
+      if (to !== "unused") return `Drag ${d.name} above or below another of ${GROUP_WORD[d.group]}'s styles to change their order, or to Not used to switch it off.`;
       return (d.group === "standard" || d.group === "challenge") && d.style === "normal" ? `${GROUP_WORD[d.group]} always offers NORMAL: it can't be switched off.` : "";
     }
     if (d.kind === "chaloff") return to === "unused" ? "" : `The game lists its challenges in its own order. Drag ${d.name} to Not used to leave it off the start menu.`;
     return to === "unused" ? "Drag it onto the map to use it again." : "";   // styleon, chalon: anywhere on the map
   };
-  const fixedPut = (to) => {
+  const fixedPut = (to, how) => {
     const why = fixedWhy(to);
-    if (why) { warn(to === "root" || to === "unused" ? to : keyOf(to), why); return; }
+    if (why) { warn(to === "root" || to === "unused" ? to : to.roKey || keyOf(to), why); return; }
     const d = drag;
+    if (to && to.roKey) {                              // a new order: the dragged one above or below the one let go on
+      const ins = (list, x, at) => { const l = list.filter((y) => y !== x); const i = l.indexOf(at); l.splice(i < 0 ? l.length : how === "after" ? i + 1 : i, 0, x); return l; };
+      if (d.kind === "shapemove") {
+        const target = SHAPE_KEY[to.roKey.slice(6)];
+        if (target !== d.shape) setOpts({ shape_order: ins(optsNow().shape_order && optsNow().shape_order.length ? optsNow().shape_order : ["2v2", "2v1", "3v1"], d.shape, target) });
+      } else {
+        const target = to.roKey.split("/")[2].toLowerCase(), all = { ...(optsNow().style_order || {}) };
+        if (target !== d.style) setOpts({ style_order: { ...all, [d.group]: ins(all[d.group] || ["normal", "characters", "enhanced"], d.style, target) } });
+      }
+      return;
+    }
     if (d.kind === "styleoff" && d.group === "teams") { setAsk({ kind: "teamstyle", d }); return; }
     if (d.kind === "styleoff" || d.kind === "styleon") setStyleShown(d.group, d.style, d.kind === "styleon");
     else if (d.kind === "chaloff") setOpts({ chal_hide: [...(optsNow().chal_hide || []), d.index] });
@@ -1030,8 +1055,32 @@ export function PracticeMap({ m }) {
     setLoz({ key: keyOf(to), what });                 // an empty lozenge, open to type in (left empty, it goes)
   };
   // a box that takes the dock's text items: its ring while one is dragged
+  // a step's or challenge's box as a target: the dock's items (timerTarget), or a style / team game let go on it
+  const roTarget = (n, it) => ({
+    onDragOver: (e) => {
+      if (!drag) return;
+      if (DOCK(drag.kind)) { if (it) timerTarget(it).onDragOver(e); return; }
+      if (drag.kind !== "styleoff" && drag.kind !== "shapemove") return;
+      e.preventDefault(); e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect(), how = e.clientY - r.top < r.height / 2 ? "before" : "after";
+      const to = { roKey: n.key, name: n.name }, bad = !!fixedWhy(to);
+      if (!over || !over.to || over.to.roKey !== n.key || over.how !== how || over.bad !== bad) setOver({ to, how, bad });
+    },
+    onDrop: (e) => {
+      if (!drag) return;
+      if (DOCK(drag.kind)) { if (it) timerTarget(it).onDrop(e); return; }
+      if (drag.kind !== "styleoff" && drag.kind !== "shapemove") return;
+      e.preventDefault(); e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      fixedPut({ roKey: n.key, name: n.name }, e.clientY - r.top < r.height / 2 ? "before" : "after");
+      setDrag(null); setOver(null);
+    },
+  });
+  const roRing = (n) => (!drag || (drag.kind !== "styleoff" && drag.kind !== "shapemove") || !over || !over.to || over.to.roKey !== n.key ? ""
+    : over.bad ? "deny-over" : over.how === "before" ? "over-before" : "over-after");
   const lozRing = (it) => (!drag || !LOZ[drag.kind] ? "" : over && over.to && keyOf(over.to) === keyOf(it) ? (over.bad ? "deny-over" : "over") : dragWhy(it) ? "full" : "can");
-  const STEP_TIP = "\nIts words can be changed: click its tags, or drag Help text or Alternative text onto it. Its order is the game's or co-op's.";
+  const CHAL_TIP = "\nIts words can be changed: click its tags, or drag Help text or Alternative text onto it. The game lists its challenges in its own order.";
+  const STEP_TIP = "\nIts words can be changed: click its tags, or drag Help text or Alternative text onto it. Drag it above or below another of its kind to change their order on the machine.";
   // Simon (2026-12-15: "add the BACK button as a dock item"): dropped on a folder (or on PRACTICE itself) that level ends
   // with a BACK step - the folder's style Step through with BACK (pad_mode_runtime.c frame_backs)
   const backWhy = (to) => {
@@ -1704,17 +1753,17 @@ export function PracticeMap({ m }) {
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
             </div>`;
           })}
-          ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", stepItem[q.node.key] && "pm-ed", roPick === q.node && "pm-picked", stepItem[q.node.key] && lozRing(stepItem[q.node.key]))}
+          ${roNodes.map((q) => html`<div key=${"ro" + q.key} class=${cx("mm-node mm-page mm-sub pm-ro", stepItem[q.node.key] && "pm-ed", roPick === q.node && "pm-picked", stepItem[q.node.key] && lozRing(stepItem[q.node.key]), roRing(q.node))}
               style=${{ left: colX[q.d + 1] + "px", top: q.y + "px", width: colW[q.d + 1] + "px", "--pc": ownColourOf(q.root.name) }}
-              title=${q.node.tip + (stepItem[q.node.key] ? STEP_TIP : "")} onClick=${() => roShow(q)} ...${stepItem[q.node.key] ? timerTarget(stepItem[q.node.key]) : {}}
+              title=${q.node.tip + (stepItem[q.node.key] ? (q.node.key.startsWith("chal/") ? CHAL_TIP : STEP_TIP) : "")} onClick=${() => roShow(q)} ...${roTarget(q.node, stepItem[q.node.key])}
               draggable=${true} ...${grab(roGrab(q.node))}>
             <${FolderIcon} /><span class="mm-name">${q.node.name}</span>
             <span class="pm-chip pm-chip-step" title=${"Co-op's own step screen: the flippers go through what is in it one at a time and Action takes one. Co-op draws it, so it has no style box: Step, Step+BACK and List are for the folders you make."}>Co-op step</span>
             <span class="small mm-count">${q.node.items.length}</span>
           </div>`)}
-          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]))}
+          ${roTiles.map((t) => html`<div key=${"rt" + t.key} class=${cx("mm-tile pm-ro", stepItem[t.node.key] && "pm-ed", roPick === t.node && "pm-picked", stepItem[t.node.key] && lozRing(stepItem[t.node.key]), roRing(t.node))}
               style=${{ left: tileX + "px", top: t.y + "px", width: tW + "px", "--pc": ownColourOf(t.root.name) }}
-              title=${t.node.tip + (stepItem[t.node.key] ? STEP_TIP : "")} onClick=${() => roShow(t)} ...${stepItem[t.node.key] ? timerTarget(stepItem[t.node.key]) : {}}
+              title=${t.node.tip + (stepItem[t.node.key] ? (t.node.key.startsWith("chal/") ? CHAL_TIP : STEP_TIP) : "")} onClick=${() => roShow(t)} ...${roTarget(t.node, stepItem[t.node.key])}
               draggable=${true} ...${grab(roGrab(t.node))}>
             <${Icon} name="play" /><span class="mm-name">${(stepItem[t.node.key] && stepItem[t.node.key].ownerName) || t.node.name}</span>
           </div>`)}
