@@ -97,7 +97,7 @@ def test_the_map_has_no_co_op_step_switch_and_offers_co_op_s_games_again():
 
 def test_the_operator_s_rows_still_rule_our_co_op_entries():
     src = open(SRC, encoding="utf-8").read()
-    fn = src.split("static int frame_coop_offered(int stock)")[1][:900]
+    fn = src.split("static int frame_coop_offered(int stock)")[1][:1600]
     assert "team_menu_kinds(kinds)" in fn and "sty_grid_count(kind)" in fn and "sty_grid_style(kind, style)" in fn
     assert "frame_coop_offered(own_challenge[k].stock)" in src
 

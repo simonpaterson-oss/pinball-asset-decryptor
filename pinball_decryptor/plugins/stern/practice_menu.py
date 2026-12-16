@@ -72,8 +72,28 @@ def own_shown(opts=None):
 
 
 def has_coop_games(tree):
-    """Whether *tree* (the map) holds a co-op game anywhere."""
-    return any(n.get("kind") == "coop" for _p, n in _walk(clean(tree or [])))
+    """Whether *tree* (the map) holds a co-op game anywhere (one of co-op's own games, not the game's own STANDARD or a
+    challenge of its own - :data:`OWN_GAMES`)."""
+    keys = [g for g, _n, _l in COOP_GAMES]
+    return any(n.get("kind") == "coop" and n.get("game", "coop") in keys for _p, n in _walk(clean(tree or [])))
+
+
+#: Simon (2026-12-16: "Yes, do them" - STANDARD and CHALLENGE as ordinary folders): an entry that plays one of the game's
+#: own games - its STANDARD (``own``) or its challenge n (``chal<n>``, the port's comp_menu_challenge_<n>) - at a style;
+#: on the card ``coopgame`` kind 7 / 8 + n (pad_mode_runtime.c FRAME_GAME_KIND)
+OWN_GAMES = ("own",) + tuple("chal%d" % n for n in range(8))
+#: how many of the game's own entries may come before our folders on the start menu (``ours_pos``)
+OURS_POS_MAX = 8
+
+
+def game_kind_no(game):
+    """The card's kind number of an entry's game (pad_mode_runtime.c coopgame): co-op's 1-5, the game's STANDARD 7, its
+    challenge n 8 + n."""
+    if game == "own":
+        return 7
+    if game in OWN_GAMES:
+        return 8 + int(game[4:])
+    return dict((g, n) for g, n, _l in COOP_GAMES)[game]
 FILLED_KINDS = ("flipper", "modes")                 # the folders PAD fills
 #: Simon (2026-12-13): the menu's style and the List's setting, each with its default first. Simon (2026-12-14): Step
 #: through with BACK (``back``) beside them; no setting for the ends any more (they always go round)
@@ -232,9 +252,12 @@ def clean(tree):
         if kind in ("folder", "flipper", "modes") and name_of(node.get("caption"))[:CAPTION_MAX]:
             made["caption"] = name_of(node.get("caption"))[:CAPTION_MAX].strip()   # Simon (2026-12-15): its big word
         if kind == "coop":                              # Simon (2026-12-15): the co-op game it plays, at what style
-            made["game"] = node.get("game") if node.get("game") in [g for g, _n, _l in COOP_GAMES] else "coop"
+            made["game"] = (node.get("game") if node.get("game") in [g for g, _n, _l in COOP_GAMES] + list(OWN_GAMES)
+                            else "coop")
             made["coop_style"] = (node.get("coop_style") if node.get("coop_style") in [st for st, _n, _l in COOP_STYLES]
                                   else "ask")
+        if kind == "folder" and node.get("from") in OWN_ENTRIES:   # Simon (2026-12-16): made from the game's own entry
+            made["from"] = node["from"]
         if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
             made["words"] = folder_words(node.get("words"))
         # Simon (2026-12-14: "Every folder must be individually settable to have a list or a step system"): a folder's
@@ -326,6 +349,9 @@ def clean_options(raw):
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
+           # Simon (2026-12-16): how many of the game's own entries come before our folders (None: after them all)
+           "ours_pos": raw.get("ours_pos") if isinstance(raw.get("ours_pos"), int) and not isinstance(raw.get("ours_pos"), bool)
+           and 0 <= raw["ours_pos"] <= OURS_POS_MAX else None,
            # Simon (2026-12-15): the game's own entries' order and the hidden ones (one always shows)
            "own_order": list(dict.fromkeys(e for e in (raw.get("own_order") or ()) if e in OWN_ENTRIES)),
            "own_hide": list(dict.fromkeys(e for e in (raw.get("own_hide") or ()) if e in OWN_ENTRIES)),
@@ -478,7 +504,7 @@ def save_options(project, **changes):
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
                                                                                  "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide",
-                                                                                 "style_order", "shape_order")}))
+                                                                                 "style_order", "shape_order", "ours_pos")}))
     due = coop_due(project, old) and "coop_own" not in changes
     tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
     if due:                                             # Simon (2026-12-15): co-op's games become the map's folders
@@ -525,13 +551,16 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
-                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ")
+                  "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
+                  "ours_pos ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
     out = list(head)
     if start:
         out.append("start %d" % int(start))
+    if opts["ours_pos"] is not None:                 # Simon (2026-12-16): our folders' place among the game's own
+        out.append("ours_pos %d" % opts["ours_pos"])
     if opts["coop_own"] == "off":                    # Simon (2026-12-15): co-op's own entries off the start menu
         out.append("coop_own hidden")
     if own_shown(opts) != [e for e in OWN_ENTRIES if e not in opts["own_hide"]]:   # ... the game's own, reordered
@@ -628,7 +657,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             if not path:
                 say("Practice menu: %s is not in a folder, so it is left off." % node["name"], "warning")
                 continue
-            out.append("coopgame %s|%s|%d|%d" % (path, node["name"], dict((g, n) for g, n, _l in COOP_GAMES)[node["game"]],
+            out.append("coopgame %s|%s|%d|%d" % (path, node["name"], game_kind_no(node["game"]),
                                                   dict((st, n) for st, n, _l in COOP_STYLES)[node["coop_style"]]))
             entries += 1
         elif kind == "hold":
@@ -881,6 +910,79 @@ def coop_today(project, opts=None):
     return _captioned(out)
 
 
+def own_folders(project, opts=None):
+    """Simon (2026-12-16: "Yes, do them"): the game's own STANDARD and CHALLENGE as folders of the map's own, made the way
+    the machine offers them now - ``{entry: folder}``, each marked ``from`` the entry. STANDARD: one entry per style co-op's
+    own step offers on it (NORMAL plays the game's own game), else one STANDARD entry. CHALLENGE: an entry per challenge
+    the start menu lists (a folder of its styles where co-op's step offers more than one). The owner's words for the
+    game's entries and co-op's steps go with them. Nothing for an entry the game does not have."""
+    o = clean_options(opts)
+    names, chooser, mask, order = {}, False, 0, o["style_order"]
+    try:
+        from . import coop_play as CP
+        if project and CP.load(project):
+            chooser = bool(CP.load_characters(project))
+            mask = CP.load_grid(project)
+            names = dict(zip(CP.STYLES_DEFAULT, [x[0] for x in CP.STYLES]))
+    except Exception:                                   # noqa: BLE001 - co-op unreadable: no style steps
+        chooser = False
+    words = own_words_now(project) if project else {}
+
+    def styles(group):
+        if not chooser:
+            return []
+        from . import coop_play as CP
+        got = [st for st in (order.get(group) or CP.STYLES_DEFAULT) if mask & CP.grid_bit(group, st)]
+        return got if len(got) > 1 else []
+
+    def worded(node, key):
+        t = o["step_text"].get(key) or {}
+        if t.get("name"):
+            node["name"] = t["name"]
+        if t.get("phrases"):
+            node["phrases"], node["phrase_secs"] = list(t["phrases"]), list(t["phrase_secs"])
+        if t.get("help"):
+            node["help"] = t["help"]
+        return node
+
+    def own_entry(name, game, style):
+        node = _n(name, "coop")
+        node["game"], node["coop_style"] = game, style
+        return node
+
+    def dressed(folder, entry):
+        folder["from"], folder["caption"] = entry, entry
+        t = o["own_text"].get(entry) or {}
+        if t.get("help"):
+            folder["help"] = t["help"]
+        if t.get("phrases"):
+            folder["phrases"], folder["phrase_secs"] = list(t["phrases"]), list(t["phrase_secs"])
+        return folder
+
+    out = {}
+    std = words.get("STANDARD", "STANDARD")
+    sts = styles("standard")
+    out["STANDARD"] = dressed(_n(std, "folder", [worded(own_entry("%s %s" % (std, names.get(st, st).upper()), "own", st),
+                                                        "style/STANDARD/%s" % names.get(st, st).upper()) for st in sts]
+                                 or [own_entry(std, "own", "normal")]), "STANDARD")
+    chals, hidden = game_challenges(project) if project else [], set(o["chal_hide"])
+    idx = game_challenge_indexes(project) if project else []
+    items = []
+    for n, name in enumerate(chals):
+        if n < len(idx) and str(idx[n]) in hidden:
+            continue
+        name = (o["step_text"].get("chal/%d" % n) or {}).get("name") or name
+        cs = styles("challenge")
+        if cs:
+            items.append(_n(name, "folder", [own_entry("%s %s" % (name, names.get(st, st).upper()), "chal%d" % n, st)
+                                             for st in cs]))
+        else:
+            items.append(worded(own_entry(name, "chal%d" % n, "normal"), "chal/%d" % n))
+    if items:
+        out["CHALLENGE"] = dressed(_n(words.get("CHALLENGE", "CHALLENGE"), "folder", items), "CHALLENGE")
+    return out
+
+
 def coop_due(project, raw):
     """Simon (2026-12-15: "DO NOT treat coop entries any differently at all ... ANYTHING that can be changed in the menu
     must be exposed and be adjustable with our new system"): whether co-op's own start menu entries still stand and
@@ -1084,6 +1186,13 @@ def screen(project=None, opts=None):
         coop = []
     more.update(own_game=own_shown(o), own_hidden=list(o["own_hide"]))   # Simon (2026-12-15): the game's own entries
     more["own_branches"] = own_branches(project, o, entries)       # what they open, drawn on the map
+    # Simon (2026-12-16): STANDARD and CHALLENGE as folders of the map's own, ready for the map to put in, and the game's
+    # own games beside co-op's for an entry to play
+    more["own_folders"] = own_folders(project, o) if project else {}
+    more["ours_pos"] = o["ours_pos"]
+    more["own_all"] = list(dict.fromkeys(list(o["own_order"]) + list(OWN_ENTRIES)))   # the game's order, hidden ones too
+    more["coop_games"] = more["coop_games"] + [["own", "Standard (the game's own)"]] + [
+        ["chal%d" % n, name.title()] for n, name in enumerate(game_challenges(project) if project else [])]
     more["chal_hide"] = list(o["chal_hide"])
     more["chal_names"] = dict(zip([str(i) for i in game_challenge_indexes(project)], game_challenges(project)))
     more["styles_off"] = styles_off(project)

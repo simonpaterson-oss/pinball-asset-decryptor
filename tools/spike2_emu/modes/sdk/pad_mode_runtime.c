@@ -18396,11 +18396,19 @@ static int frame_wrap_step(int n, int sub, int left, int right, unsigned *eat)
  * that game begins, co-op's own start menu state is set as its own entry would have set it (frame_coop_begin), and
  * co-op runs it from there exactly as from its own entry. Its stock: FRAME_COOP_STOCK - (kind * 4 + style) */
 #define FRAME_COOP_STOCK (-10100)
-#define FRAME_IS_COOP(s) ((s) <= FRAME_COOP_STOCK && (s) > FRAME_COOP_STOCK - 28)
+#define FRAME_IS_COOP(s) ((s) <= FRAME_COOP_STOCK && (s) > FRAME_COOP_STOCK - 64)
+/* Simon (2026-12-16: "Yes, do them" - STANDARD and CHALLENGE as ordinary folders): the same entry plays one of the
+ * game's own games - kind 7 its STANDARD, 8 + n its challenge n (the port's comp_menu_challenge_<n>) - at a style
+ * (1 the game's own game; 2 CHARACTERS, 3 ENHANCED as co-op's own style step on STANDARD / a challenge sets them) */
+#define FRAME_GAME_KIND 7u
+#define FRAME_GAME_IS(kind) ((kind) >= FRAME_GAME_KIND && (kind) < FRAME_GAME_KIND + 9u)
 #define FRAME_SPECIAL(s) ((s) == FRAME_HOLD_STOCK || (s) == FRAME_FREE_STOCK || FRAME_IS_COOP(s))
 /* ... and modeselect.cfg `coop_own hidden`: co-op's own entries are left off the start menu (the practice menu's co-op
  * entries stand in for them); the games stay on, so those entries still play them */
 static int msel_coop_own_hidden;
+/* Simon (2026-12-16): modeselect.cfg `ours_pos <n>` - how many of the game's own entries come before our folders on the
+ * start menu (-1: after them all, as always) */
+static int msel_ours_pos = -1;
 /* Simon (2026-12-15: "COOP was implemented before Practice"): modeselect.cfg `practice off` - a card with the map's
  * co-op games and no Practice Mode: the practice entries stay off the start menu (msel_shows), the co-op games show */
 static int msel_practice_off;
@@ -19265,15 +19273,68 @@ static void own_menu_arrange(unsigned long sp, unsigned *list, unsigned *count, 
 static unsigned team_menu_kinds(unsigned *);
 static unsigned sty_grid_count(unsigned);
 static int sty_grid_style(unsigned, unsigned);
+static int sty_wanted(void);
+/* Simon (2026-12-16): the game-mode index and the flag of the game's challenge n (the port's comp_menu_challenge_<n> /
+ * challenge_flag_<n>; 0 none) */
+static long frame_challenge_index(unsigned n)
+{
+    char key[32];
+    pm_snprintf(key, sizeof key, "comp_menu_challenge_%u", n);
+    return n < 8u ? pm_port_value(key, 0) : 0;
+}
+static long frame_challenge_flag(unsigned n)
+{
+    char key[32];
+    pm_snprintf(key, sizeof key, "challenge_flag_%u", n);
+    return n < 8u ? pm_port_value(key, 0) : 0;
+}
 static int frame_coop_offered(int stock)
 {
     unsigned kinds[8], n, i, kind = (unsigned)(FRAME_COOP_STOCK - stock) / 4u, style = (unsigned)(FRAME_COOP_STOCK - stock) % 4u;
     int team = kind == 3u || kind == 4u || kind == 5u;
+    if (FRAME_GAME_IS(kind)) {                    /* Simon (2026-12-16): the game's STANDARD or a challenge of its own */
+        unsigned own = kind == FRAME_GAME_KIND ? 7u : 8u;   /* STY_STANDARD, STY_CHALLENGE */
+        if (kind > FRAME_GAME_KIND && frame_challenge_index(kind - FRAME_GAME_KIND - 1u) <= 0) return 0;
+        if (style <= 1u) return 1;                /* the game's own game: always */
+        return sty_wanted() && sty_grid_style(own, style) == (int)style;   /* a style co-op's own step offers now */
+    }
     n = team_menu_kinds(kinds);
     for (i = 0; i < n; i++)
         if (kinds[i] == kind || kind == 2u || (team && kinds[i] == 9u)) break;   /* 9: TEAM_TEAMS, TEAMS' one entry */
     if (i >= n || !sty_grid_count(kind)) return 0;
     return !style || sty_grid_style(kind, style) == (int)style;
+}
+
+/* Simon (2026-12-16): an entry that plays one of the game's challenges sets the game's own pick for it while it shows -
+ * the challenge's game-mode index and its flag, as the game's own entry does when its cursor comes - so Start begins
+ * that challenge; another of ours puts the flag back off (the menu slot's own flag is the frame's, above) */
+static long frame_game_flag_set;                 /* the challenge flag ours set (0 none) */
+static void frame_game_pick(unsigned *gpm, long slot_flag)
+{
+    unsigned kind = frame_shows_coop ? (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) / 4u : 0u;
+    long idx, fl;
+    if (!FRAME_GAME_IS(kind) || kind == FRAME_GAME_KIND) {
+        if (frame_game_flag_set > 0 && frame_game_flag_set != slot_flag) game_flag_clear((unsigned)frame_game_flag_set);
+        frame_game_flag_set = 0;
+        return;
+    }
+    idx = frame_challenge_index(kind - FRAME_GAME_KIND - 1u);
+    fl = frame_challenge_flag(kind - FRAME_GAME_KIND - 1u);
+    if (idx <= 0) return;
+    if (gpm) *gpm = (unsigned)idx;
+    if (frame_game_flag_set > 0 && frame_game_flag_set != fl) game_flag_clear((unsigned)frame_game_flag_set);
+    if (fl > 0) game_flag_set((unsigned)fl);
+    frame_game_flag_set = fl;
+}
+static void frame_game_unpick(unsigned landed)
+{
+    if (frame_game_flag_set > 0) {
+        unsigned n;
+        for (n = 0; n < 8u; n++)                  /* onto the game's own challenge with that flag: the game's again */
+            if (frame_challenge_flag(n) == frame_game_flag_set && frame_challenge_index(n) == (long)landed) break;
+        if (n == 8u) game_flag_clear((unsigned)frame_game_flag_set);
+    }
+    frame_game_flag_set = 0;
 }
 
 static void challenge_menu_frame(pm_reg *r)
@@ -19355,6 +19416,18 @@ static void challenge_menu_frame(pm_reg *r)
         cnt = ours_at + 1;
         *count = cnt - clast;
         if (last_at > 0) *(unsigned *)(sp + last_at) = ours_at;     /* the loop's copy of the last index (Pokemon) */
+        /* Simon (2026-12-16): modeselect.cfg `ours_pos <n>` - the owner put our folders after n of the game's own
+         * entries (e.g. a STANDARD folder of ours first): our entry moves up to there, the game's after it move down.
+         * Not on a copy of the list (PAD-1572) or with co-op's own entries on this menu (their places are counted) */
+        if (msel_ours_pos >= 0 && (unsigned)msel_ours_pos < ours_at && !copy
+            && !(team_frame_sp == (unsigned long)sp && team_frame_n)) {
+            unsigned j, pos = (unsigned)msel_ours_pos;
+            for (j = ours_at; j > pos; j--) list[j] = list[j - 1];
+            list[pos] = entry;
+            ours_at = pos;
+            frame_own(list, ours_at);
+            say("challenge menu: MODE CHALLENGE moved up to entry %u, as the owner placed it", ours_at + 1);
+        }
         if (n != said_n)
             say("challenge menu: MODE CHALLENGE appended (entry %u of %u, the game-mode index %u) - its flippers step "
                 "through %d mode(s)%s", ours_at + 1, cnt, entry, n, mt < n ? " (some in folders)" : "");
@@ -19499,6 +19572,7 @@ static void challenge_menu_frame(pm_reg *r)
          * menu's pick makes it the mode's one-ball challenge game (`value challenge_menu_sets_on`) */
         if (gpm) *gpm = (unsigned)pm_port_value("challenge_mode_plain", 1);
         if (flag > 0) game_flag_clear((unsigned)flag);
+        frame_game_pick(gpm, flag);                          /* Simon (2026-12-16): one of the game's challenges */
     } else {
         if (frame_on) {
             if (msg > 0) pm_message_restore((unsigned)msg);      /* the game's own words again */
@@ -19509,6 +19583,7 @@ static void challenge_menu_frame(pm_reg *r)
             frame_pick = 0;
             if (frame_path[0]) say("challenge menu: the cursor left MODE CHALLENGE - its folder %s shut", frame_path);
             frame_released = 0;                              /* Simon (2026-12-14): its own flippers again next time */
+            frame_game_unpick(cursor < cnt ? list[cursor] : 0u);   /* Simon (2026-12-16): our challenge's flag off */
             if (cursor < cnt && list[cursor] == entry) {     /* onto the game's own entry: its pick again */
                 if (gpm) *gpm = entry;
                 if (flag > 0) game_flag_set((unsigned)flag);
@@ -26041,6 +26116,23 @@ static void frame_coop_begin(void)
     unsigned long at = fcoop.ms;
     fcoop.ms = 0;
     if (!at || pm_ms() - (at & ~1ul) >= FRAME_COOP_START_MS) return;   /* the menu showed it as the game began */
+    if (FRAME_GAME_IS(kind)) {                    /* Simon (2026-12-16): the game's STANDARD or a challenge of its own */
+        unsigned own = kind == FRAME_GAME_KIND ? STY_STANDARD : STY_CHALLENGE;
+        if (style <= 1u || !sty_wanted()) {
+            say("co-op entry: Start on the practice menu's %s - the game's own game", own == STY_STANDARD ? "STANDARD"
+                : "challenge");
+            return;
+        }
+        tm.own = own;                             /* as co-op's own style step leaves it at a Start (sty_menu_own) */
+        tm.pending = 0;
+        tm.kind = 0;
+        tm.seen_ms = pm_ms();
+        smn.go_style = sty_grid_style(own, style);
+        smn.go_ms = pm_ms() | 1ul;
+        say("co-op entry: the game begins as the game's %s %s", own == STY_STANDARD ? "STANDARD" : "challenge",
+            STY_NAMES[smn.go_style - 1]);
+        return;
+    }
     say("co-op entry: Start on the practice menu's %s (%s)", team_kind_name(kind), style ? STY_NAMES[style - 1]
         : "style asked at ball 1");
     if (!team_menu_kinds(kinds) || !sty_grid_count(kind)) {
@@ -40769,7 +40861,7 @@ static void msel_coop(const char *p)
     if (*p != '|') return;
     p++;
     while (*p >= '0' && *p <= '9') style = style * 10u + (unsigned)(*p++ - '0');
-    if (kind < 1u || kind > 5u || style > 3u) return;
+    if (!((kind >= 1u && kind <= 5u) || FRAME_GAME_IS(kind)) || style > 3u) return;   /* Simon (2026-12-16): 7.. */
     for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
     if (k >= N_OWN_CHALLENGE) return;
     own_challenge[k].fn = msel_take;
@@ -40890,6 +40982,11 @@ static void msel_arm(void)
                 msel_coop(p + 9);
             } else if (str_starts(p, "coop_own hidden")) {  /* ... co-op's own entries off the start menu */
                 msel_coop_own_hidden = 1;
+            } else if (str_starts(p, "ours_pos ")) {        /* Simon (2026-12-16): our folders' place on the menu */
+                const char *q = p + 9;
+                int v = 0;
+                while (*q >= '0' && *q <= '9') v = v * 10 + (*q++ - '0');
+                if (q > p + 9 && v < 64) msel_ours_pos = v;
             } else if (str_starts(p, "own_order ")) {       /* Simon (2026-12-15): the game's own entries' order */
                 own_menu_list(p + 10, own_order, &own_order_n);
             } else if (str_starts(p, "own_hide ")) {        /* ... and the ones hidden */

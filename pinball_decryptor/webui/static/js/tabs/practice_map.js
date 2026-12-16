@@ -582,7 +582,7 @@ const PAD_FOLDERS = [
 function CoopPick({ n, scr, onPick }) {
   const stop = (e) => e.stopPropagation();
   return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
-    <select class="mm-val" value=${n.game || "coop"} title="The co-op or team game it plays."
+    <select class="mm-val" value=${n.game || "coop"} title="The game it plays: one of co-op's games, or the game's own Standard or one of its challenges."
       onChange=${(e) => onPick("game", e.currentTarget.value)}>
       ${(scr.coop_games || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
     </select>
@@ -621,13 +621,14 @@ function TimeChip({ times, onSave, tip, open, onOpened, canClear, dragOff }) {
 }
 
 const STYLE_SHORT = { step: "Step", back: "Step+BACK", list: "List" };
-function StyleChip({ value, top, m, onPick }) {
+function StyleChip({ value, top, m, onPick, game }) {
   const menu = (m.options || {}).style || "step";
   const noStep = (m.options || {}).hold === "none";     // no hold and no BACK step: no way back
   return html`<select class="mm-val pm-style-chip" value=${value} onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
       title=${top ? "How folders open, unless a folder has a style of its own."
         : "How this folder opens on the machine. Step: one entry at a time on the game's own screen. Step + BACK: the same, with a BACK step at the end. List: a list over the start menu."}
       onChange=${(e) => onPick(e.currentTarget.value)}>
+    ${game ? html`<option value="game" title="As the game shows it: no folder of PAD's.">As the game has it</option>` : null}
     ${top ? null : html`<option value="" title=${`The menu's style: ${STYLE_SHORT[menu]}`}>Menu</option>`}
     <option value="step" disabled=${noStep} title=${noStep ? "Step through needs a flipper hold to go back, and the hold is off." : ""}>Step</option>
     <option value="back">Step+BACK</option>
@@ -806,7 +807,8 @@ export function PracticeMap({ m }) {
   if (optsSeen.current !== m.options) { optsSeen.current = m.options; optsLive.current = m.options || {}; }
   const optsNow = () => optsLive.current || m.options || {};
   const OPT_KEYS = ["style", "top", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words", "coop_names",
-    "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide", "style_order", "shape_order"];
+    "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide", "style_order", "shape_order",
+    "ours_pos"];
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const optsSnap = () => Object.fromEntries(OPT_KEYS.filter((k) => optsNow()[k] !== undefined).map((k) => [k, clone(optsNow()[k])]));
   const stylesSnap = () => clone((m.screen || {}).styles_off || []);
@@ -822,6 +824,16 @@ export function PracticeMap({ m }) {
     setUnused(u);
     sent.current = JSON.stringify([next, u]);
     call("attractmenu.set_practice_tree", next, u);
+    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
+  };
+  // Simon (2026-12-16): the layout and the options changed together (one Undo takes both back)
+  const commitOpts = (next, moved, changes) => {
+    remember();
+    setTree(next);
+    sent.current = JSON.stringify([next, unused]);
+    call("attractmenu.set_practice_tree", next, unused);
+    optsLive.current = { ...optsNow(), ...changes };
+    call("attractmenu.set_practice_options", changes);
     if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
   };
   const back = (from, to) => {
@@ -1140,8 +1152,48 @@ export function PracticeMap({ m }) {
     const list = (scr.own_game || []).filter((x) => x !== name);
     const i = at ? list.indexOf(at) + (how === "after" ? 1 : 0) : list.length;
     list.splice(i < 0 ? list.length : i, 0, name);
-    setOpts({ own_order: list, own_hide: (optsNow().own_hide || []).filter((x) => x !== name),
-      ...(name === "CHALLENGE" ? { chal_hide: [] } : {}) });          // its challenges come back with it
+    const hide = (optsNow().own_hide || []).filter((x) => x !== name);
+    // Simon (2026-12-16): our folders keep their place beside the entry a folder of ours stands in for
+    const shownNow = new Set([...(scr.own_game || []), name]);
+    let k = 0;
+    const order = (scr.own_all || []).map((x) => (shownNow.has(x) ? list[k++] : x));   // a hidden one keeps its place
+    setOpts({ own_order: list, own_hide: hide, ...(name === "CHALLENGE" ? { chal_hide: [] } : {}),   // its challenges come back with it
+      ...(madeFrom.size ? { ours_pos: oursPosFor([...madeFrom], hide, order) } : {}) });
+  };
+  // Simon (2026-12-16: "Yes, do them"): STANDARD or CHALLENGE given a style becomes a folder of ours, made the way the
+  // machine offers it now (practice_menu.own_folders) - the game's entry hidden, our folders put where it stood among
+  // the game's own (ours_pos); "As the game has it" puts the game's entry back
+  // where our folders go: before the first of the game's entries a folder of ours stands in for, counted among the
+  // game's entries that stay shown (none stands in: after them all, as always)
+  const oursPosFor = (made, hide, order) => {
+    const all = order || scr.own_all || scr.own_game || [];
+    const first = all.findIndex((x) => made.includes(x));
+    if (first < 0) return null;
+    return all.slice(0, first).filter((x) => !hide.includes(x)).length;
+  };
+  const ownToFolder = (name, style) => {
+    const made = (scr.own_folders || {})[name];
+    if (!made) return;
+    const f = copy(made);
+    if (style) f.style = style;
+    f.name = fresh(f.name, tree);
+    const all = scr.own_all || scr.own_game || [];      // in the game's order among the folders made the same way
+    const lead = tree.findIndex((x) => !x.from || all.indexOf(x.from) > all.indexOf(name));
+    const next = copy(tree);
+    next.splice(lead < 0 ? next.length : lead, 0, f);
+    const hide = [...(optsNow().own_hide || []).filter((x) => x !== name), name];
+    commitOpts(next, f, { own_hide: hide, ours_pos: oursPosFor([...madeFrom, name], hide) });
+  };
+  // ... the game's entries hidden because a folder of ours stands in for them are not "Not used"
+  const madeFrom = new Set();
+  (function walk(list) { for (const x of list) { if (x.from) madeFrom.add(x.from); walk(x.items || []); } })(tree);
+  const offOwnOf = () => ((m.screen || {}).own_hidden || []).filter((x) => !madeFrom.has(x));
+  const folderToOwn = (n) => {
+    const strip = (list) => list.filter((x) => x !== n).map((x) => (x.items ? { ...x, items: strip(x.items) } : x));
+    const next = copy(strip(tree)), left = [];
+    (function walk(list) { for (const x of list) { if (x.from) left.push(x.from); walk(x.items || []); } })(next);
+    const hide = (optsNow().own_hide || []).filter((x) => x !== n.from);
+    commitOpts(next, null, { own_hide: hide, ours_pos: oursPosFor(left, hide) });
   };
   // Simon (2026-12-15: "expose ALL aspects of all menu items including challenge, standard"): each of the game's own
   // entries as a box the text lozenges go on - its help and phrases kept in the options' own_text
@@ -1318,7 +1370,7 @@ export function PracticeMap({ m }) {
   // Simon (2026-12-15: "the UI is just coloured in a really strange way. You start with grey at the top"): each of the
   // start menu's own entries has a colour of its own, as each PRACTICE folder has, and so has all that hangs from it
   const ownColourOf = (name) => PAGE_COLOURS[(folders.length + Math.max(0, own.indexOf(name))) % PAGE_COLOURS.length];
-  const ownNodes = ownObjs.map((o) => {
+  const ownNode = (o) => {
     const under = ownItem[o.name] ? lozOf(ownItem[o.name]).length * LOZ_H : 0;   // its text lozenges
     if (!o.items.length) { const q = { own: o.name, obj: o, y }; y += MAP.pageH + 10 + under; return q; }
     const top = y;
@@ -1327,8 +1379,12 @@ export function PracticeMap({ m }) {
     if (under && y < q.y + MAP.pageH + under + 6) y = q.y + MAP.pageH + under + 6;
     y += 10;
     return q;
-  });
-  if (own.length) y += MAP.groupGap;
+  };
+  // Simon (2026-12-16): our folders sit where the owner put them among the game's own entries (ours_pos: how many of
+  // them come first), as the machine lists them
+  const oursPos = scr.ours_pos === null || scr.ours_pos === undefined ? ownObjs.length : Math.min(scr.ours_pos, ownObjs.length);
+  const ownNodes = ownObjs.slice(0, oursPos).map(ownNode);
+  if (ownNodes.length) y += MAP.groupGap;
   const pracTop = y;
   const putList = (list, parent, colour) => {
     for (const n of list) {
@@ -1351,12 +1407,17 @@ export function PracticeMap({ m }) {
   if (y === pracTop) y += MAP.row;
   // near the top of its part of the map (as Machine Settings on the Service menu map), whatever its folders hold
   const pracY = Math.min(pracTop + (y - pracTop - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2, pracTop + 140);
+  if (oursPos < ownObjs.length) {                        // the game's own entries after our folders
+    y = Math.max(y, pracY + MAP.pageH + 10) + MAP.groupGap;
+    ownNodes.push(...ownObjs.slice(oursPos).map(ownNode));
+  }
   const H = Math.max(y, 90);
   // each entry's box as wide as the longest name in the column needs (as on the Service menu map)
   const tW = widest([...tiles.map((t) => (t.gen ? t.gen.name : t.node.name)), ...roTiles.map((t) => t.node.name)], MAP.tW, TILE_CHROME);
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
-  const rootY = Math.max(0, ((ownNodes.length ? ownNodes[0].y : pracY) + pracY + MAP.pageH) / 2 - 40);   // between its entries
+  const rootTops = [pracY, ...ownNodes.map((q) => q.y)];
+  const rootY = Math.max(0, (Math.min(...rootTops) + Math.max(...rootTops) + MAP.pageH) / 2 - 40);   // between its entries
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
   const outOf = (parent) => (parent === "start" ? [MAP.rootW, rootY + 40]
     : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
@@ -1798,6 +1859,8 @@ export function PracticeMap({ m }) {
                   editing=${edit === "gown:" + q.own} onEdit=${(on) => setEdit(on ? "gown:" + q.own : null)}
                   onSave=${(v) => call("attractmenu.set_game_text", q.own, v)} />` : html`<span class="mm-name">${gtx(q.own)}</span>`}
               ${sub ? html`<span class="small muted pm-own-sub">${gtx(sub)}</span>` : null}
+              ${game && (scr.own_folders || {})[q.own] ? html`<${StyleChip} value="game" m=${m} game=${true}
+                onPick=${(v) => { if (v !== "game") ownToFolder(q.own, v); }} />` : null}
               ${q.obj.items.length ? html`<span class="small mm-count">${q.obj.items.length}</span>` : null}
               ${game ? html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); xOwn(q.own); }}
                 title="Move it to Not used. It stays off the start menu until you put it back.">×</button>` : null}
@@ -1835,7 +1898,8 @@ export function PracticeMap({ m }) {
               ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the folder, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
-              <${StyleChip} value=${n.style || ""} m=${m} onPick=${(v) => edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; })} />
+              <${StyleChip} value=${n.style || ""} m=${m} game=${!!n.from}
+                onPick=${(v) => (v === "game" ? folderToOwn(n) : edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; }))} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
                 title="Move it, and all it holds, to Not used. It stays off the card until you put it back.">×</button>
@@ -1923,7 +1987,7 @@ export function PracticeMap({ m }) {
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
               title="Drop anything here to leave it off the card. Drag it back onto the map to use it again.">
-            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + (scr.own_hidden || []).length + (scr.coop_entries || []).filter((e) => e.hidden).length + (scr.styles_off || []).length + ((scr.own_hidden || []).includes("CHALLENGE") ? 0 : (scr.chal_hide || []).length)}</span></div>
+            <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length + offOwnOf().length + (scr.coop_entries || []).filter((e) => e.hidden).length + (scr.styles_off || []).length + ((scr.own_hidden || []).includes("CHALLENGE") ? 0 : (scr.chal_hide || []).length)}</span></div>
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${u.kind === "folder" ? "A folder, with what is in it. Drag it onto the map to use it again."
                   : FILLED[u.kind] ? "A folder PAD fills. Drag it onto the map to use it again."
@@ -1943,7 +2007,7 @@ export function PracticeMap({ m }) {
                 title=${"A challenge left off the start menu. Drag it onto the map to show it again."}
                 ...${grab({ kind: "chalon", index: ix })}>
               <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${(scr.chal_names || {})[ix] || "CHALLENGE " + ix}</span></div>`)}
-            ${(scr.own_hidden || []).map((name) => html`<div key=${"go" + name} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+            ${offOwnOf().map((name) => html`<div key=${"go" + name} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${"One of the game's own entries, hidden. Drag it onto the map to show it again."}
                 ...${grab({ kind: "gownoff", name })}>
               <span class="mm-grip" aria-hidden="true">⠿</span><span class="mm-name">${gtx(name)}</span></div>`)}
