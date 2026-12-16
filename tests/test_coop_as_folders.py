@@ -88,11 +88,11 @@ def test_no_co_op_no_change(monkeypatch, tmp_path):
     assert P.options(str(tmp_path))["coop_own"] == "shown"
 
 
-def test_the_map_has_no_co_op_step_switch_and_offers_co_op_s_games_again():
+def test_the_map_has_no_co_op_step_switch_nor_a_co_op_set_button():
     pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
     assert "Co-op's own: shown" not in pm and "Co-op's own: hidden" not in pm
-    assert "+ Co-op's games" in pm
+    assert "+ Co-op's games" not in pm and "+ Co-op</div>" not in pm   # Simon (2026-12-16): entries pick what they play
 
 
 def test_the_operator_s_rows_still_rule_our_co_op_entries():

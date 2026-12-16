@@ -348,8 +348,9 @@ def test_the_runtime_starts_coop_from_a_coop_game():
 
 def test_the_page_has_coop_games():
     pm = _js("practice_map.js")
-    assert "function CoopPick" in pm and "pm-new-coop" in pm and "copyCoopToday" in pm
-    assert "+ Co-op's games" in pm   # the compact dock (Simon, 2026-12-15); co-op's games are folders, no switch
+    # Simon (2026-12-16): no co-op entry of its own - any entry picks what it plays on its box
+    assert "function PlaysPick" in pm and "setPlays" in pm and "Nothing yet" in pm
+    assert "pm-new-coop" not in pm and "copyCoopToday" not in pm and "+ Co-op's games" not in pm
 
 
 # Simon (2026-12-15: "COOP was implemented before Practice"): the map's co-op games go on with no Practice Mode, and a

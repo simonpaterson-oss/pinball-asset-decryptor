@@ -17,10 +17,10 @@ const FILLED = { flipper: true, modes: true };
 const OPENS = { folder: true, flipper: true, modes: true };   // Action opens these
 const KIND_TIP = {
   folder: "A folder. Action opens it on the machine.",
-  hold: "An entry that is not set up yet. It shows on the machine; Start on it begins a normal game.",
+  hold: "An entry. Pick what it plays on its box. Until then, Start on it begins a normal game.",
   flipper: "PAD fills this folder with the flipper practice lengths. You can move or rename it.",
   modes: "PAD fills this folder with the game's own modes. You can move or rename it.",
-  coop: "A co-op game. Start on it plays the game and style picked on this box.",
+  coop: "An entry that plays a game. Start on it plays the game and style picked on its box.",
 };
 
 const nameOf = (t, max) => String(t || "").replace(/[/|]/g, " ").split(/\s+/).filter(Boolean).join(" ").toUpperCase().slice(0, max);
@@ -579,18 +579,25 @@ const PAD_FOLDERS = [
 // style, picked on its box; PRACTICE's chip is the menu's style, which every folder without one of its own follows
 // Simon (2026-12-14): an entry's lengths - a clock chip on its box; click to type them, minutes with commas between
 // Simon (2026-12-15: "expose "coop play" fully for editing"): a co-op entry's game and style, picked on its box
-function CoopPick({ n, scr, onPick }) {
+// Simon (2026-12-16: "Should this again be just a series of settings to add and then organise in a folder"): one kind
+// of entry; what it plays is picked on its box - nothing yet, a co-op or team game, the game's own Standard or one of
+// its challenges - and the style shows once it plays a game
+function PlaysPick({ n, scr, coopOn, onPlays, onStyle }) {
   const stop = (e) => e.stopPropagation();
+  const games = scr.coop_games || [];
+  const tip = coopOn ? "What Start plays on this entry.\nNothing yet: a normal game.\nA game takes its timer off."
+    : "What Start plays on this entry. Games need co-op on for this card: switch it on in Play options > Co-op & Teams.";
   return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
-    <select class="mm-val" value=${n.game || "coop"} title="The game it plays: one of co-op's games, or the game's own Standard or one of its challenges."
-      onChange=${(e) => onPick("game", e.currentTarget.value)}>
-      ${(scr.coop_games || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
+    <select class="mm-val" value=${n.kind === "coop" ? n.game || "coop" : ""} title=${tip}
+      onChange=${(e) => onPlays(e.currentTarget.value)}>
+      <option value="">Nothing yet</option>
+      ${games.map(([k, label]) => html`<option key=${k} value=${k} disabled=${!coopOn && n.game !== k}>${label}</option>`)}
     </select>
-    <select class="mm-val" value=${n.coop_style || "ask"}
+    ${n.kind === "coop" ? html`<select class="mm-val" value=${n.coop_style || "ask"}
       title=${"The style it plays at.\nAsk at ball 1: co-op asks the player.\nIf the operator has switched that style off, the game uses one that is allowed."}
-      onChange=${(e) => onPick("coop_style", e.currentTarget.value)}>
+      onChange=${(e) => onStyle(e.currentTarget.value)}>
       ${(scr.coop_styles || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
-    </select></span>`;
+    </select>` : null}</span>`;
 }
 
 // Simon (2026-12-15: "on the right dock a timer setting and allow that to be dragged onto a valid item as a choice and
@@ -1666,19 +1673,13 @@ export function PracticeMap({ m }) {
     onEdit=${(on) => setEdit(on ? n : null)} onSave=${(v) => rename(n, v)} />${pre}`;
 
   const hold = (m.options || {}).hold || "both";
-  // Simon (2026-12-15: "please check that we can duplicate its current functions and then edit them as needed"): co-op's
-  // start menu entries as this card has them today, copied onto the map as folders and co-op games
   const coopOn = (scr.coop_entries || []).length > 0;
-  const copyCoopToday = () => {
-    const next = copy(tree);
-    let first = null;
-    for (const f of copy(scr.coop_today || [])) {
-      f.name = fresh(f.name, next);
-      next.push(f);
-      first = first || f;
-    }
-    if (first) commit(next, first);
-  };
+  // Simon (2026-12-16): what an entry plays, picked on its box (an entry that plays a game has no timer)
+  const setPlays = (n, v) => edit2(n, (_t, x) => {
+    if (v) { x.kind = "coop"; x.game = v; x.coop_style = x.coop_style || "ask"; delete x.times; }
+    else { x.kind = "hold"; delete x.game; delete x.coop_style; }
+    return null;
+  });
   // the lozenges under a box: alternative text (orange ⟳, each phrase with its seconds) and help text (blue ?);
   // click one to edit it, × takes it off
   const lozEls = (x, left, top, w) => lozOf(x).map((what, k) => {
@@ -1937,7 +1938,8 @@ export function PracticeMap({ m }) {
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
-              ${n.kind === "coop" ? html`<${CoopPick} n=${n} scr=${scr} onPick=${(k, v) => edit2(n, (_t, x) => { x[k] = v; return null; })} />` : null}
+              ${n.kind === "coop" || n.kind === "hold" ? html`<${PlaysPick} n=${n} scr=${scr} coopOn=${coopOn} onPlays=${(v) => setPlays(n, v)}
+                onStyle=${(v) => edit2(n, (_t, x) => { x.coop_style = v; return null; })} />` : null}
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
@@ -1960,11 +1962,8 @@ export function PracticeMap({ m }) {
                   title="A new folder. Drop it on a folder's middle to put it inside, on its top or bottom edge to put it above or below."
                   ...${grab({ kind: "new", what: "folder" })}><${FolderIcon} /> Folder</div>
               <div class=${cx("mm-node mm-new pm-new-entry pm-chipnew", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
-                  title="A new entry. Drop it on a folder. It shows on the machine but is not set up yet."
+                  title="A new entry. Drop it on a folder, then pick what it plays on its box: a co-op or team game, the game's own Standard or a challenge."
                   ...${grab({ kind: "new", what: "hold" })}>+ Entry</div>
-              <div class=${cx("mm-node mm-new pm-new-coop pm-chipnew", drag && drag.kind === "new" && drag.what === "coop" && "dragging")} draggable=${coopOn}
-                  title=${coopOn ? "A co-op game. Drop it on a folder, then pick its game and style on its box." : "Co-op is off for this card. Switch it on in Play options > Co-op & Teams."}
-                  ...${coopOn ? grab({ kind: "new", what: "coop" }) : {}}>+ Co-op</div>
               <div class=${cx("mm-node mm-new pm-new-timer pm-chipnew", drag && drag.kind === "timer" && "dragging")} draggable=${true}
                   title="A timer. Drop it on an entry or a game mode: the player picks a length and gets a ball save for it. On a folder it asks to time everything in it."
                   ...${grab({ kind: "timer" })}>⏱ Timer</div>
@@ -1981,9 +1980,6 @@ export function PracticeMap({ m }) {
                   title=${`${f.tip} It is not on the map, so PAD puts it at the end of the top folder. Drag it where you want it.`}
                   ...${grab({ kind: "pad", what: f.kind })}><${FolderIcon} /> ${f.name}</div>`)}
             </div>
-            ${coopOn ? html`<div class="pm-coop-row">
-              <${Button} size="sm" disabled=${!(scr.coop_today || []).length} onClick=${copyCoopToday}
-                title="Adds a fresh set of folders with co-op's games in them. Change anything in them afterwards.">+ Co-op's games<//></div>` : null}
           </div>
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
               title="Drop anything here to leave it off the card. Drag it back onto the map to use it again.">
