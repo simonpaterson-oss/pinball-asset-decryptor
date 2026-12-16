@@ -16,8 +16,8 @@ from .base import TabService, rpc
 
 class AttractMenuTab(TabService):
     ns = "attractmenu"
-    key = "Attract Menu"
-    label = "Attract menu"
+    key = "Start Menu"                                  # Simon (2026-12-16): "we rename ours to Start Menu"
+    label = "Start menu"
     group = "Make"
     icon = "list"
 
@@ -236,9 +236,9 @@ class AttractMenuTab(TabService):
         project = self._project()
         if not project:
             return False
-        path = self.window.ask_save("attractmenu_layout", "Save the attract menu layout",
-                                    initialfile="Attract menu layout.json", defaultextension=".json",
-                                    filetypes=[("Attract menu layout", "*.json"), ("All files", "*.*")])
+        path = self.window.ask_save("attractmenu_layout", "Save the start menu layout",
+                                    initialfile="Start menu layout.json", defaultextension=".json",
+                                    filetypes=[("Start menu layout", "*.json"), ("All files", "*.*")])
         if not path:
             return False
         tree = PMn.load(project)
@@ -265,8 +265,8 @@ class AttractMenuTab(TabService):
         project = self._project()
         if not project:
             return False
-        path = self.window.ask_open("attractmenu_layout", "Load an attract menu layout",
-                                    filetypes=[("Attract menu layout", "*.json"), ("All files", "*.*")])
+        path = self.window.ask_open("attractmenu_layout", "Load a start menu layout",
+                                    filetypes=[("Start menu layout", "*.json"), ("All files", "*.*")])
         if not path:
             return False
         try:
@@ -276,7 +276,7 @@ class AttractMenuTab(TabService):
             self.toast("Could not read the layout: %s" % e, "error")
             return False
         if not isinstance(st, dict) or st.get("kind") != self.LAYOUT_FILE_KIND or not isinstance(st.get("tree"), list):
-            self.toast("That file is not an attract menu layout.", "error")
+            self.toast("That file is not a start menu layout.", "error")
             return False
         try:
             PMn.save(project, st["tree"], st.get("unused") if isinstance(st.get("unused"), list) else [])

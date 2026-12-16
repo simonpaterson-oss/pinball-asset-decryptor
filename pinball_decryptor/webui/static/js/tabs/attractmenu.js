@@ -38,7 +38,7 @@ export default function AttractMenuTab() {
   const a = useNs("attractmenu");
   const m = a.practice || {};
   return html`<div class="page po-page">
-    <${PageHead} title="Attract menu" sub="The menu both flipper buttons open in attract: how long it waits, and the folders under PRACTICE." />
+    <${PageHead} title="Start menu" sub="The menu both flipper buttons open in attract: everything on it, and how long it waits." />
     ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div class="am-body">
       <${Countdown} m=${a.startmenu || {}} />
       ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}

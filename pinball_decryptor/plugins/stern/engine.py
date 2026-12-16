@@ -14585,7 +14585,7 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                                    own_words=_PMn.own_words_now(project))   # Simon (2026-12-15): own entries' lines
                 menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
                 if no_practice:
-                    menu.log("Start menu: the Attract menu map's co-op games and the game's own entries as arranged "
+                    menu.log("Start menu: the Start menu map's co-op games and the game's own entries as arranged "
                              "there are on the start menu. Practice Mode is not ticked, so no practice entries are.",
                              "info")
         f.write(cfg)

@@ -1775,11 +1775,12 @@ HELP_CONTENT = {
             "declares are shown too, and are changed in its code.",
         ]),
     ],
-    # Simon (2026-12-14): the menu both flipper buttons open in attract
-    "Attract Menu": [
+    # Simon (2026-12-14): the menu both flipper buttons open in attract (2026-12-16: renamed Start Menu)
+    "Start Menu": [
         ("What it's for", [
             "The menu the player opens by pressing both flipper buttons in attract, where they pick the kind of game "
-            "to play. This tab sets how long it waits before it closes, and the folders under **PRACTICE**.",
+            "to play. Lay out everything on it here: the game's own entries, co-op's games and your own folders, and "
+            "set how long it waits before it closes.",
         ]),
         ("Countdown", [
             "The menu closes on its own after a few seconds (10 on Godzilla). Pick from 10 to 60 seconds. The count "
