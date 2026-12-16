@@ -34,6 +34,30 @@ function Countdown({ m }) {
   <//>`;
 }
 
+// Simon (2026-12-16: "The new work we are doing should read from anything existing in the attract area"): what the
+// Attract, Audio and Modes tabs set that touches this menu, each with a button to its tab
+function Linked({ l }) {
+  const go = (tab) => html`<${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", tab)}>${{ attract: "Attract tab", audio: "Audio tab", modes: "Modes tab" }[tab]}<//>`;
+  const rows = [];
+  if (l.code) {
+    const one = l.code.items === 1;
+    rows.push([`Flipper code: ${l.code.words}. It plays ${one ? "a clip" : `${l.code.items} clips`} in attract. `
+      + `While ${one ? "it plays" : "they play"}, the flipper buttons belong to ${one ? "it" : "them"}, so this menu only opens once ${one ? "it ends" : "they end"}. `
+      + `The Action button ends ${one ? "it" : "them"} early. Presses on this menu never count towards the code.`, "attract"]);
+  }
+  if (l.sounds) rows.push([`Attract flipper sounds: ${l.sounds}. They stay quiet while this menu is up.`, "audio"]);
+  if ((l.challenges || []).length) rows.push([`Your own challenges: ${l.challenges.map((c) => c.folder ? `${c.name} (in ${c.folder})` : c.name).join(", ")}. `
+    + "The machine adds them to this menu. They are not drawn on the map yet. "
+    + (l.champions ? "Their champions are shown in attract." : "Their champions are not shown in attract."), "modes"]);
+  if (l.replaced) rows.push(["The game's own attract is replaced, as for a whole new game. This menu still offers the game's own entries: hide or rename them here if they no longer fit.", "attract"]);
+  else if (l.hidden) rows.push([`${l.hidden} of the game's own attract screen${l.hidden === 1 ? " is" : "s are"} hidden. This menu is not affected.`, "attract"]);
+  return html`<${Card} cls="po-opt" title="Set on other tabs">
+    ${rows.length ? rows.map(([t, tab], k) => html`<div key=${k} class="row" style="gap:12px;align-items:center;justify-content:space-between;margin:4px 0">
+        <span class="small">${t}</span>${go(tab)}</div>`)
+      : html`<span class="small muted">Nothing on the Attract, Audio or Modes tabs affects this menu.</span>`}
+  <//>`;
+}
+
 export default function AttractMenuTab() {
   const a = useNs("attractmenu");
   const m = a.practice || {};
@@ -41,6 +65,7 @@ export default function AttractMenuTab() {
     <${PageHead} title="Start menu" sub="The menu both flipper buttons open in attract: everything on it, and how long it waits." />
     ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div class="am-body">
       <${Countdown} m=${a.startmenu || {}} />
+      <${Linked} l=${a.links || {}} />
       ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}
       ${!m.practice ? html`<${Note} kind="warn">Practice Mode is not ticked on the Service menu tab, so the practice entries are left off the card. Co-op games on the map still go on.
         <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}

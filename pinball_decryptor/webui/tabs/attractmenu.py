@@ -43,7 +43,60 @@ class AttractMenuTab(TabService):
             self.set(project="", practice={}, startmenu={}, game_text={})
             return
         self.set(project=project, practice=po._practice(project), startmenu=po._start_menu(project),
-                 game_text=self._game_text(project))
+                 game_text=self._game_text(project), links=self._links(project))
+
+    # ---- Simon (2026-12-16: "The new work we are doing should read from anything existing in the attract area"): what
+    # other tabs set that touches this menu - the Attract tab's flipper code and its clips (PAD-1746), its hidden
+    # screens / Replace (PAD-1407) and the modes' challenge champions (PAD-660), the Audio tab's attract flipper sounds
+    # (PAD-641) and the Modes tab's modes that are challenges of their own on this menu (PAD-615, folders PAD-1715)
+    def _links(self, project):
+        out = {"code": None, "sounds": 0, "hidden": 0, "replaced": False, "champions": True, "challenges": []}
+        try:
+            from ...plugins.stern import attract_items as AI
+            rec = AI.load(project)
+            if rec.code and rec.code_items:
+                out["code"] = {"words": AI.code_words(rec.code), "items": len(rec.code_items)}
+            out["hidden"] = len(rec.hidden)
+            out["champions"] = bool(rec.champions)
+            at = self.window.service("attract")
+            if at is not None and out["hidden"]:
+                out["replaced"] = bool(at.get("replaced"))
+        except Exception:                                   # noqa: BLE001 - unreadable: nothing told
+            pass
+        try:
+            from ...plugins.stern import sound_modes as SMo
+            out["sounds"] = len(SMo.load(project).attract or [])
+        except Exception:                                   # noqa: BLE001
+            pass
+        out["challenges"] = self._own_challenges(project)
+        return out
+
+    def _own_challenges(self, project):
+        """``[{name, folder}]`` - the project's modes that add a challenge of their own to this menu (the folder a blocks
+        mode names, "" at the top)."""
+        out = []
+        ms = self.window.service("modes")
+        if ms is None:
+            return out
+        try:
+            from ...plugins.stern import block_modes as BM
+            for _slug, spec in sorted((getattr(ms, "_found", None) or {}).items()):
+                if ms._is_own_challenge(spec):
+                    out.append({"name": spec.name.strip().upper(), "folder": ""})
+            for slug, name in ms._blocks_modes():
+                try:
+                    program = BM.load(project, slug)
+                except (OSError, ValueError):
+                    continue
+                for sc in program.get("scripts") or []:
+                    hat = sc.get("hat") or {}
+                    if hat.get("kind") == "challenge" and hat.get("challenge") == BM.CHALLENGE_NEW:
+                        out.append({"name": str(program.get("name") or name).strip().upper(),
+                                    "folder": BM.challenge_folder(hat).upper()})
+                        break
+        except Exception:                                   # noqa: BLE001 - the Modes tab not ready: none told
+            return out
+        return out
 
     def _after(self, ok):
         self.publish()
