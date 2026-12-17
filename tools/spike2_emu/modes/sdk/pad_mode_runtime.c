@@ -18418,12 +18418,23 @@ static int msel_ours_pos = -1;
  * COMPETITION, CHALLENGE, every one before co-op's) come off it and our slot is its only entry; the practice menu's
  * entries play the game's games (kinds 7.., FRAME_COMP_KIND). The top level is a level like any folder (its style
  * `fstyle |<style>`, the List included), and BACK at the top - both flippers held, or the BACK step or row - leaves the
- * start menu as its countdown running out does (the port's challenge_menu_frame_leave bit). Not on a copy of the list
- * (PAD-1572) */
+ * start menu as its countdown running out does (the port's start_menu_secs_at: its seconds run out). Not on a copy of
+ * the list (PAD-1572) */
 static int msel_takeover;
 /* ... and `compflag <id>`: the game's FG_PLAYER_COMPETITION_MODE_ACTIVE (comp.cfg's flag, read off the card's flag
  * names), set while an entry that plays COMPETITION shows (0: the game-mode index alone, which the game's start applies) */
 static unsigned msel_comp_flag;
+/* Simon (2026-12-17: "This entire system should have an off facility. On by default"; "make it very clear that this will
+ * allow the operator to completely turn off all custom code Start menus and restore standard Stern ones"):
+ * startmenu.cfg `menus off` - the custom start menus switched off for the card - and `menus_row <value word>`, CUSTOM
+ * START MENUS' row (0 Off). Off, nothing of PAD's or co-op's goes on the start menu: the game's own, as Stern made it
+ * (read by smc_load, below) */
+static int smc_menus_card_off;
+static pm_addr smc_menus_row;
+static int custom_menus_off(void)
+{
+    return smc_menus_card_off || (smc_menus_row && *(volatile const unsigned *)(unsigned long)smc_menus_row == 0u);
+}
 /* Simon (2026-12-15: "COOP was implemented before Practice"): modeselect.cfg `practice off` - a card with the map's
  * co-op games and no Practice Mode: the practice entries stay off the start menu (msel_shows), the co-op games show */
 static int msel_practice_off;
@@ -19400,6 +19411,12 @@ static void challenge_menu_frame(pm_reg *r)
     const char *name;
     unsigned cursor, eat, at;
     if (creg > FULL_REG_LAST || breg > FULL_REG_LAST || !challenge_frame_list(r, &list, &count, &copy)) return;
+    /* Simon (2026-12-17): the custom start menus off - the game's own menu, as Stern made it, untouched */
+    if (custom_menus_off()) {
+        static int off_said;
+        if (!off_said++) say("start menu: the custom start menus are off - the game's own start menu, as Stern made it");
+        return;
+    }
     for (k = 0; k < N_OWN_CHALLENGE; k++)
         if (own_challenge[k].fn && (!own_challenge[k].stock || msel_shows()   /* PAD-2004: Off hides them */
                                     || FRAME_IS_COOP(own_challenge[k].stock))   /* Simon (2026-12-15): not co-op's */
@@ -19596,7 +19613,7 @@ static void challenge_menu_frame(pm_reg *r)
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
         frame_folder_word = back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
-                            : item < 0 ? fcaption_of(name) : 0;
+                            : item < 0 || msel_takeover ? fcaption_of(name) : 0;   /* 2026-12-17: an entry at the top */
         if (!back_row)
             frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
         frame_folder_word = 0;
@@ -19665,7 +19682,8 @@ static void challenge_menu_frame(pm_reg *r)
                            : flist_help_of(own_challenge[own[top[frame_sub]]].folder, own_challenge[own[top[frame_sub]]].name);
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
-        frame_folder_word = frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]]) : 0;
+        frame_folder_word = frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]])
+                          : frame_moving && msel_takeover ? fcaption_of(own_challenge[own[top[frame_sub]]].name) : 0;
         if (frame_moving)
             frame_caption(cmsg, top[frame_sub] < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - top[frame_sub]]].stock)
                                                     : own_challenge[own[top[frame_sub]]].stock, 0, 1);
@@ -23746,6 +23764,7 @@ static unsigned team_menu_kinds_shown(unsigned *kinds)
 {
     unsigned n = team_menu_kinds(kinds), i, j = 0;
     if (msel_coop_own_hidden) return 0;                       /* Simon (2026-12-15): the practice menu's stand in */
+    if (custom_menus_off()) return 0;                         /* Simon (2026-12-17): the game's own menu alone */
     for (i = 0; i < n; i++)
         if (kinds[i] == 2u || sty_grid_count(kinds[i] == TEAM_TEAMS ? 4u : kinds[i]) > 0u) kinds[j++] = kinds[i];
     return j;
@@ -25103,6 +25122,7 @@ static void coop_turn_show(void);
  * style), no coop.cfg `teams` card */
 static int sty_wanted(void)
 {
+    if (custom_menus_off()) return 0;                         /* Simon (2026-12-17): the game's own start menu alone */
     return coop.on && !coop_row_styles() && !coop.teams_always && coop_pick_on && coop_ch_n > 0
            && coop.rowsty != 1u;                              /* PR #53 review: the service menu alone picks it */
 }
@@ -25491,7 +25511,9 @@ static int sty_menu_rest_words(unsigned kind, int taken, int phase, char *out, u
  * startmenu.cfg (/usr/local/padmode on a card, /games/pad/padmode on Spike 3, /dump in the rig; start_menu.cfg_text):
  *   count <seconds>          10-60 (none: the game's own 10)
  *   count_row <value word>   MENU COUNTDOWN's row: the seconds (wins over `count`)
- *   only                     the card has no modes: the runtime arms this and nothing else */
+ *   only                     the card has no modes: the runtime arms this and nothing else
+ *   menus off                Simon (2026-12-17): the custom start menus off - the game's own start menu (custom_menus_off)
+ *   menus_row <value word>   ... CUSTOM START MENUS' row: 0 Off, 1 On */
 #if PM_A64
 static const char *const SMC_CFGS[] = { "/games/pad/padmode/startmenu.cfg", "/dump/startmenu.cfg" };
 #else
@@ -25533,9 +25555,16 @@ static void smc_load(void)
                 if (!ok) smc.count = 0;
             } else if (str_eq(s, "only")) {
                 smc.only = 1;
+            } else if (str_eq(s, "menus off")) {             /* Simon (2026-12-17): the custom start menus off */
+                smc_menus_card_off = 1;
+            } else if (str_starts(s, "menus_row ")) {        /* ... and CUSTOM START MENUS' row */
+                p = s + 10;
+                smc_menus_row = (pm_addr)number(&p, &ok);
+                smc_menus_row = ok && smc_menus_row ? setting_addr(smc_menus_row) : 0;
             }
         }
     if (smc.count_row && !maps_has(smc.count_row, 4, MAP_R)) smc.count_row = 0;
+    if (smc_menus_row && !maps_has(smc_menus_row, 4, MAP_R)) smc_menus_row = 0;
 }
 
 /* the countdown's seconds from a row's value or the card's `count` (0: the game's own), 10-60 (tests lift it verbatim) */
@@ -25583,6 +25612,8 @@ static int smc_cfg_only(void) { return smc.read && smc.only; }
 static void smc_arm(void)
 {
     smc_load();
+    if (smc_menus_card_off) say("start menu: the custom start menus are switched off for this card");
+    else if (smc_menus_row) say("start menu: CUSTOM START MENUS is %s now", custom_menus_off() ? "Off" : "On");
     if (!smc.count && !smc.count_row) return;
 #if !PM_A64
     if (fn("start_menu_open") && site("start_menu_count") && site("start_menu_count")->ok
@@ -31560,8 +31591,13 @@ static char comp_name_on[40] = "UNTIL POWERED OFF", comp_name_off[40] = "ENDS PR
  * (0 Off: no entry on the start menu, and a prolonged run ends at the next game's start); 0: no row, always offered */
 static pm_addr comp_row;
 
+/* Simon (2026-12-17): the custom start menus off (custom_menus_off's two words, named again here - a tentative
+ * definition of the same words - so this block stands on its own) - no PROLONGED entry either */
+static int smc_menus_card_off;
+static pm_addr smc_menus_row;
 static int comp_row_off(void)
 {
+    if (smc_menus_card_off || (smc_menus_row && *(volatile const unsigned *)(unsigned long)smc_menus_row == 0u)) return 1;
     return comp_row && *(volatile const unsigned *)(unsigned long)comp_row == 0u;
 }
 

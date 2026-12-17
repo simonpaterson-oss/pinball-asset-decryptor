@@ -30,18 +30,18 @@ def _sidecar(project):
 
 def test_coop_shows_as_folders_with_no_layout_kept_yet(coop):
     tree = P.shown_tree(coop)
-    assert [n["name"] for n in tree[:2]] == ["CO-OP PLAY", "TEAM PLAY"]
-    assert all(n["kind"] == "folder" for n in tree[:2])                      # ordinary folders, nothing special
-    assert P.options(coop)["coop_own"] == "off"                              # co-op's own entries not drawn twice
-    assert P.load(coop) is None                                              # nothing kept: the card is as it was
+    # Simon (2026-12-17): PAD draws the whole start menu - the game's STANDARD first, then co-op's games, as they showed
+    assert [n["name"] for n in tree[:3]] == ["NORMAL PLAY", "CO-OP PLAY", "TEAM PLAY"]
+    assert all(n["kind"] == "folder" for n in tree[1:3])                     # ordinary folders, nothing special
+    assert not P.takeover_saved(coop)                                        # nothing kept yet
 
 
 def test_the_first_save_keeps_them_and_switches_co_ops_own_off(coop):
     P.save(coop, P.clean(P.PLAIN))                                           # e.g. a layout button
     raw = _sidecar(coop)
-    assert raw["coop_own"] == "off" and P.has_coop_games(raw["tree"])
-    assert [n["name"] for n in raw["tree"][:2]] == ["CO-OP PLAY", "TEAM PLAY"]
-    P.save(coop, raw["tree"])                                                # never twice
+    assert raw["coop_added"] and P.has_coop_games(raw["tree"])
+    assert [n["name"] for n in raw["tree"][1:3]] == ["CO-OP PLAY", "TEAM PLAY"]
+    P.save(coop, raw["tree"], from_map=True)                                 # never twice
     assert [n["name"] for n in _sidecar(coop)["tree"]].count("CO-OP PLAY") == 1
 
 
@@ -50,16 +50,16 @@ def test_the_map_s_own_tree_is_kept_as_it_is(coop):
     without = [n for n in shown if n["name"] != "TEAM PLAY"]                 # the owner took TEAM PLAY off
     P.save(coop, without, from_map=True)
     raw = _sidecar(coop)
-    assert "TEAM PLAY" not in [n["name"] for n in raw["tree"]] and raw["coop_own"] == "off"
+    assert "TEAM PLAY" not in [n["name"] for n in raw["tree"]] and raw["coop_added"]
     assert [n["name"] for n in P.load(coop)].count("TEAM PLAY") == 0         # does not come back
 
 
 def test_a_folder_of_co_op_takes_a_style_and_goes_on_the_card(coop):
     tree = P.shown_tree(coop)
-    tree[0]["style"] = "list"                                                # Simon's picture: no drop-down before
+    tree[1]["style"] = "list"                                                # Simon's picture: no drop-down before (CO-OP PLAY)
     P.save(coop, tree, from_map=True)
     out = P.arrange("", P.load(coop), opts=P.options(coop)).splitlines()
-    assert "coop_own hidden" in out
+    assert "takeover" in out                         # Simon (2026-12-17): co-op's own entries off with the rest
     assert any(ln.startswith("coopgame CO-OP PLAY|CO-OP NORMAL|1|1") for ln in out)
     assert any(ln.startswith("fstyle CO-OP PLAY|list") or "CO-OP PLAY" in ln and "list" in ln for ln in out
                if not ln.startswith("coopgame"))
@@ -79,13 +79,12 @@ def test_the_owner_s_words_and_order_carry_over(coop):
 def test_a_layout_with_co_op_games_already_is_left_alone(coop):
     mine = P.clean([{"name": "MINE", "kind": "folder", "items": [{"name": "C", "kind": "coop", "game": "coop"}]}])
     P.save(coop, mine)
-    assert [n["name"] for n in _sidecar(coop)["tree"]] == ["MINE"]
+    assert [n["name"] for n in _sidecar(coop)["tree"]] == ["NORMAL PLAY", "MINE"]   # no co-op folders added
 
 
 def test_no_co_op_no_change(monkeypatch, tmp_path):
     monkeypatch.setattr(CP, "load", lambda p: False)
-    assert P.shown_tree(str(tmp_path)) == P.clean(P.PLAIN)
-    assert P.options(str(tmp_path))["coop_own"] == "shown"
+    assert P.shown_tree(str(tmp_path)) == P.clean([P.game_entries(str(tmp_path))["STANDARD"]] + P.PLAIN)
 
 
 def test_the_map_has_no_co_op_step_switch_nor_a_co_op_set_button():

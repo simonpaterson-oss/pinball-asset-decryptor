@@ -42,14 +42,14 @@ def _lift(src, signature):
 # ---------------------------------------------------------------- the project's setting
 def test_a_fresh_project_keeps_the_games_own_countdown(tmp_path):
     got = SMn.load(str(tmp_path))
-    assert got == {"count": None}
+    assert got == {"count": None, "menus": True}         # Simon (2026-12-17): the custom start menus on by default
     assert not SMn.wants(str(tmp_path))
     assert SMn.cfg_text(got) == ""
 
 
 def test_the_countdown_is_saved_and_checked(tmp_path):
     p = str(tmp_path)
-    assert SMn.save(p, 30) == {"count": 30}
+    assert SMn.save(p, 30) == {"count": 30, "menus": True}
     assert SMn.wants(p)
     for bad in (5, 65):
         with pytest.raises(ValueError):
@@ -87,7 +87,7 @@ def test_menu_countdown_starts_at_ten_and_steps_by_five():
 
 
 def test_the_row_is_ticked_on_the_service_menu_tab():
-    assert SM.SMENU_KEYS == ("menu_countdown",)
+    assert SM.SMENU_KEYS == ("menu_countdown", "custom_menus")   # Simon (2026-12-17): CUSTOM START MENUS too
     assert "menu_countdown" in SM.TICK_KEYS and "menu_countdown" in SM.ENGINE_ORDER
     assert "menu_countdown" in {k for _n, keys, subs in SM.DEFAULT_FOLDERS for k in keys}
     assert "menu_countdown" in {k for pg in SM.EXAMPLE_LAYOUT["pages"] for k in pg["keys"]}

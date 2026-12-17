@@ -91,6 +91,12 @@ SETTINGS = (
     # Simon (2026-12-14): the start menu's countdown (Play options > Start menu)
     ("menu_countdown", "Menu Countdown", "How long the start menu waits before it closes: 10 to 60 seconds. It "
                                          "starts at the Play options page's Start menu setting."),
+    # Simon (2026-12-17: "make it very clear that this will allow the operator to completely turn off all custom code
+    # Start menus and restore standard Stern ones")
+    ("custom_menus", "Custom Start Menus", "Lets the operator switch off every custom start menu at the machine. Off: "
+                                           "the start menu is the game's own, as Stern made it, with no practice, "
+                                           "co-op or other entries added. On: the start menu made on the Start menu "
+                                           "tab. On by default."),
     ("boot_show", "Boot Menu", BF.SHOW_WHERE),                      # Simon (2026-11-27)
     ("boot_timer", "Boot Menu Timer", BF.TIMER_WHERE),
     ("boot_flip", "Boot Menu Via Flipper", "For a multi-boot card (Multi-boot tab). Holding the right flipper for 5 "
@@ -1010,7 +1016,7 @@ def _switched_off(key, project):
     """The ``wanted()`` of a setting switched off on its own tab (Handicap, Colour Blind, Spoken Scores), for its values."""
     from ...plugins.stern import engine as E
     try:
-        if key == "menu_countdown":                     # Simon (2026-12-14): the start menu's countdown
+        if key in ("menu_countdown", "custom_menus"):   # Simon (2026-12-14, 2026-12-17): the start menu's rows
             return E._StartMenuRowMenu(key, project, None).wanted()
         if key in ("coop_awards", "prolonged_comp"):     # Simon (2026-12-03): Off / On, On first
             return E._ExtraRowMenu(key, 2, "", 2, {"onoff": True}, None).wanted()

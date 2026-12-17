@@ -118,7 +118,7 @@ def wanted(project, honour_off=True):
 ENGINE_ORDER = ("music_mode",) + MS.MUSIC_GAINS + (
                 "audio_profile", "edition", "brightness", "contrast", "saturation", "coop_play", "alt_avail", "alt_style", "alt_pick", "difficulty", "handicap", "image_set", "saved_progress", "video_modes", "colour_blind", "spoken_scores",
                 "boot_flip", "boot_show", "boot_timer", "online_coop", "game_history", "mode_select", "practice_save", "coop_awards", "coop_pick_time",
-                "prolonged_comp", "menu_countdown")
+                "prolonged_comp", "menu_countdown", "custom_menus")
 
 
 #: Simon: "in all cases I should be able to add service menu items for these things even if they don't work because
@@ -244,7 +244,7 @@ EXTRA_KEYS = ("coop_awards", "coop_pick_time", "prolonged_comp")
 GAIN_KEYS = MS.MUSIC_GAINS
 #: Simon (2026-12-14): MENU COUNTDOWN (:mod:`.start_menu`), ticked here only: it needs nothing in the project (it
 #: starts at the Play options page's value)
-SMENU_KEYS = ("menu_countdown",)
+SMENU_KEYS = ("menu_countdown", "custom_menus")   # Simon (2026-12-17): CUSTOM START MENUS too
 TICK_KEYS = (OFF_KEYS + (FLIP_KEY, SHOW_KEY, TIMER_KEY, ONLINE_KEY, HISTORY_KEY, MSEL_KEY, PSAVE_KEY) + ALT_SUB_KEYS + EXTRA_KEYS
              + GAIN_KEYS + SMENU_KEYS)
 #: the rows that need nothing in the project (the boot menu's)
@@ -297,7 +297,7 @@ DEFAULT_FOLDERS = (
     ("Accessibility", ("colour_blind", "spoken_scores"), ()),
     ("Boot Menu", ("boot_show", "boot_timer"), (("Flipper", ("boot_flip",)),)),
     ("Extras", ("video_modes", "game_history", "mode_select", "practice_save"), ()),
-    ("Start Menu", ("menu_countdown",), ()),                                    # Simon (2026-12-14)
+    ("Start Menu", ("custom_menus", "menu_countdown"), ()),                                    # Simon (2026-12-14)
 )
 
 
@@ -323,7 +323,7 @@ EXAMPLE_LAYOUT = {
         {"id": "x_boot", "name": "Boot Menu", "keys": ["boot_show", "boot_timer", "boot_flip"], "under": "machine",
          "in": "x_cc"},
         {"id": "x_extras", "name": "Extras", "keys": ["game_history"], "under": "machine", "in": "x_cc"},
-        {"id": "x_start", "name": "Start Menu", "keys": ["menu_countdown"], "under": "machine",
+        {"id": "x_start", "name": "Start Menu", "keys": ["custom_menus", "menu_countdown"], "under": "machine",
          "in": "x_cc"},                                                         # Simon (2026-12-14)
         {"id": "x_alto", "name": "Alt. Mode Options", "keys": ["alt_avail", "alt_pick", "alt_style"], "under": "machine",
          "in": "x_alt"},

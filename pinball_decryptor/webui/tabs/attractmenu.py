@@ -110,10 +110,16 @@ class AttractMenuTab(TabService):
         return self._after(bool(po is not None and po.set_start_menu(count)))
 
     @rpc
-    def set_start_menu_row(self, on):
-        """MENU COUNTDOWN on the card or not: the Service menu tab's own row switch."""
+    def set_start_menu_row(self, on, key=None):
+        """MENU COUNTDOWN (or *key*: CUSTOM START MENUS) on the card or not: the Service menu tab's own row switch."""
         po = self._po()
-        return self._after(bool(po is not None and po.set_start_menu_row(on)))
+        return self._after(bool(po is not None and po.set_start_menu_row(on, key)))
+
+    @rpc
+    def set_start_menus(self, on):
+        """Simon (2026-12-17): the custom start menus on or off for the card."""
+        po = self._po()
+        return self._after(bool(po is not None and po.set_start_menus(on)))
 
     # ---- the PRACTICE folders (practice_menu.py)
     @rpc

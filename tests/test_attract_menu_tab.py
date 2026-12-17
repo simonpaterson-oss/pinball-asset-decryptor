@@ -173,8 +173,9 @@ def test_each_folder_has_its_own_style():
     assert tree[0]["style"] == "step" and "style" not in tree[1]
     lines = P.arrange("gfx x\n", tree, opts=P.clean_options({"style": "list"})).splitlines()
     assert "fstyle A|step" in lines and "fstyle A/B|list" in lines
-    one = P.arrange("gfx x\n", tree, opts=P.clean_options({"style": "list", "top": "one"})).splitlines()
-    assert "fstyle PRACTICE MENU/A|step" in one                 # as the card names the folder
+    # Simon (2026-12-17): the top level's own style, as the card names it (the empty path)
+    top = P.arrange("gfx x\n", tree, opts=P.clean_options({"style": "list", "top_style": "back"})).splitlines()
+    assert "fstyle |back" in top
     assert P.why_not(P.clean_options({"style": "list"}), "hold", "none", tree)   # a Step folder needs the hold
     src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
                encoding="utf-8").read()
@@ -219,7 +220,8 @@ def test_co_op_entries_are_exposed_not_changed(tmp_path):
     from pinball_decryptor.plugins.stern import practice_menu as P
     o = P.clean_options({"coop_names": {"coop": "play together", "teams": "TEAM PLAY", "nope": "x"}})
     assert o["coop_names"] == {"coop": "PLAY TOGETHER"}
-    assert "coopname coop|PLAY TOGETHER" in P.arrange("x\n", [], opts=o).splitlines()
+    # Simon (2026-12-17): PAD draws the whole menu - co-op's own entries are off it, so their names are not written
+    assert not any(ln.startswith("coopname ") for ln in P.arrange("x\n", [], opts=o).splitlines())
     assert P.coop_entries(str(tmp_path)) == []                 # no co-op on the project: none
     src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
                encoding="utf-8").read()
@@ -312,10 +314,11 @@ def test_coop_games_are_kept_and_go_on_the_card():
     assert [(n["game"], n["coop_style"]) for n in t[0]["items"]] == [("coop", "normal"), ("2v1", "ask"), ("coop", "ask")]
     out = P.arrange("", t, opts={"coop_own": "off"}).splitlines()
     assert "coopgame CO-OP|CO-OP NORMAL|1|1" in out and "coopgame CO-OP|TEAMS|3|0" in out
-    assert "coop_own hidden" in out
-    assert "coop_own hidden" not in P.arrange("", t).splitlines()          # co-op's own entries shown by default
+    # Simon (2026-12-17): PAD draws the whole menu (takeover hides co-op's own entries itself) and an entry may stand
+    # at its top
+    assert "takeover" in out and "coop_own hidden" not in out
     loose = P.clean([{"name": "solo", "kind": "coop"}])
-    assert not any(ln.startswith("coopgame") for ln in P.arrange("", loose).splitlines())   # outside a folder: off
+    assert "coopgame |SOLO|1|0" in P.arrange("", loose).splitlines()
 
 
 def test_coop_as_it_is_today_is_made_of_folders_and_coop_games(monkeypatch):
@@ -395,7 +398,8 @@ def test_coop_own_entries_get_hints_of_their_own():
     assert o["coop_hints"] == {"coop": "START ADDS A FRIEND", "2v2": "X" * P.HINT_ROOM}
     t = P.clean([{"name": "a", "kind": "folder", "items": [{"name": "b", "kind": "hold"}]}])
     out = P.arrange("", t, opts=o).splitlines()
-    assert "coophint coop|START ADDS A FRIEND" in out and "coophint 2v2|" + "X" * 42 in out
+    # Simon (2026-12-17): co-op's own entries are off the menu PAD draws whole: their hints are not written
+    assert not any(ln.startswith("coophint ") for ln in out)
 
 
 def test_the_runtime_puts_help_on_a_step_screens_hint_line():
@@ -420,11 +424,21 @@ def test_the_games_own_entries_are_ordered_and_hidden():
     assert P.own_shown(o) == ["CHALLENGE", "STANDARD"]
     t = P.clean([{"name": "a", "kind": "folder", "items": [{"name": "b", "kind": "hold"}]}])
     out = P.arrange("", t, opts=o).splitlines()
-    assert "own_order CHALLENGE,STANDARD" in out and "own_hide COMPETITION" in out
-    assert not any(ln.startswith("own_") for ln in P.arrange("", t).splitlines())     # as the game has them: nothing
+    assert not any(ln.startswith("own_") for ln in out)       # Simon (2026-12-17): the tree holds them now
     every = P.clean_options({"own_hide": list(P.OWN_ENTRIES)})
     assert len(P.own_shown(every)) == 1                                                  # one always stays
-    assert P.screen(None, o)["own"][:2] == ["CHALLENGE", "STANDARD"] and P.screen(None, o)["own_hidden"] == ["COMPETITION"]
+    # an old layout's order and hidden entries become the tree's order and Not used
+    games = {"STANDARD": P._n("NORMAL PLAY", "coop"), "COMPETITION": P._n("ALL RANDOMNESS REMOVED", "coop"),
+             "CHALLENGE": P._n("CHALLENGE", "folder", [P._n("KOTM", "coop")])}
+    import pinball_decryptor.plugins.stern.practice_menu as PM
+    was = PM.game_entries
+    PM.game_entries = lambda project, opts=None: {k: dict(v) for k, v in games.items()}
+    try:
+        tree, unused = P.takeover_tree("", dict(o, tree=t, ours_pos=1))
+    finally:
+        PM.game_entries = was
+    assert [n["name"] for n in tree] == ["CHALLENGE", "A", "NORMAL PLAY"]
+    assert [n["name"] for n in unused] == ["ALL RANDOMNESS REMOVED"]
 
 
 def test_the_runtime_arranges_the_games_own_entries_before_co_op_and_practice():

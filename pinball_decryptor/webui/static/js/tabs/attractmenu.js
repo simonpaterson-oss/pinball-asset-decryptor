@@ -34,6 +34,30 @@ function Countdown({ m }) {
   <//>`;
 }
 
+// Simon (2026-12-17: "This entire system should have an off facility. On by default"; "In the layout in PAD make it very
+// clear that this will allow the operator to completely turn off all custom code Start menus and restore standard Stern
+// ones"): the custom start menus on or off for the card, and the service menu row that lets the operator switch them off
+function StartMenus({ s }) {
+  const on = s.menus !== false;
+  return html`<${Card} cls="po-opt goto-start-menus" title="Custom start menus">
+    <div class=${on ? "am-menus" : "am-menus am-menus-off"}>
+      <p class="po-does">${on
+        ? "On: PAD draws the whole start menu as laid out below, with the game's own entries, practice and co-op where you put them."
+        : "Off: the card has the game's own start menu, exactly as Stern made it. Nothing laid out below goes on the card."}</p>
+      <div class="row" style="gap:16px;flex-wrap:wrap;align-items:center">
+        <${Check} checked=${on} wrap label="Use the custom start menus (On by default)"
+          title="Untick it to give the card the game's own start menu, as Stern made it. The layout below is kept for when you tick it again."
+          onChange=${(v) => call("attractmenu.set_start_menus", v)} />
+        <${Check} checked=${!!s.menus_row} wrap disabled=${!on && !s.menus_row} label="Custom Start Menus in the service menu"
+          title=${on ? `Adds a Custom Start Menus row (Off / On, On by default) to the operator menu.\nOff turns off every custom start menu and brings back the game's own start menu, as Stern made it, with no practice, co-op or other entries added.\nIts help line on the machine: "${s.menus_help || ""}"`
+            : "The custom start menus are off for this card, so the row would switch nothing."}
+          onChange=${(v) => call("attractmenu.set_start_menu_row", v, "custom_menus")} />
+      </div>
+      ${on && s.menus_row ? html`<${Note} kind="warn">The operator can turn off every custom start menu at the machine, with Custom Start Menus in the service menu. Off brings back the game's own start menu, exactly as Stern made it.<//>` : null}
+    </div>
+  <//>`;
+}
+
 // Simon (2026-12-16: "The new work we are doing should read from anything existing in the attract area"): what the
 // Attract, Audio and Modes tabs set that touches this menu, each with a button to its tab
 function Linked({ l }) {
@@ -64,9 +88,10 @@ export default function AttractMenuTab() {
   return html`<div class="page po-page">
     <${PageHead} title="Start menu" sub="The menu both flipper buttons open in attract: everything on it, and how long it waits." />
     ${!a.project ? html`<${Empty} icon="list" title="No project">${a.none_why}<//>` : html`<div class="am-body">
+      <${StartMenus} s=${a.startmenu || {}} />
       <${Countdown} m=${a.startmenu || {}} />
       <${Linked} l=${a.links || {}} />
-      ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through PRACTICE"><${StyleBar} m=${m} /><//>` : null}
+      ${m.tree ? html`<${Card} cls="po-opt" title="How the player moves through the menu"><${StyleBar} m=${m} /><//>` : null}
       ${!m.practice ? html`<${Note} kind="warn">Practice Mode is not ticked on the Service menu tab, so the practice entries are left off the card. Co-op games on the map still go on.
         <${Button} size="sm" icon="right" onClick=${() => call("ui.select_tab", "svcmenu")} title="Practice Mode is ticked on the Service menu tab">Service menu tab<//><//>` : null}
       ${m.tree ? html`<${PracticeMap} m=${{ ...m, countdown: (a.startmenu || {}).count || (a.startmenu || {}).game_count || 10, game_text: a.game_text || {} }} />` : null}

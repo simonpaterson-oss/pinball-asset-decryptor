@@ -132,6 +132,9 @@ PROLONGED_COMP = "prolonged_comp"
 #: Simon (2026-12-14: "Set the menu countdown 10-60 seconds, no OFF"): MENU COUNTDOWN, the seconds the start menu
 #: waits (10, 15 ... 60, :data:`STEPS`, :data:`LOWS`) - startmenu.cfg (:mod:`.start_menu`)
 MENU_COUNTDOWN = "menu_countdown"
+#: Simon (2026-12-17: "This entire system should have an off facility. On by default"): CUSTOM START MENUS, Off / On
+#: (On by default) - Off, the start menu is the game's own as Stern made it (startmenu.cfg ``menus_row``, :mod:`.start_menu`)
+CUSTOM_MENUS = "custom_menus"
 #: PAD-1909 (DoomWalrus666): MODE 1 LOUDNESS .. MODE 8 LOUDNESS, a music mode's loudness in dB, -12..+12 around the
 #: level the build gave its files (the owner's pick on the Service menu tab, 0 by default) - stored signed, each row
 #: 25 values (:data:`CEILINGS`); the mode runtime turns the mode's voices down (or back up) live (sounds.cfg ``mgain``).
@@ -187,6 +190,7 @@ SETTINGS = {
     COOP_PICK_TIME: (None, "CHARACTER PICK TIME", "Character Pick Time", 16),
     PROLONGED_COMP: (None, "PROLONGED COMPETITION", "Prolonged Competition", 16),
     MENU_COUNTDOWN: (None, "MENU COUNTDOWN", "Menu Countdown", 16),             # Simon (2026-12-14)
+    CUSTOM_MENUS: (None, "CUSTOM START MENUS", "Custom Start Menus", 16),       # Simon (2026-12-17)
 }
 SETTINGS.update({gain_key(_m): (None, "MODE %d LOUDNESS" % _m, "Mode %d Loudness" % _m, 13) for _m in range(1, 9)})
 

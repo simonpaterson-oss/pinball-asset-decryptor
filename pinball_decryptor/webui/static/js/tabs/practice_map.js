@@ -198,25 +198,28 @@ function EditBox({ text, max, rows = 1, onSave, onClose, cls }) {
 function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const scr = m.screen || {};
   const opts = m.options || { style: "step", top: "steps" };
+  // Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): PAD draws the whole start menu -
+  // its top level is a level like any folder (its own style, else the menu's), and BACK there closes the menu
+  const tk = !!scr.takeover;
   const asList = opts.style === "list";
-  const backs = opts.style !== "step";
+  const backs = (tk ? opts.top_style || opts.style : opts.style) !== "step";
   const own = ownEntries(scr);
   const [said, setSaid] = useState("");
   const [editing, setEditing] = useState(null);      // "name" | "help"
   // List with one PRACTICE entry: the folders sit in a folder of their own
   const root = useRef(null);
   if (!root.current || root.current.items !== tree) root.current = { name: m.root || "PRACTICE MENU", kind: "folder", items: tree, root: true };
-  const topTree = asList && opts.top === "one" ? [root.current] : tree;
+  const topTree = !tk && asList && opts.top === "one" ? [root.current] : tree;
   const backRow = { name: scr.back || "BACK", kind: "back" };
   // Simon (2026-12-14): a folder's own style, else the menu's (pad_mode_runtime.c fstyle_here)
-  const styleAt = (folders) => (folders.length && folders[folders.length - 1].style) || opts.style;
+  const styleAt = (folders) => (folders.length ? folders[folders.length - 1].style : tk ? opts.top_style : "") || opts.style;
   const levelOf = (folders) => {
     if (!folders.length) return [...own, ...topTree.filter((n) => listed(n, m)), ...(backs ? [backRow] : [])];
     const f = folders[folders.length - 1];
     const kids = kidsOf(f, m).filter((n) => !n.kind || n.kind === "time" || n.kind === "mode" || listed(n, m));
     return styleAt(folders) !== "step" ? [...kids, backRow] : kids;   // Step through with BACK and the List: BACK last
   };
-  const inList = nav.folders.length > 0 && styleAt(nav.folders) === "list";
+  const inList = (nav.folders.length > 0 || tk) && styleAt(nav.folders) === "list";
   const list = levelOf(nav.folders);
   const i = Math.min(nav.i, Math.max(0, list.length - 1));
   const cur = list[i];
@@ -230,6 +233,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const back = () => {                                  // BACK: up a level; at the top, the start menu's own entries
     if (nav.folders.length) return up();
     if (cur && cur.kind === "own") return null;
+    if (tk) { setSaid("The start menu closes and the game goes back to attract."); return null; }
     setSaid("The flipper buttons move between the start menu's entries again.");
     return setNav({ folders: [], i, free: true });
   };
@@ -283,12 +287,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // a co-op entry as the machine draws it (emulator, 2026-12-14): co-op's word big, the entry's name under it
   const coopE = cur && cur.kind === "own" ? (scr.coop_entries || []).find((e) => !e.hidden && e.name === cur.name) : null;
   // Simon (2026-12-15): one of the map's co-op games is lettered as co-op's own (pad_mode_runtime.c frame_coop_caption)
-  const coopWord = cur && cur.kind === "coop" ? (cur.game === "coop" ? "CO-OP" : cur.game === "standard" ? "" : "TEAMS") : "";
+  const coopWord = cur && cur.kind === "coop" && !GAME_OWN(cur.game) ? (cur.game === "coop" ? "CO-OP" : cur.game === "standard" ? "" : "TEAMS") : "";
   // Simon (2026-12-15: "COOP was implemented before Practice"): a folder at the top of the menu may have a big word of
   // its own over its name (pad_mode_runtime.c fcaption), else the menu's word
-  const topFolder = !!cur && !cur.of && !cur.root && OPENS[cur.kind] && !nav.folders.length;
-  const top = !cur ? "" : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS") : coopWord
-    || (cur.kind === "own" ? said_(cur.name) : topFolder && cur.caption ? cur.caption : scr.group);
+  const topFolder = !!cur && !cur.of && !cur.root && (OPENS[cur.kind] || (tk && cur.kind !== "back")) && !nav.folders.length;
+  const top = !cur ? "" : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS")
+    : topFolder && cur.caption ? cur.caption : coopWord || (cur.kind === "own" ? said_(cur.name) : scr.group);
   const second0 = !cur ? "" : cur.ro ? ((((m.options || {}).step_text || {})[cur.key] || {}).name || cur.name) : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens && cur.kind !== "own" ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
@@ -370,7 +374,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
       : topFolder ? { text: cur.caption || "", max: 16, save: (v) => edits.caption(cur, v),
-        tip: "This folder's own big word on the start menu. Leave it empty to use the top folder's word." }
+        tip: tk ? "Its own big word on the start menu. Leave it empty to use the menu's word." : "This folder's own big word on the start menu. Leave it empty to use the top folder's word." }
       : wordZone("group", top, "The word over PAD's entries on the start menu")) },
     { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "Its name.",
         save: (v) => edits.setOpts({ coop_names: { ...(edits.optsNow().coop_names || {}), [coopE.key]: v } }) }
@@ -409,7 +413,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     let first = i - Math.floor(rows / 2);
     if (first > list.length - rows) first = list.length - rows;
     if (first < 0) first = 0;
-    const heads = nav.folders.filter((f) => !f.root).map((f) => f.name);
+    const heads = nav.folders.filter((f) => !f.root).map((f) => f.name);   // (at the top: the menu's word alone)
     const help = scr.help || {};
     const kindOf = (n) => (n.kind === "back" ? "back" : opensAt(n) ? "folder" : n.kind === "hold" && !(n.times || []).length ? "hold" : "entry");
     const entries = list.length - 1;
@@ -478,6 +482,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     ${opts.hold !== "none" ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur || cur.kind === "own"}
       title=${!cur || cur.kind === "own" ? "Works inside the top folder only." : nav.folders.length
         ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
+        : tk ? `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the flipper buttons move along the start menu again.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
     <div class="pm-said small">${said || " "}</div>
@@ -508,10 +513,13 @@ export function StyleBar({ m }) {
         { value: "back", label: "Step through with BACK", title: "The same, with a back step at the end of every folder. Action on it goes back a level." },
         { value: "list", label: "List", title: "An open folder shows as a list over the dimmed start menu. Its last row goes back." },
       ]} /></div>
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Folders on the start menu</span>
-      <${Seg} value=${opts.top} disabled=${off} onChange=${(v) => set("top", v)} options=${[
-        { value: "steps", label: "Each one a step", title: off ? why : "Each folder is a step of its own on the start menu, beside the game's entries. Action opens it as a list." },
-        { value: "one", label: "All in one step", title: off ? why : "One step on the start menu holds all the folders. Action on it opens a list of them." },
+    ${/* Simon (2026-12-17): PAD draws the whole start menu - its top level has a style of its own, as any folder */""}
+    <div class="pm-style-row"><span class="pm-style-k">Top of the menu</span>
+      <${Seg} value=${opts.top_style || ""} onChange=${(v) => set("top_style", v || null)} options=${[
+        { value: "", label: "Same as the menu", title: "The first screen of the start menu works as the menu style above says." },
+        { value: "step", label: "Step through", disabled: opts.hold === "none", title: opts.hold === "none" ? "Step through needs a flipper hold to go back, and the hold is off." : "The first screen shows one entry at a time. Holding the flippers closes the menu." },
+        { value: "back", label: "Step through with BACK", title: "One at a time, with a BACK step at the end. Action on it closes the menu." },
+        { value: "list", label: "List", title: "The first screen is a list. Its last row closes the menu." },
       ]} /></div>
     <div class="pm-style-row pm-style-off" title="The game always uses the Start button, so it can't be changed."><span class="pm-style-k">Start button</span>
       <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
@@ -582,18 +590,20 @@ const PAD_FOLDERS = [
 // Simon (2026-12-16: "Should this again be just a series of settings to add and then organise in a folder"): one kind
 // of entry; what it plays is picked on its box - nothing yet, a co-op or team game, the game's own Standard or one of
 // its challenges - and the style shows once it plays a game
+// the game's own games (Standard, Competition, its challenges): an entry plays them with or without co-op on the card
+const GAME_OWN = (k) => k === "own" || k === "comp" || /^chal\d+$/.test(k);
 function PlaysPick({ n, scr, coopOn, onPlays, onStyle }) {
   const stop = (e) => e.stopPropagation();
   const games = scr.coop_games || [];
   const tip = coopOn ? "What Start plays on this entry.\nNothing yet: a normal game.\nA game takes its timer off."
-    : "What Start plays on this entry. Games need co-op on for this card: switch it on in Play options > Co-op & Teams.";
+    : "What Start plays on this entry. Co-op and team games need co-op on for this card: switch it on in Play options > Co-op & Teams.";
   return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
     <select class="mm-val" value=${n.kind === "coop" ? n.game || "coop" : ""} title=${tip}
       onChange=${(e) => onPlays(e.currentTarget.value)}>
       <option value="">Nothing yet</option>
-      ${games.map(([k, label]) => html`<option key=${k} value=${k} disabled=${!coopOn && n.game !== k}>${label}</option>`)}
+      ${games.map(([k, label]) => html`<option key=${k} value=${k} disabled=${!coopOn && !GAME_OWN(k) && n.game !== k}>${label}</option>`)}
     </select>
-    ${n.kind === "coop" ? html`<select class="mm-val" value=${n.coop_style || "ask"}
+    ${n.kind === "coop" && n.game !== "comp" ? html`<select class="mm-val" value=${n.coop_style || "ask"}
       title=${"The style it plays at.\nAsk at ball 1: co-op asks the player.\nIf the operator has switched that style off, the game uses one that is allowed."}
       onChange=${(e) => onStyle(e.currentTarget.value)}>
       ${(scr.coop_styles || []).map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}
@@ -1016,12 +1026,12 @@ export function PracticeMap({ m }) {
     if (drag.kind === "genoff") return find(tree, drag.of) ? "" : `Put ${drag.of.name} back on the map first.`;
     const src = drag.kind === "node" || drag.kind === "unused" ? drag.node : null;
     const isEntry = drag.kind === "new" ? drag.what === "hold" || drag.what === "coop" : src ? src.kind === "hold" || src.kind === "coop" : false;
-    if (to === "root") return isEntry ? "An entry has to go in a folder. Drop it on a folder." : "";
+    if (to === "root") return isEntry && !tk ? "An entry has to go in a folder. Drop it on a folder." : "";
     if (src && drag.kind === "node" && (src === to || within(src, to))) return "A folder can't go inside itself.";
     if (how === "inside") {
       if (FILLED[to.kind]) return `PAD fills ${to.name} itself, so nothing else goes in it.`;
       if (to.kind === "hold" || to.kind === "coop") return "An entry can't hold anything. Drop it on a folder.";
-    } else if (isEntry && depthOf(to) === 1) {
+    } else if (isEntry && depthOf(to) === 1 && !tk) {
       return "An entry has to go in a folder. Drop it on a folder.";
     }
     return "";
@@ -1134,7 +1144,10 @@ export function PracticeMap({ m }) {
   const backWhy = (to) => {
     const menu = (m.options || {}).style || "step";
     const has = (st, name) => `${name} already ends with a back step (its style is ${st === "list" ? "List" : "Step+BACK"}).`;
-    if (to === "root") return menu === "step" ? "" : has(menu, "The top folder");
+    if (to === "root") {
+      const st = tk ? (m.options || {}).top_style || menu : menu;
+      return st === "step" ? "" : has(st, tk ? "The start menu" : "The top folder");
+    }
     if (!to || typeof to === "string" || !OPENS[to.kind] || to.of || to.ro || to.ownKey || to.coopKey || to.stepKey)
       return "A back step goes on a folder. Drop it on a folder.";
     const st = to.style || menu;
@@ -1143,7 +1156,7 @@ export function PracticeMap({ m }) {
   const putBack = (to) => {
     const why = backWhy(to);
     if (why) { warn(to === "root" ? "root" : typeof to === "string" ? to : keyOf(to), why); return; }
-    if (to === "root") setOpts({ style: "back" });
+    if (to === "root") setOpts(tk ? { top_style: "back" } : { style: "back" });
     else edit2(to, (_t, x) => { x.style = "back"; return x; });
   };
   const DOCK = (k) => k === "timer" || k === "addback" || !!LOZ[k];   // the dock's items dropped on a box
@@ -1344,14 +1357,17 @@ export function PracticeMap({ m }) {
   const scr = m.screen || {};
   const words = (m.options || {}).words || {};
   const group = scr.group || "PRACTICE";
+  // Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): PAD draws the whole start menu -
+  // the map's tree hangs straight from the Start menu box, which carries the top level's style and its big word
+  const tk = !!scr.takeover;
   // Simon (2026-12-15): what the start menu's fixed entries open, greyed and read only (practice_menu.own_branches)
   const ownObjs = ownEntries(scr);
   const roFolders = [];                                 // [depth, node]: a branch that opens more, at its depth
   (function walk(list, d) { for (const n of list) if (n.items.length) { roFolders.push([d, n]); walk(n.items, d + 1); } })(ownObjs.flatMap((o) => o.items), 1);
   const deepest = Math.max(1, ...folders.map(depthOf), ...roFolders.map(([d]) => d));
   const gtx = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
-  const colW = [0, Math.max(widest([group], MAP.sW, 200),
-    widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, MAP.fX];
+  const colW = [0, tk ? MAP.rootW + 50 : Math.max(widest([group], MAP.sW, 200),
+    widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, tk ? 0 : MAP.fX];
   for (let d = 1; d <= deepest; d++) {
     // (Flipper Techniques' box also holds its timer chip)
     colW[d + 1] = Math.max(widest(folders.filter((f) => depthOf(f) === d).map((f) => f.name), MAP.sW, FOLDER_CHROME),
@@ -1430,12 +1446,12 @@ export function PracticeMap({ m }) {
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
   const rootTops = [pracY, ...ownNodes.map((q) => q.y)];
-  const rootY = Math.max(0, (Math.min(...rootTops) + Math.max(...rootTops) + MAP.pageH) / 2 - 40);   // between its entries
+  const rootY = tk ? Math.max(0, pracY - 20) : Math.max(0, (Math.min(...rootTops) + Math.max(...rootTops) + MAP.pageH) / 2 - 40);   // between its entries
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
   const outOf = (parent) => (parent === "start" ? [MAP.rootW, rootY + 40]
     : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
     : [colX[1] + colW[1], pracY + MAP.pageH / 2]);                       // the top level hangs from PRACTICE
-  lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
+  if (!tk) lines.push({ key: "wprac", from: [MAP.rootW, rootY + 40], x: colX[1], y: pracY + MAP.pageH / 2, c: ROOT_COLOUR, node: null, parent: "start" });
   for (const q of ownNodes) lines.push({ key: "wown" + q.own, from: [MAP.rootW, rootY + 40], x: colX[1], y: q.y + MAP.pageH / 2, c: ownColourOf(q.own), node: null, parent: "start" });
   for (const q of nodes) lines.push({ key: "w" + fullOf(q.node), from: outOf(q.parent), x: colX[colOf(q.node)], y: q.y + MAP.pageH / 2, c: q.c, node: q.node, parent: q.parent });
   // the greyed branches' lines, from the entry (or branch) they hang from
@@ -1664,9 +1680,9 @@ export function PracticeMap({ m }) {
     if (drag.kind === "timer" && !why) {
       return html`<div class="pm-drop-tag inside end" style=${{ left: Math.max(0, x + tW) + "px", top: Math.max(0, y) + "px" }}>⏱ Give ${name} a timer</div>`;
     }
-    const text = why || (to === "root" ? "At the end of the top folder"
+    const text = why || (to === "root" ? (tk ? "At the end of the start menu" : "At the end of the top folder")
       : over.how === "inside" ? `Inside ${name}`
-      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? ", in the top folder" : ""}`);
+      : `${over.how === "before" ? "Above" : "Below"} ${name}${depthOf(to) === 1 ? (tk ? ", on the start menu itself" : ", in the top folder") : ""}`);
     const end = to !== "root" && !nodeAt.get(to);         // an entry's label ends at the box's right edge
     return html`<div class=${cx("pm-drop-tag", why && "bad", over.how, end && "end")} style=${{ left: Math.max(0, end ? x + tW : x) + "px", top: Math.max(0, y) + "px" }}>
       ${why ? "✕ " : over.how === "inside" ? "↳ " : over.how === "before" ? "↑ " : over.how === "after" ? "↓ " : "→ "}${text}</div>`;
@@ -1679,10 +1695,10 @@ export function PracticeMap({ m }) {
     onEdit=${(on) => setEdit(on ? n : null)} onSave=${(v) => rename(n, v)} />${pre}`;
 
   const hold = (m.options || {}).hold || "both";
-  const coopOn = (scr.coop_entries || []).length > 0;
+  const coopOn = scr.coop_on !== undefined ? !!scr.coop_on : (scr.coop_entries || []).length > 0;
   // Simon (2026-12-16): what an entry plays, picked on its box (an entry that plays a game has no timer)
   const setPlays = (n, v) => edit2(n, (_t, x) => {
-    if (v) { x.kind = "coop"; x.game = v; x.coop_style = x.coop_style || "ask"; delete x.times; }
+    if (v) { x.kind = "coop"; x.game = v; x.coop_style = v === "comp" ? "normal" : x.coop_style || (GAME_OWN(v) ? "normal" : "ask"); delete x.times; }
     else { x.kind = "hold"; delete x.game; delete x.coop_style; }
     return null;
   });
@@ -1776,7 +1792,7 @@ export function PracticeMap({ m }) {
         <${Button} size="sm" kind="ghost" icon="x" onClick=${() => { remember(); call("attractmenu.clear_layout"); }}
           title=${"Take every folder and entry off the map. Undo puts them back."}>Clear<//>
       </div>`}>
-      <p class="small muted">The start menu's own entries first, then PRACTICE, top to bottom as the machine lists them. Drop on the
+      <p class="small muted">${tk ? "The whole start menu, top to bottom as the machine lists it. STANDARD, COMPETITION and the challenges are entries like any other: pick what an entry plays on its box." : "The start menu's own entries first, then PRACTICE, top to bottom as the machine lists them."} Drop on the
         top or bottom edge of a box to put it above or below, or on the middle of a folder to put it inside. Click a name to
         rename it.</p>
       <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
@@ -1809,14 +1825,25 @@ export function PracticeMap({ m }) {
             ${lines.filter((l) => hotLines.has(l.key)).map((l) => wire(l, "hot"))}
           </svg>
           ${dropTag()}
-          <div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
+          ${tk ? html`<div class=${cx("mm-node mm-root mm-r-machine pm-tk-root", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: colW[1] + "px" }}
+              title=${"The start menu. Players open it by holding both flipper buttons in attract. PAD draws all of it: what hangs from this box, top to bottom, is what the player steps through. Anything dropped here goes at the end."}
+              onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
+            <b>Start menu</b>
+            <span class="pm-tk-row"><span class="small muted" title="The big word over an entry or folder of the first screen that has no big word of its own.">Big word</span>
+              <${MapName} tip="The big word over an entry or folder of the first screen that has no big word of its own. Click to change it." value=${group} placeholder=${group} max=${16} editing=${edit === "prac"}
+                onEdit=${(on) => setEdit(on ? "prac" : null)}
+                onSave=${(v) => setOpts({ words: { ...words, group: v } })} /></span>
+            <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || ""} m=${m}
+              onPick=${(v) => setOpts({ top_style: v || null })} />
+              <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span></span>
+          </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             <b>Start menu</b>
             <span class="small">${own.length} entries + ${group}</span>
             <span class="small muted mm-path">Both flippers in attract</span>
-          </div>
-          <div class=${cx("mm-node mm-page pm-prac", ring("root"))} style=${{ left: colX[1] + "px", top: pracY + "px", width: colW[1] + "px", "--pc": "#e8862a" }}
+          </div>`}
+          ${tk ? null : html`<div class=${cx("mm-node mm-page pm-prac", ring("root"))} style=${{ left: colX[1] + "px", top: pracY + "px", width: colW[1] + "px", "--pc": "#e8862a" }}
               title="The top folder: everything you add goes in here. Click its name to change it. A folder dropped on it goes at the end."
               onClick=${() => { setNav({ folders: [], i: own.length }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("prac")}>
             <${FolderIcon} />
@@ -1826,7 +1853,7 @@ export function PracticeMap({ m }) {
             <${StyleChip} value=${(m.options || {}).style || "step"} top=${true} m=${m}
               onPick=${(v) => setOpts({ style: v })} />
             <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span>
-          </div>
+          </div>`}
           ${ownNodes.map((q) => {
             const sub = (scr.own_sub || {})[q.own];
             const ce = (scr.coop_entries || []).find((e) => !e.hidden && e.name === q.own);
@@ -1943,6 +1970,7 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
+              ${tk && n.caption && depthOf(n) === 1 ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the entry, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               ${n.kind === "coop" || n.kind === "hold" ? html`<${PlaysPick} n=${n} scr=${scr} coopOn=${coopOn} onPlays=${(v) => setPlays(n, v)}
                 onStyle=${(v) => edit2(n, (_t, x) => { x.coop_style = v; return null; })} />` : null}
@@ -1968,7 +1996,8 @@ export function PracticeMap({ m }) {
                   title="A new folder. Drop it on a folder's middle to put it inside, on its top or bottom edge to put it above or below."
                   ...${grab({ kind: "new", what: "folder" })}><${FolderIcon} /> Folder</div>
               <div class=${cx("mm-node mm-new pm-new-entry pm-chipnew", drag && drag.kind === "new" && drag.what === "hold" && "dragging")} draggable=${true}
-                  title="A new entry. Drop it on a folder, then pick what it plays on its box: a co-op or team game, the game's own Standard or a challenge."
+                  title=${tk ? "A new entry. Drop it anywhere on the map, then pick what it plays on its box: the game's own Standard, Competition or a challenge, or a co-op or team game."
+                    : "A new entry. Drop it on a folder, then pick what it plays on its box: a co-op or team game, the game's own Standard or a challenge."}
                   ...${grab({ kind: "new", what: "hold" })}>+ Entry</div>
               <div class=${cx("mm-node mm-new pm-new-timer pm-chipnew", drag && drag.kind === "timer" && "dragging")} draggable=${true}
                   title="A timer. Drop it on an entry or a game mode: the player picks a length and gets a ball save for it. On a folder it asks to time everything in it."

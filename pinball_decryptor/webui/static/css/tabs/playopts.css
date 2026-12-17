@@ -216,6 +216,12 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-drop-tag.end { transform: translateX(-100%); }
 /* Simon (2026-12-14): PRACTICE as a box of its own on the map; a game entry's line under it beside its name */
 .pm-board .pm-prac { cursor: pointer; border-width: 3px; }
+/* Simon (2026-12-17): PAD draws the whole start menu - the Start menu box carries the big word and the first screen's style */
+.pm-board .pm-tk-root { cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 10px; height: auto; }
+.pm-board .pm-tk-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.am-menus { display: flex; flex-direction: column; gap: 8px; }
+.am-menus-off { border-left: 4px solid var(--warn, #e0a030); padding-left: 10px; }
+
 .pm-board .pm-own-sub { margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Simon (2026-12-14): the game's own entries beside the start menu; a folder's own style on its box */
 /* Simon (2026-12-15: "We still have a lot of greyed out stuff"): the game's own and co-op's entries can be changed - a

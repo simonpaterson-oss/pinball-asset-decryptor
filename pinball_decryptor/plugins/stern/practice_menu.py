@@ -29,6 +29,13 @@ The Write turns it into ``modeselect.cfg`` lines (:func:`arrange`): ``start`` (t
 PATH|NAME``, ``ftq_folder PATH`` before the ``ftq_time`` lines and ``modes_folder PATH`` before the ``mode`` lines,
 in the tree's order (pad_mode_runtime.c ``msel_arm``: the menu lists entries in the order the file names them). A
 folder path is its folders' names joined by ``/``; the start menu shows PRACTICE before the top folder's name.
+
+Simon (2026-12-17: "I think we have to create this lot from scratch and replace the Stern system"): PAD draws the WHOLE
+start menu (``takeover`` on the card). The tree is the start menu itself: its top level is the menu's top level, and
+the game's own STANDARD, COMPETITION and CHALLENGE are entries of the tree that play those games (kind ``coop``, game
+``own`` / ``comp`` / ``chal<n>``), placed anywhere like any other entry. A layout kept before this (no ``"v": 2``) is
+read as it showed on the machine - the game's own entries where ``own_order`` / ``ours_pos`` had them, the hidden ones
+in Not used, PAD's folders as one block - and kept that way from its first change (:func:`takeover_tree`).
 """
 
 STAGED_KEY = "practice_menu"
@@ -81,7 +88,12 @@ def has_coop_games(tree):
 #: Simon (2026-12-16: "Yes, do them" - STANDARD and CHALLENGE as ordinary folders): an entry that plays one of the game's
 #: own games - its STANDARD (``own``) or its challenge n (``chal<n>``, the port's comp_menu_challenge_<n>) - at a style;
 #: on the card ``coopgame`` kind 7 / 8 + n (pad_mode_runtime.c FRAME_GAME_KIND)
-OWN_GAMES = ("own",) + tuple("chal%d" % n for n in range(8))
+OWN_GAMES = ("own",) + tuple("chal%d" % n for n in range(8)) + ("comp",)
+#: Simon (2026-12-17): an entry that plays the game's own COMPETITION (``comp``) - the card's coopgame kind 16
+#: (pad_mode_runtime.c FRAME_COMP_KIND)
+COMP_KIND = 16
+#: the layout's version once PAD draws the whole start menu (:func:`takeover_tree`)
+LAYOUT_V = 2
 #: how many of the game's own entries may come before our folders on the start menu (``ours_pos``)
 OURS_POS_MAX = 8
 
@@ -91,6 +103,8 @@ def game_kind_no(game):
     challenge n 8 + n."""
     if game == "own":
         return 7
+    if game == "comp":
+        return COMP_KIND
     if game in OWN_GAMES:
         return 8 + int(game[4:])
     return dict((g, n) for g, n, _l in COOP_GAMES)[game]
@@ -249,13 +263,16 @@ def clean(tree):
         if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
             made["phrases"] = phrases_of(node.get("phrases"))
             made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(made["phrases"]))
-        if kind in ("folder", "flipper", "modes") and name_of(node.get("caption"))[:CAPTION_MAX]:
-            made["caption"] = name_of(node.get("caption"))[:CAPTION_MAX].strip()   # Simon (2026-12-15): its big word
+        # Simon (2026-12-15): its big word. Simon (2026-12-17): an entry at the top of the menu has one too
+        if name_of(node.get("caption"))[:CAPTION_MAX]:
+            made["caption"] = name_of(node.get("caption"))[:CAPTION_MAX].strip()
         if kind == "coop":                              # Simon (2026-12-15): the co-op game it plays, at what style
             made["game"] = (node.get("game") if node.get("game") in [g for g, _n, _l in COOP_GAMES] + list(OWN_GAMES)
                             else "coop")
             made["coop_style"] = (node.get("coop_style") if node.get("coop_style") in [st for st, _n, _l in COOP_STYLES]
-                                  else "ask")
+                                  else "normal" if made["game"] in OWN_GAMES else "ask")
+            if made["game"] == "comp":                  # Simon (2026-12-17): COMPETITION has no style to pick
+                made["coop_style"] = "normal"
         if kind == "folder" and node.get("from") in OWN_ENTRIES:   # Simon (2026-12-16): made from the game's own entry
             made["from"] = node["from"]
         if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
@@ -301,28 +318,16 @@ def clean(tree):
 
 
 def load(project):
-    """The project's layout: the tree (:func:`clean`), or None for the plain menu."""
+    """The project's start menu: the tree (:func:`clean`) PAD draws as the whole start menu (:func:`takeover_tree`);
+    None with no project."""
     if not project:
         return None
-    from ...core import staged_changes
-    try:
-        raw = staged_changes.load(project).get(STAGED_KEY)
-    except Exception:                                   # noqa: BLE001 - an unreadable sidecar: the plain menu
-        return None
-    if isinstance(raw, dict) and isinstance(raw.get("tree"), list):
-        # Simon (2026-12-15): co-op's games are the map's own folders (coop_due), first in the layout
-        return clean((coop_today(project, raw) if coop_due(project, raw) else []) + list(raw["tree"]))
-    return None
+    return takeover_tree(project, _raw(project))[0]
 
 
 def shown_tree(project):
-    """The layout the map shows: the project's (:func:`load`), else the plain menu - with co-op's games as folders
-    first while co-op's own entries still stand (:func:`coop_due`)."""
-    tree = load(project)
-    if tree is not None:
-        return tree
-    raw = _raw(project)
-    return clean((coop_today(project, raw) if coop_due(project, raw) else []) + list(PLAIN))
+    """The layout the map shows: the start menu as :func:`load` reads it."""
+    return load(project) or []
 
 
 def _raw(project):
@@ -334,12 +339,104 @@ def _raw(project):
     return raw if isinstance(raw, dict) else {}
 
 
+def game_has_comp(project):
+    """Whether the project's game has a COMPETITION entry PAD can play (the port's comp_menu_index)."""
+    try:
+        from . import coop_play as CP
+        from . import mode_project as MP
+        prof = CP.project_title(project) if project else None
+        if prof is None:
+            return False
+        v = str(MP.read_port(MP.port_path(prof))["value"].get("comp_menu_index", "")).split("#")[0].strip()
+        return v.isdigit() and int(v) > 0
+    except Exception:                                   # noqa: BLE001 - no port: none
+        return False
+
+
+def game_entries(project, opts=None):
+    """Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): ``{entry: node}`` - the game's
+    own STANDARD, COMPETITION and CHALLENGE as the map's own boxes, made the way the machine shows them now: an entry
+    that plays the game (its big word the entry's, its name the line under it) or, where co-op's style step or the
+    game's challenges give it more than one, a folder of them (:func:`own_folders`). The owner's help and phrases for
+    the game's entries go with them. Nothing for an entry the game does not have."""
+    o = clean_options(opts)
+    fold = own_folders(project, dict(o, chal_hide=[])) if project else {}
+    words = own_words_now(project) if project else {}
+    sub = SPIKE2_SCREEN["own_sub"]
+
+    def entry(e, game):
+        node = _n(name_of(sub.get(e) or words.get(e, e)), "coop")
+        node["game"], node["coop_style"] = game, "normal"
+        node["caption"] = name_of(words.get(e, e))[:CAPTION_MAX]
+        t = o["own_text"].get(e) or {}
+        if t.get("help"):
+            node["help"] = t["help"]
+        if t.get("phrases"):
+            node["phrases"], node["phrase_secs"] = list(t["phrases"]), list(t["phrase_secs"])
+        return node
+
+    out = {}
+    std = fold.get("STANDARD")
+    if std and len(std["items"]) > 1:
+        std.pop("from", None)
+        out["STANDARD"] = std
+    else:
+        out["STANDARD"] = entry("STANDARD", "own")
+    if game_has_comp(project):
+        out["COMPETITION"] = entry("COMPETITION", "comp")
+    if fold.get("CHALLENGE"):
+        fold["CHALLENGE"].pop("from", None)
+        out["CHALLENGE"] = fold["CHALLENGE"]
+    return out
+
+
+def takeover_tree(project, raw):
+    """Simon (2026-12-17): ``(tree, unused)`` - the start menu as PAD draws it whole, from the sidecar's record *raw*.
+    A record kept since (``"v": 2``) is the tree itself (co-op's games added once, :func:`coop_due`). One kept before
+    (or none: the plain menu) is read as the machine showed it: the game's own entries in the owner's order with PAD's
+    folders as one block where ``ours_pos`` put it (after them all: as always), co-op's own entries before PAD's
+    folders, the game's entries the owner hid in Not used. A List whose folders were all in one PRACTICE step keeps
+    that step, a folder of them."""
+    raw = raw if isinstance(raw, dict) else {}
+    o = clean_options(raw)
+    tree = clean(raw["tree"]) if isinstance(raw.get("tree"), list) else clean(PLAIN)
+    unused = clean(raw.get("unused")) if isinstance(raw.get("unused"), list) else []
+    coop = coop_today(project, raw) if coop_due(project, raw) else []
+    if raw.get("v") == LAYOUT_V:
+        return clean(coop + tree), unused
+    if o["style"] == "list" and o["top"] == "one":      # the folders were all in one step: that step, as a folder
+        tree = [_n(ROOT_NAME, "folder", tree)]
+    made = {n.get("from") for _p, n in _walk(tree) if n.get("from")}
+    games = game_entries(project, o)
+    shown = [e for e in own_shown(o) if e not in made and e in games]
+    pos = len(shown) if o["ours_pos"] is None else min(o["ours_pos"], len(shown))
+    out = [games[e] for e in shown[:pos]] + coop + tree + [games[e] for e in shown[pos:]]
+    unused = unused + [games[e] for e in OWN_ENTRIES if e in o["own_hide"] and e not in made and e in games]
+    hid = set(o["chal_hide"])
+    if hid and "CHALLENGE" in games:                    # the challenges the owner left off: in Not used
+        idx = [str(i) for i in game_challenge_indexes(project)]
+        f = games["CHALLENGE"]
+        keep = [(k, n) for k, n in enumerate(f["items"])]
+        f["items"] = [n for k, n in keep if not (k < len(idx) and idx[k] in hid)]
+        unused += [n for k, n in keep if k < len(idx) and idx[k] in hid]
+    for _p, n in _walk(out):                            # a folder of PAD's made from the game's entry: now just ours
+        n.pop("from", None)
+    return clean(out), clean(unused)
+
+
+def takeover_saved(project):
+    """Whether the project keeps a start menu laid out since PAD draws it whole (the card then carries it)."""
+    return _raw(project).get("v") == LAYOUT_V
+
+
 def clean_options(raw):
     """``{"style", "top", "hold", "hold_ms", "action", "colors"}`` from *raw*, each a known value (else its default). A
     Step through menu with no hold would have no way back: its hold goes back to both flippers."""
     import re
     raw = raw if isinstance(raw, dict) else {}
     out = {"style": raw.get("style") if raw.get("style") in STYLES else STYLES[0],
+           # Simon (2026-12-17): the start menu's top level's own style (None: the menu's style, as every folder)
+           "top_style": raw.get("top_style") if raw.get("top_style") in STYLES else None,
            "top": raw.get("top") if raw.get("top") in TOPS else TOPS[0],
            "hold": raw.get("hold") if raw.get("hold") in HOLDS else HOLDS[0],
            "hold_ms": raw.get("hold_ms") if raw.get("hold_ms") in HOLD_MS else 1000,
@@ -418,7 +515,7 @@ def clean_options(raw):
         v = str(cols.get(k, "")).lower()
         if re.fullmatch(r"#[0-9a-f]{6}", v) and v != default:
             out["colors"][k] = v
-    if out["style"] == "step" and out["hold"] == "none":
+    if (out["style"] == "step" or out["top_style"] == "step") and out["hold"] == "none":
         out["hold"] = "both"                            # no BACK step and no hold: no way back
     return out
 
@@ -428,7 +525,7 @@ def why_not(opts, key, value, tree=None):
     whose folders' own styles count too (a folder set to Step through needs the hold)."""
     o = dict(clean_options(opts))
     o[key] = value
-    if o["style"] == "step" and o["hold"] == "none":
+    if (o["style"] == "step" or o["top_style"] == "step") and o["hold"] == "none":
         return ("Step through has no BACK step, so it needs a flipper hold to go back. Pick Step through with BACK or "
                 "List to turn the hold off.")
     if o["hold"] == "none" and tree and any(n.get("style") == "step" for _p, n in _walk(clean(tree))):
@@ -445,76 +542,79 @@ def folder_styles(tree, opts=None):
 
 def options(project):
     """The project's menu style and List settings (:func:`clean_options`; Step through when none are kept)."""
-    if not project:
-        return clean_options(None)
-    from ...core import staged_changes
-    try:
-        raw = staged_changes.load(project).get(STAGED_KEY)
-    except Exception:                                   # noqa: BLE001 - an unreadable sidecar: the defaults
-        return clean_options(None)
-    o = clean_options(raw)
-    if coop_due(project, raw):                          # Simon (2026-12-15): co-op's games are the map's folders
-        o["coop_own"] = "off"
-    return o
+    return clean_options(_raw(project)) if project else clean_options(None)
 
 
 def load_unused(project):
     """Simon (2026-12-14: "we don't have any way to remove or add an item - removing to make it dormant - invisible to
     the user. As with the service menu"): the folders and entries the owner moved to Not used - off the card, kept with
-    their contents and help lines to put back (:func:`clean`); [] when none."""
+    their contents and help lines to put back (:func:`clean`); [] when none. Simon (2026-12-17): the game's own entries
+    the owner hid before PAD drew the whole menu are here too (:func:`takeover_tree`)."""
     if not project:
         return []
-    from ...core import staged_changes
-    try:
-        raw = staged_changes.load(project).get(STAGED_KEY)
-    except Exception:                                   # noqa: BLE001
-        return []
-    return clean(raw.get("unused")) if isinstance(raw, dict) and isinstance(raw.get("unused"), list) else []
+    return takeover_tree(project, _raw(project))[1]
+
+
+#: the options a layout kept before PAD drew the whole start menu used for the game's own entries and co-op's own -
+#: read once by :func:`takeover_tree`, then gone (the tree holds those entries itself)
+OLD_KEYS = ("own_order", "own_hide", "ours_pos", "chal_hide", "own_text", "coop_own", "top")
+
+
+def _store(data, project, opts, tree, unused):
+    """The sidecar's record for *tree* / *unused* (:func:`clean`) and *opts*, as PAD draws the whole start menu: the
+    version, and whether co-op's games went in (so they are added once only)."""
+    rec = {k: v for k, v in clean_options(opts).items() if k not in OLD_KEYS}
+    rec.update(tree=clean(tree), v=LAYOUT_V)
+    if has_coop_games(tree) or has_coop_games(unused or []) or (opts or {}).get("coop_added"):
+        rec["coop_added"] = True
+    if unused:
+        rec["unused"] = clean(unused)
+    data[STAGED_KEY] = rec
 
 
 def save(project, tree, unused=None, from_map=False):
-    """Keep *tree* as the project's layout (None: back to the plain menu, the style and settings with it) and, when
-    given, *unused* as its Not used list; the layout kept. Simon (2026-12-15): while co-op's own entries still stand
-    (:func:`coop_due`) they go in as the layout's folders and co-op's own entries off - *from_map*: *tree* is the map's,
-    which already showed them (what the owner did with them is kept)."""
+    """Keep *tree* as the project's start menu and, when given, *unused* as its Not used list. *from_map*: *tree* is
+    the map's - the whole start menu as it showed it. Otherwise (PAD's example or plain menu, a layout file kept
+    before PAD drew the whole menu) *tree* is PAD's folders alone: the game's own entries and co-op's games go round
+    them as :func:`takeover_tree` reads an old layout. None: back to the plain menu (the style and settings with it)."""
     from ...core import staged_changes
     data = staged_changes.load(project)
+    old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
     if tree is None:
         data.pop(STAGED_KEY, None)
+        tree, unused = takeover_tree(project, {})
+        _store(data, project, None, tree, unused)
+        staged_changes.save(project, data)
+        return tree
+    keep = unused if unused is not None else (old.get("unused") if isinstance(old.get("unused"), list) else [])
+    if from_map:
+        tree = clean(tree)
+        opts = old
     else:
-        old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
-        due = coop_due(project, old)
-        tree = clean(((coop_today(project, old) if due and not from_map and not has_coop_games(tree) else [])
-                      + list(tree or [])))
-        data[STAGED_KEY] = dict(clean_options(old), tree=tree)
-        if due:
-            data[STAGED_KEY]["coop_own"] = "off"
-        keep = clean(unused) if unused is not None else clean(old.get("unused")) if isinstance(old.get("unused"), list) else []
-        if keep:
-            data[STAGED_KEY]["unused"] = keep
+        base = {k: v for k, v in old.items() if k not in ("v", "tree", "unused", "coop_added") + OLD_KEYS}
+        tree, made_unused = takeover_tree(project, dict(base, tree=list(tree), unused=list(keep or [])))
+        keep, opts = made_unused, old
+    _store(data, project, opts, tree, clean(keep or []))
     staged_changes.save(project, data)
     return tree
 
 
 def save_options(project, **changes):
-    """Change the project's menu style / List setting (``style``, ``top``); returns them all. Kept beside
-    the layout (the plain menu's when there is none yet)."""
+    """Change the project's menu style / List setting (``style``, ``top_style`` ...); returns them all. Kept beside the
+    layout (the plain menu's when there is none yet)."""
     from ...core import staged_changes
     data = staged_changes.load(project)
     old = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
-    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in ("style", "top", "hold", "hold_ms", "action", "colors",
-                                                                                 "width", "rows", "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide",
-                                                                                 "style_order", "shape_order", "ours_pos")}))
-    due = coop_due(project, old) and "coop_own" not in changes
-    tree = clean(old["tree"]) if isinstance(old.get("tree"), list) else clean(PLAIN)
-    if due:                                             # Simon (2026-12-15): co-op's games become the map's folders
-        tree = clean(coop_today(project, old) + tree)
-        opts["coop_own"] = "off"
-    data[STAGED_KEY] = dict(opts, tree=tree)
-    if isinstance(old.get("unused"), list) and old["unused"]:
-        data[STAGED_KEY]["unused"] = clean(old["unused"])
+    opts = clean_options(dict(clean_options(old), **{k: v for k, v in changes.items() if k in OPTION_KEYS}))
+    tree, unused = takeover_tree(project, old)
+    _store(data, project, dict(opts, coop_added=old.get("coop_added")), tree, unused)
     staged_changes.save(project, data)
     return opts
+
+
+#: the options :func:`save_options` takes
+OPTION_KEYS = ("style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
+               "coop_names", "coop_hints", "step_text", "style_order", "shape_order")
 
 
 def _walk(tree, path=""):
@@ -530,20 +630,23 @@ def _path(path, node):
 
 
 def card_tree(tree, opts=None):
-    """*tree* as the card lists it: in List style with ``top`` ``one``, inside one folder (:data:`ROOT_NAME`)."""
-    opts = clean_options(opts)
-    if opts["style"] == "list" and opts["top"] == "one":
-        return [_n(ROOT_NAME, "folder", tree)]
+    """*tree* as the card lists it. Simon (2026-12-17): the tree is the whole start menu - a List's one PRACTICE step
+    is a folder of the tree itself now (:func:`takeover_tree`)."""
     return tree
 
 
-def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=None):
+def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=None, comp_flag=None):
     """``modeselect.cfg`` *text* (:func:`.mode_select.cfg_text` and Flipper Techniques' lines) laid out as *tree*:
     its other lines first, then ``start``, the menu style's lines (*opts*, :func:`clean_options`: ``style back``,
     ``style list``, ``list_top one``) and the tree's entries in order, with the ``ftq_time`` lines under the
     ``flipper`` folder and the ``mode`` lines under the ``modes`` folder. What the tree has no place for keeps the
     runtime's own folders (FLIPPER TECHNIQUES, GAME MODES) at the end. *log*: ``(text, level)``. *own_words*: the
-    game's own entries' big lines as the card has them (:func:`own_words_now`; none: the game's words)."""
+    game's own entries' big lines as the card has them (:func:`own_words_now`; none: the game's words).
+
+    Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): ``takeover`` - PAD draws the whole
+    start menu, *tree* is all of it (its top level the menu's; an entry may stand there too), the game's own entries
+    are entries of it; ``compflag`` - *comp_flag*, the game's FG_PLAYER_COMPETITION_MODE_ACTIVE (:func:`comp_flag_of`),
+    for an entry that plays COMPETITION; ``fstyle |<style>`` - the top level's own style."""
     say = log or (lambda *_a: None)
     opts = clean_options(opts)
     tree = card_tree(tree, opts)
@@ -552,27 +655,20 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
-                  "ours_pos ")
+                  "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
     out = list(head)
     if start:
         out.append("start %d" % int(start))
-    if opts["ours_pos"] is not None:                 # Simon (2026-12-16): our folders' place among the game's own
-        out.append("ours_pos %d" % opts["ours_pos"])
-    if opts["coop_own"] == "off":                    # Simon (2026-12-15): co-op's own entries off the start menu
-        out.append("coop_own hidden")
-    if own_shown(opts) != [e for e in OWN_ENTRIES if e not in opts["own_hide"]]:   # ... the game's own, reordered
-        out.append("own_order %s" % ",".join(own_shown(opts)))
-    if opts["own_hide"] or opts["chal_hide"]:           # ... and hidden (a challenge by its game-mode index)
-        out.append("own_hide %s" % ",".join(opts["own_hide"] + opts["chal_hide"]))
-    for e, v in opts["own_text"].items():               # ... and their help and phrases (ownword: the line they go on)
-        out.append("ownword %s|%s" % (e, (own_words or {}).get(e) or e))
-        if v.get("phrases"):
-            out.append(_phrase_line("@" + e, v["phrases"], v.get("phrase_secs")))
-        if v.get("help"):
-            out.append("help @%s|%s" % (e, v["help"]))
+    # Simon (2026-12-17): PAD draws the whole start menu - the game's own entries and co-op's own off it (the tree's
+    # entries play their games), the top level a level of ours
+    out.append("takeover")
+    if comp_flag and any(n["kind"] == "coop" and n.get("game") == "comp" for _p, n in _walk(tree)):
+        out.append("compflag %d" % int(comp_flag))
+    if opts["top_style"]:
+        out.append("fstyle |%s" % opts["top_style"])
     for g, v in opts["style_order"].items():            # ... co-op's styles in the owner's order (pad_mode_runtime.c sorder)
         if v != list(ORDER_STYLES):
             out.append("sorder %d|%s" % (ORDER_GROUPS.index(g), ",".join(str(ORDER_STYLES.index(st)) for st in v)))
@@ -585,8 +681,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             out.append(_phrase_line("@" + key, v["phrases"], v.get("phrase_secs")))
         if v.get("help"):
             out.append("help @%s|%s" % (key, v["help"]))
-    for node in tree:                                   # ... and each top-level folder's own big word
-        if node.get("caption") and node["kind"] in ("folder", "flipper", "modes"):
+    for node in tree:                                   # ... and each top-level box's own big word (entries too)
+        if node.get("caption"):
             out.append("fcaption %s|%s" % (node["name"], node["caption"]))
     if opts["hold"] != "both":                          # Simon (2026-12-14): the modder's controls
         out.append("back_hold %s" % opts["hold"])
@@ -600,11 +696,6 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
-    for k, w in sorted(opts["coop_hints"].items()):     # Simon (2026-12-15): ... and its hints (coophint)
-        out.append("coophint %s|%s" % (k, w))
-    for k, _pad, _g in COOP_KINDS:                      # the owner's names for co-op's entries (coopname)
-        if k in opts["coop_names"]:
-            out.append("coopname %s|%s" % (k, opts["coop_names"][k]))
     for k in WORD_KEYS:                                 # Simon (2026-12-14): the owner's words for the menu
         if k in opts["words"]:
             out.append("word %s|%s" % (k, opts["words"][k]))
@@ -619,14 +710,12 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             if len(_path(path, node)) <= PATH_MAX:
                 out.append("fword %s|%s|%s" % (_path(path, node), k, w))
     for path, node in _walk(tree):                      # ... and the phrases a name line swaps with
-        if node.get("phrases") and len(_path(path, node)) <= PATH_MAX and not (node["kind"] in ("hold", "coop") and not path):
+        if node.get("phrases") and len(_path(path, node)) <= PATH_MAX:
             out.append(_phrase_line(_path(path, node), node["phrases"], node.get("phrase_secs")))
     if opts["style"] == "back":
         out.append("style back")
     if opts["style"] == "list":
         out.append("style list")
-        if opts["top"] == "one":
-            out.append("list_top one")
     # Simon (2026-12-14): what is in Not used is left off the card - a folder PAD fills put there takes its entries
     # with it (it is not added at the end of PRACTICE as an unplaced one is); one of its entries moved there is left out
     gone = {n["kind"] for _p, n in _walk(clean(unused or [])) if n["kind"] in FILLED_KINDS}
@@ -653,17 +742,11 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
                 % (full.replace("/", " > "), PATH_MAX), "warning")
             continue
         kind = node["kind"]
-        if kind == "coop":                              # Simon (2026-12-15): a co-op entry
-            if not path:
-                say("Practice menu: %s is not in a folder, so it is left off." % node["name"], "warning")
-                continue
+        if kind == "coop":                              # Simon (2026-12-15): a co-op entry (2026-12-17: the top too)
             out.append("coopgame %s|%s|%d|%d" % (path, node["name"], game_kind_no(node["game"]),
                                                   dict((st, n) for st, n, _l in COOP_STYLES)[node["coop_style"]]))
             entries += 1
         elif kind == "hold":
-            if not path:
-                say("Practice menu: %s is not in a folder, so it is left off." % node["name"], "warning")
-                continue
             if node.get("times"):                       # Simon (2026-12-14): a timed free practice
                 out.append("ttime %s|%s|%s" % (path, node["name"], ",".join(str(m) for m in node["times"])))
                 entries += len(node["times"])
@@ -771,7 +854,7 @@ def summary(tree, opts=None):
         return ", ".join(parts) + " (stepped through one at a time; both flipper buttons held go back)"
     if opts["style"] == "back":
         return ", ".join(parts) + " (stepped through one at a time, with a BACK step; both flipper buttons held go back)"
-    return ", ".join(parts) + " (as a list%s)" % (", in one PRACTICE folder" if opts["top"] == "one" else "")
+    return ", ".join(parts) + " (as a list)"
 
 
 #: what PAD draws for the game's start menu on the Practice menu page (Simon, 2026-12-13: "a mockup of the game screen -
@@ -990,6 +1073,9 @@ def coop_due(project, raw):
     the layout *raw* (the sidecar's record) holds no co-op game yet. Once the layout is kept they are the map's, with
     co-op's own entries off; co-op itself (its games, styles and the operator's rows) runs as before."""
     raw = raw if isinstance(raw, dict) else {}
+    if raw.get("v") == LAYOUT_V:                        # Simon (2026-12-17): added once, then the owner's
+        return (not raw.get("coop_added") and not has_coop_games(raw.get("tree") if isinstance(raw.get("tree"), list)
+                                                                 else []) and bool(coop_today(project, raw)))
     if raw.get("coop_own") == "off":
         return False
     if isinstance(raw.get("tree"), list) and has_coop_games(raw["tree"]):
@@ -1170,34 +1256,23 @@ def list_help(opts=None):
 
 def screen(project=None, opts=None):
     """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own), its
-    List's help and colours as *opts* set them."""
+    List's help and colours as *opts* set them. Simon (2026-12-17: "create this lot from scratch and replace the Stern
+    system"): PAD draws the whole start menu, so the game's own entries and co-op's own are not drawn beside the map's
+    (they are entries of the map now): ``takeover``, and ``coop_on`` whether the card has co-op for an entry to play."""
     o = clean_options(opts)
     pad = {k: w for k, w, _n in WORDS}
     word = lambda k: o["words"].get(k) or pad[k]              # noqa: E731
-    # Simon (2026-12-14: "shouldn't coop mode be showing in the chart?"): with co-op on the card, its entries are on
-    # the start menu after the game's own (pad_mode_runtime.c's chooser; which team entries show is the co-op grid's)
-    entries = coop_entries(project, o)
-    coop = [e["name"] for e in entries if not e["hidden"]]
-    # Simon (2026-12-15): co-op's games for the map's co-op entries, and co-op as it is today to copy onto the map
-    more = dict(coop_today=coop_today(project) if entries else [], coop_own=o["coop_own"], hint_room=HINT_ROOM,
-                coop_games=[[g, label] for g, _n, label in COOP_GAMES],
-                coop_styles=[[st, label] for st, _n, label in COOP_STYLES])
-    if o["coop_own"] == "off":                       # hidden from the start menu: not drawn on it
-        coop = []
-    more.update(own_game=own_shown(o), own_hidden=list(o["own_hide"]))   # Simon (2026-12-15): the game's own entries
-    more["own_branches"] = own_branches(project, o, entries)       # what they open, drawn on the map
-    # Simon (2026-12-16): STANDARD and CHALLENGE as folders of the map's own, ready for the map to put in, and the game's
-    # own games beside co-op's for an entry to play
-    more["own_folders"] = own_folders(project, o) if project else {}
-    more["ours_pos"] = o["ours_pos"]
-    more["own_all"] = list(dict.fromkeys(list(o["own_order"]) + list(OWN_ENTRIES)))   # the game's order, hidden ones too
-    more["coop_games"] = more["coop_games"] + [["own", "Standard (the game's own)"]] + [
-        ["chal%d" % n, name.title()] for n, name in enumerate(game_challenges(project) if project else [])]
-    more["chal_hide"] = list(o["chal_hide"])
-    more["chal_names"] = dict(zip([str(i) for i in game_challenge_indexes(project)], game_challenges(project)))
-    more["styles_off"] = styles_off(project)
-    return dict(SPIKE2_SCREEN, own=own_shown(o) + coop, coop=coop, coop_entries=entries, **more, help=list_help(o), rows=o["rows"], width=o["width"],
-                group=word("group"), back=word("back"),
+    coop_on = bool(coop_entries(project, o))
+    games = [[g, label] for g, _n, label in COOP_GAMES] + [["own", "Standard (the game's own)"]]
+    if game_has_comp(project):                          # Simon (2026-12-17): the game's own COMPETITION
+        games.append(["comp", "Competition (the game's own)"])
+    games += [["chal%d" % n, name.title()] for n, name in enumerate(game_challenges(project) if project else [])]
+    more = dict(takeover=True, coop_on=coop_on, hint_room=HINT_ROOM, coop_games=games, coop_own="off",
+                coop_styles=[[st, label] for st, _n, label in COOP_STYLES],
+                coop_today=[], own_game=[], own_hidden=[], own_branches={}, own_folders={}, ours_pos=None, own_all=[],
+                chal_hide=[], chal_names={}, styles_off=[], top_style=o["top_style"])
+    return dict(SPIKE2_SCREEN, own=[], coop=[], coop_entries=[], **more, help=list_help(o), rows=o["rows"],
+                width=o["width"], group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),
                        "play": word("hint_play")},
                 pad_words={k: w for k, w, _n in WORDS}, folder_keys=list(FOLDER_WORD_KEYS),
@@ -1205,6 +1280,7 @@ def screen(project=None, opts=None):
                 words=dict(o["words"]), word_list=[[k, w, n] for k, w, n in WORDS],
                 text=o["text"],
                 colors={k: o["colors"].get(k, d) for k, d, _w in COLORS})
+
 
 def game_modes(project):
     """The names of the game's own modes the card's GAME MODES folder lists, from the project's port ([] when PAD has
@@ -1222,17 +1298,23 @@ def game_modes(project):
 
 
 def problems(tree, opts=None):
-    """``{path: why}`` for the nodes the Write would leave off (too deep, a placeholder outside a folder)."""
+    """``{path: why}`` for the nodes the Write would leave off (too deep). Simon (2026-12-17): an entry may stand at the
+    top of the menu now."""
     out = {}
-    lead = len(ROOT_NAME) + 1 if card_tree([], opts) else 0       # List with one PRACTICE folder: its name counts
     for path, node in _walk(tree):
         full = _path(path, node)
-        if lead and len(full) + lead > PATH_MAX:
-            out[full] = ("Too deep for the machine: with all folders in one step the folder names come to more than %d "
-                         "characters." % PATH_MAX)
-            continue
         if len(full) > PATH_MAX:
             out[full] = "Too deep for the machine: the folder names come to more than %d characters." % PATH_MAX
-        elif node["kind"] in ("hold", "coop") and not path:
-            out[full] = "Not in a folder, so it is left off. Put it in a folder."
     return out
+
+
+def comp_flag_of(game_elf):
+    """The game's FG_PLAYER_COMPETITION_MODE_ACTIVE (its flag name table's index), read off the card's game program,
+    for an entry that plays COMPETITION (None when it can't be read: the game-mode pick alone then)."""
+    try:
+        from . import portchallenge as PC
+        from . import prolonged_comp as PCo
+        names = PC.flag_names(PC.Elf(game_elf))
+        return names.index(PCo.FLAG) if PCo.FLAG in names else None
+    except Exception:                                   # noqa: BLE001 - unreadable: none
+        return None

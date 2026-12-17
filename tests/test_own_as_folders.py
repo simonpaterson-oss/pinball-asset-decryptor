@@ -48,11 +48,11 @@ def test_the_card_lines(game):
     tree = P.clean([P.own_folders(game)["STANDARD"], P.own_folders(game)["CHALLENGE"]])
     assert tree[0]["from"] == "STANDARD"                                     # kept through clean
     out = P.arrange("", tree, opts={"own_hide": ["STANDARD", "CHALLENGE"], "ours_pos": 0}).splitlines()
-    assert "ours_pos 0" in out and "own_hide STANDARD,CHALLENGE" in out
+    # Simon (2026-12-17): PAD draws the whole start menu - the folders stand where the tree has them, no own_hide or
+    # ours_pos lines any more
+    assert "takeover" in out and not any(ln.startswith(("ours_pos", "own_hide", "own_order")) for ln in out)
     assert "coopgame STANDARD|STANDARD CHARACTERS|7|2" in out
     assert "coopgame CHALLENGE|KING OF THE MONSTERS TIME ATTACK|9|1" in out
-    assert "ours_pos" not in P.arrange("", tree).splitlines()[0]            # none: after the game's own as always
-    assert not any(ln.startswith("ours_pos") for ln in P.arrange("", tree).splitlines())
 
 
 def test_the_game_s_own_games_are_not_co_op_games(game):

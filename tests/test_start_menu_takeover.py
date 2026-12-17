@@ -113,3 +113,118 @@ def test_godzilla_le_116_names_where_its_menu_counts_down():
     with open(LE_PORT, encoding="utf-8") as f:
         port = f.read()
     assert "value start_menu_secs_at     500" in port                  # sp+336+164 at the menu's frame
+
+
+# ---- stage 2 (Simon, 2026-12-17: "Go ahead"): the page, the conversion of old layouts and the off switch ----------
+
+from pinball_decryptor.plugins.stern import practice_menu as PMn          # noqa: E402
+from pinball_decryptor.plugins.stern import start_menu as SMn             # noqa: E402
+from pinball_decryptor.plugins.stern import menu_settings as MS           # noqa: E402
+from pinball_decryptor.plugins.stern import service_menu as SM            # noqa: E402
+
+
+def _games(monkeypatch):
+    games = {"STANDARD": PMn._n("NORMAL PLAY", "coop"), "COMPETITION": PMn._n("ALL RANDOMNESS REMOVED", "coop"),
+             "CHALLENGE": PMn._n("CHALLENGE", "folder", [PMn._n("KOTM", "coop"), PMn._n("KOTM TA", "coop")])}
+    for k, g in (("STANDARD", "own"), ("COMPETITION", "comp")):
+        games[k].update(game=g, coop_style="normal", caption=k)
+    games["CHALLENGE"]["caption"] = "CHALLENGE"
+    monkeypatch.setattr(PMn, "game_entries", lambda project, opts=None: {k: PMn.clean([v])[0] for k, v in games.items()})
+    monkeypatch.setattr(PMn, "game_challenge_indexes", lambda p: [4, 5])
+
+
+def test_an_old_layout_becomes_the_whole_menu_in_the_order_it_showed(monkeypatch):
+    _games(monkeypatch)
+    folder = {"name": "TRAINING", "kind": "folder", "items": [{"name": "X", "kind": "hold"}]}
+    old = {"tree": [folder], "own_order": ["CHALLENGE", "STANDARD", "COMPETITION"], "own_hide": ["COMPETITION"],
+           "ours_pos": 1, "chal_hide": ["5"]}
+    tree, unused = PMn.takeover_tree("", old)
+    assert [n["name"] for n in tree] == ["CHALLENGE", "TRAINING", "NORMAL PLAY"]   # ours where ours_pos put them
+    assert [n["name"] for n in tree[0]["items"]] == ["KOTM"]                        # a challenge left off ...
+    assert [n["name"] for n in unused] == ["ALL RANDOMNESS REMOVED", "KOTM TA"]   # ... and COMPETITION: Not used
+    # no ours_pos: PAD's folders after the game's own, as the machine always listed them
+    tree, _u = PMn.takeover_tree("", {"tree": [folder]})
+    assert [n["name"] for n in tree] == ["NORMAL PLAY", "ALL RANDOMNESS REMOVED", "CHALLENGE", "TRAINING"]
+
+
+def test_a_kept_layout_is_the_tree_itself(tmp_path, monkeypatch):
+    _games(monkeypatch)
+    p = str(tmp_path)
+    mine = [{"name": "comp", "kind": "coop", "game": "comp", "coop_style": "normal", "caption": "Compete"},
+            {"name": "drills", "kind": "folder", "items": [{"name": "std", "kind": "coop", "game": "own"}]}]
+    PMn.save(p, mine, [], from_map=True)
+    raw = PMn._raw(p)
+    assert raw["v"] == PMn.LAYOUT_V and not any(k in raw for k in PMn.OLD_KEYS)
+    assert PMn.load(p) == PMn.clean(mine)
+    assert PMn.takeover_saved(p)
+    PMn.save_options(p, top_style="list", style="back")                 # an option change keeps the tree
+    assert PMn.load(p) == PMn.clean(mine) and PMn.options(p)["top_style"] == "list"
+
+
+def test_competition_is_an_entry_kind_and_entries_stand_at_the_top():
+    assert PMn.game_kind_no("comp") == PMn.COMP_KIND == 16
+    tree = PMn.clean([{"name": "all randomness removed", "kind": "coop", "game": "comp", "caption": "competition"},
+                      {"name": "kotm", "kind": "coop", "game": "chal0"}, {"name": "later", "kind": "hold"}])
+    out = PMn.arrange("", tree, opts={"top_style": "list"}, comp_flag=17).splitlines()
+    assert out[:3] == ["takeover", "compflag 17", "fstyle |list"]
+    assert "fcaption ALL RANDOMNESS REMOVED|COMPETITION" in out
+    assert "coopgame |ALL RANDOMNESS REMOVED|16|1" in out and "coopgame |KOTM|8|1" in out and "hold |LATER" in out
+    assert PMn.problems(tree) == {}
+    # no COMPETITION entry: no flag line
+    assert "compflag 17" not in PMn.arrange("", tree[1:], comp_flag=17).splitlines()
+
+
+def test_the_page_offers_competition_and_hides_nothing_beside_the_map():
+    scr = PMn.screen("")
+    assert scr["takeover"] and scr["own"] == [] and scr["coop_entries"] == [] and scr["own_branches"] == {}
+    assert ["own", "Standard (the game's own)"] in scr["coop_games"]
+    js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert "const tk = !!scr.takeover;" in js and "pm-tk-root" in js
+    assert 'const GAME_OWN = (k) => k === "own" || k === "comp"' in js     # the game's own games need no co-op
+
+
+# ---- the off switch (Simon, 2026-12-17: "This entire system should have an off facility. On by default")
+
+def test_the_custom_start_menus_are_on_by_default_and_switch_off(tmp_path):
+    p = str(tmp_path)
+    assert SMn.load(p)["menus"] is True and not SMn.wants(p)
+    SMn.save_menus(p, False)
+    assert SMn.load(p) == {"count": None, "menus": False} and SMn.wants(p)
+    assert SMn.cfg_text(SMn.load(p)) == "menus off\n"
+    SMn.save_menus(p, True)
+    assert SMn.STAGED_KEY not in __import__("pinball_decryptor.core.staged_changes", fromlist=["x"]).load(p)
+    assert SMn.cfg_text({"count": None, "menus": True}, menus_row=0x7a4e58) == "menus_row 0x007a4e58\n"
+    # switched off for the card, the row is not written (it would switch nothing)
+    assert SMn.cfg_text({"count": None, "menus": False}, menus_row=0x7a4e58) == "menus off\n"
+
+
+def test_the_row_and_its_words():
+    assert SMn.MENUS_HELP == "This will disable all custom code start menus"   # Simon's words
+    assert len(SMn.MENUS_HELP) <= 63
+    assert MS.SETTINGS[MS.CUSTOM_MENUS][1] == "CUSTOM START MENUS"
+    assert "custom_menus" in SM.TICK_KEYS and "custom_menus" in SM.ENGINE_ORDER and "custom_menus" in SM.SMENU_KEYS
+    from pinball_decryptor.plugins.stern import engine as E
+    row = E._StartMenuRowMenu("custom_menus", "", None).wanted()
+    assert row[1] == 2 and row[3]["onoff"] and row[3]["default"] == 2   # Off / On, On by default
+    from pinball_decryptor.webui.tabs import svcmenu as SV
+    tip = dict((k, t) for k, _n, t in SV.SETTINGS)["custom_menus"]
+    assert "as Stern made it" in tip and "On by default" in tip
+    js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "attractmenu.js"), encoding="utf-8").read()
+    assert "goto-start-menus" in js and "exactly as Stern made it" in js
+
+
+def test_the_runtime_leaves_the_games_own_menu_alone_when_off():
+    src = _rt()
+    assert 'str_eq(s, "menus off")' in src and 'str_starts(s, "menus_row ")' in src
+    gate = _lift(src, "static int custom_menus_off(void)")
+    assert "smc_menus_card_off ||" in gate and "== 0u" in gate
+    frame = src[src.index("static void challenge_menu_frame(pm_reg *r)\n{"):]
+    frame = frame[:frame.index("\n}\n")]
+    assert frame.index("if (custom_menus_off()) {") < frame.index("own_menu_arrange(")   # before anything is changed
+    assert "    if (custom_menus_off()) return 0;                         /* Simon (2026-12-17): the game's own menu alone */" in src
+    comp = _lift(src, "static int comp_row_off(void)")
+    assert "if (smc_menus_card_off || (smc_menus_row && " in comp        # no PROLONGED entry either
+    sty = _lift(src, "static int sty_wanted(void)")
+    assert sty.index("if (custom_menus_off()) return 0;") < sty.index("return coop.on")   # an IF in front of co-op's

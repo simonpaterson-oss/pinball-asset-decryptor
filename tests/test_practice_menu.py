@@ -19,7 +19,7 @@ def test_simons_layout_is_the_lines_proven_in_the_emulator():
     got = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36).splitlines()
     head = ["row\t0x007a0000", "left 60", "right 59", "action 34", "gfx practice.padgfx", "ftq_gfx flipper.padgfx",
             "ftq_name POST PASS"]
-    tree = ["start 36",
+    tree = ["start 36", "takeover",                       # Simon (2026-12-17): PAD draws the whole start menu
             "hold BASIC TRAINING|TARGET PRACTICE", "hold BASIC TRAINING|SCOOPS AND LOOPS",
             "ftq_folder FLIPPER TRAINING/FLIPPER SKILLS 1", "ftq_time 10", "ftq_time 5", "ftq_time 1",
             "hold FLIPPER TRAINING|FLIPPER SKILLS 2", "hold FLIPPER TRAINING|FLIPPER SKILLS 3",
@@ -54,8 +54,9 @@ def test_names_fit_the_screen_and_the_runtime():
     got = PMn.arrange(CFG, PMn.clean(deep), log=lambda t, lvl: said.append(t))
     assert "hold " not in got
     assert said and "too deep" in said[0]
+    # Simon (2026-12-17): the top of the menu is a level of PAD's own - an entry may stand there
     loose = PMn.arrange(CFG, PMn.clean([{"name": "Lonely", "kind": "hold"}]), log=lambda t, lvl: said.append(t))
-    assert "hold " not in loose and "not in a folder" in said[-1]
+    assert "hold |LONELY" in loose.splitlines()
 
 
 def test_the_runtime_keeps_room_for_the_paths_and_names():
@@ -70,20 +71,26 @@ def test_the_runtime_keeps_room_for_the_paths_and_names():
 
 def test_the_layout_is_kept_in_the_project(tmp_path):
     project = str(tmp_path)
-    assert PMn.load(project) is None
+    # Simon (2026-12-17): the whole start menu - the game's own STANDARD an entry of it, PAD's folders after it
+    std = PMn.game_entries(project)["STANDARD"]
+    assert (std["kind"], std["game"], std["caption"], std["name"]) == ("coop", "own", "STANDARD", "NORMAL PLAY")
+    assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
     PMn.save(project, PMn.EXAMPLE)
-    assert PMn.load(project) == PMn.clean(PMn.EXAMPLE)
+    assert PMn.load(project) == PMn.clean([std] + PMn.EXAMPLE)
     raw = json.load(open(os.path.join(project, ".staged_changes.json"), encoding="utf-8"))
-    assert raw[PMn.STAGED_KEY]["tree"][0]["name"] == "BASIC TRAINING"
+    assert raw[PMn.STAGED_KEY]["v"] == PMn.LAYOUT_V
+    assert [n["name"] for n in raw[PMn.STAGED_KEY]["tree"]][:2] == ["NORMAL PLAY", "BASIC TRAINING"]
     PMn.save(project, None)
-    assert PMn.load(project) is None
+    assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
 
 
 def test_the_engine_lays_the_cfg_out_by_the_project():
     src = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "plugins", "stern", "engine.py"),
                encoding="utf-8").read()
     body = src[src.index("def _mode_select_cfg("):src.index("def _game_history_cfg(")]
-    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project),\n" in body and "own_words=_PMn.own_words_now(project))" in body and "opts = _PMn.options(project)" in body
+    assert "cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project),\n" in body
+    assert "own_words=_PMn.own_words_now(project)," in body and "opts = _PMn.options(project)" in body
+    assert "comp_flag=_PMn.comp_flag_of(game_elf))" in body           # Simon (2026-12-17): COMPETITION's flag
     assert body.index("cfg += ftq") < body.index("_PMn.arrange") < body.index("f.write(cfg)")
 
 
@@ -92,18 +99,17 @@ def test_the_page_is_told_what_the_write_would_leave_off():
         {"name": "C" * 10, "kind": "hold"}]}]}, {"name": "Lonely", "kind": "hold"}])
     why = PMn.problems(deep)
     assert any("Too deep" in w for w in why.values())
-    assert why["LONELY"].startswith("Not in a folder")
+    assert "LONELY" not in why                          # Simon (2026-12-17): an entry may stand at the top
     assert PMn.problems(PMn.clean(PMn.EXAMPLE)) == {}
 
 
 def test_the_start_menu_drawing_is_spike2s_until_pad_reads_a_machines_own():
     scr = PMn.screen("")
     assert scr["source"] == "pad" and scr["group"] == "PRACTICE"
-    assert scr["own"] == ["STANDARD", "COMPETITION", "CHALLENGE"]
+    # Simon (2026-12-17): PAD draws the whole start menu - the game's own entries are the map's, not drawn beside it
+    assert scr["takeover"] and scr["own"] == [] and scr["own_branches"] == {}
     assert (scr["change"], scr["open"], scr["pick"], scr["hold"]) == (
         "USE FLIPPERS TO CHANGE", "ACTION TO OPEN", "START TO SELECT", "NOT SET UP YET")
-    scr["own"].append("X")
-    assert PMn.screen("")["own"] == ["STANDARD", "COMPETITION", "CHALLENGE"]   # a copy each time
     assert PMn.game_modes("") == []
 
 
@@ -118,7 +124,7 @@ def test_the_page_saves_the_maps_layout(tmp_path, monkeypatch):
     assert PMn.load(str(tmp_path))[0] == {"name": "DRILLS", "kind": "folder",
                                           "items": [{"name": "RAMP SHOTS", "kind": "hold", "items": []}]}
     tab.set_practice_layout(False)
-    assert PMn.load(str(tmp_path)) is None
+    assert PMn.load(str(tmp_path)) == PMn.takeover_tree(str(tmp_path), {})[0]   # the plain menu
 
 
 def test_the_map_steps_the_screen_as_the_runtime_does():
@@ -147,9 +153,10 @@ def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
         return {k: o[k] for k in ("style", "top")}
     assert two(PMn.options(project)) == {"style": "step", "top": "steps"}
     assert two(PMn.save_options(project, style="list", ends="back")) == {"style": "list", "top": "steps"}   # no ends
-    assert PMn.load(project) == PMn.clean(PMn.PLAIN)          # the settings kept beside the plain menu's layout
+    plain = PMn.takeover_tree(project, {})[0]
+    assert PMn.load(project) == plain                         # the settings kept beside the plain menu's layout
     PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
-    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(PMn.EXAMPLE)
+    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(plain[:1] + PMn.EXAMPLE)
     assert PMn.save_options(project, style="sideways")["style"] == "step"   # unknown words: the default
     PMn.save(project, None)
     assert PMn.options(project)["style"] == "step"
@@ -164,26 +171,23 @@ def test_step_through_writes_the_same_lines_as_before():
 def test_the_list_writes_its_settings():
     tree = PMn.clean(PMn.EXAMPLE)
     got = PMn.arrange(CFG, tree, 36, opts={"style": "list"}).splitlines()
-    assert got[got.index("start 36") + 1] == "style list"
+    assert "style list" in got
     assert "list_top one" not in got and not any(ln.startswith("list_ends") for ln in got)
+    # Simon (2026-12-17): "All in one step" is a folder of the tree itself now - the card never wraps it
     got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one"}).splitlines()
-    assert "list_top one" in got
-    # one PRACTICE step: every folder inside PRACTICE MENU
-    assert "hold PRACTICE MENU/BASIC TRAINING|TARGET PRACTICE" in got
-    assert "ftq_folder PRACTICE MENU/FLIPPER TRAINING/FLIPPER SKILLS 1" in got
-    assert "modes_folder PRACTICE MENU/GAME MODES" in got
+    assert "list_top one" not in got and "hold BASIC TRAINING|TARGET PRACTICE" in got
     # an earlier Write's style lines never doubled
-    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one"})
+    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list"})
     assert again.count("style list") == 1
-    assert "PRACTICE MENU" in PMn.summary(tree, {"style": "list", "top": "one"}) or "one PRACTICE folder" in \
-        PMn.summary(tree, {"style": "list", "top": "one"})
 
 
 def test_one_practice_step_counts_its_folder_in_the_room():
     tree = PMn.clean([{"name": "A" * 24, "kind": "folder", "items": [{"name": "B" * 24, "kind": "folder", "items": [
         {"name": "C", "kind": "hold"}]}]}])
     assert PMn.problems(tree) == {}
-    assert any("all folders in one step" in w for w in PMn.problems(tree, {"style": "list", "top": "one"}).values())
+    # Simon (2026-12-17): a layout kept with every folder in one PRACTICE step keeps that step, a folder of the tree
+    got, _u = PMn.takeover_tree("", {"style": "list", "top": "one", "tree": tree})
+    assert [n["name"] for n in got] == ["NORMAL PLAY", PMn.ROOT_NAME] and got[1]["items"] == tree
 
 
 def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():
@@ -226,9 +230,9 @@ def test_the_page_saves_the_style(tmp_path, monkeypatch):
     tab = PO.PlayOptionsTab.__new__(PO.PlayOptionsTab)
     monkeypatch.setattr(tab, "_project", lambda: str(tmp_path), raising=False)
     monkeypatch.setattr(tab, "publish", lambda: None, raising=False)
-    assert tab.set_practice_options({"style": "list", "top": "one", "junk": 1})
+    assert tab.set_practice_options({"style": "list", "top_style": "back", "junk": 1})
     got = PMn.options(str(tmp_path))
-    assert (got["style"], got["top"]) == ("list", "one")
+    assert (got["style"], got["top_style"]) == ("list", "back")
     assert tab._practice(str(tmp_path))["options"]["style"] == "list"
 
 
@@ -237,7 +241,7 @@ def test_the_page_saves_the_style(tmp_path, monkeypatch):
 def test_step_through_with_back_writes_its_line():
     tree = PMn.clean(PMn.EXAMPLE)
     got = PMn.arrange(CFG, tree, 36, opts={"style": "back"}).splitlines()
-    assert got[got.index("start 36") + 1] == "style back" and "style list" not in got
+    assert "style back" in got and "style list" not in got
     assert PMn.STYLES == ("step", "back", "list")
     assert "BACK step" in PMn.summary(tree, {"style": "back"})
 
@@ -297,10 +301,9 @@ def test_help_lines_are_kept_and_written():
     tree = PMn.clean(tree)
     assert tree[1]["items"][0]["help"].startswith("Hold and pass the ball.")
     assert len(tree[1]["items"][0]["help"]) == PMn.HELP_MAX
-    got = PMn.arrange(CFG, tree, 36, opts={"style": "list", "top": "one"}).splitlines()
-    assert any(ln.startswith("help PRACTICE MENU/FLIPPER TRAINING/FLIPPER SKILLS 1|Hold and pass the ball.")
-               for ln in got)
-    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list", "top": "one"})
+    got = PMn.arrange(CFG, tree, 36, opts={"style": "list"}).splitlines()
+    assert any(ln.startswith("help FLIPPER TRAINING/FLIPPER SKILLS 1|Hold and pass the ball.") for ln in got)
+    again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list"})
     assert sum(1 for ln in again.splitlines() if ln.startswith("help ")) == 1      # never doubled
     src = _rt()
     assert 'str_starts(p, "help ")' in src and "flist_help_of(" in src
@@ -405,19 +408,21 @@ def test_the_screen_carries_the_branches():
 
 def test_the_game_own_entries_text_goes_on_the_card():
     """Simon (2026-12-15: "expose ALL aspects of all menu items including challenge, standard"): STANDARD's help text
-    and the phrases its big line takes turns with, kept in the options and written as the runtime reads them."""
+    and the phrases its big line takes turns with. Simon (2026-12-17): STANDARD is an entry of the map now, so an old
+    layout's words go onto that entry and are written as any entry's."""
     o = PMn.clean_options({"own_text": {"STANDARD": {"help": "Play | the game", "phrases": ["play now", ""],
                                                      "phrase_secs": [3, 11]},
                                         "NOPE": {"help": "x"}, "COMPETITION": {}}})
     assert o["own_text"] == {"STANDARD": {"help": "Play the game", "phrases": ["PLAY NOW"], "phrase_secs": [3, 2]}}
-    out = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts=o, own_words={"STANDARD": "NORMAL GAME"}).splitlines()
-    assert "ownword STANDARD|NORMAL GAME" in out                  # the line as the card has it (the Text tab's words)
-    assert "phrase @STANDARD|3000|PLAY NOW|2000" in out
-    assert "help @STANDARD|Play the game" in out
-    assert not [ln for ln in out if ln.startswith("ownword COMPETITION")]
-    # written again over its own output: the lines are not doubled
-    again = PMn.arrange("\n".join(out), PMn.clean(PMn.EXAMPLE), 36, opts=o).splitlines()
-    assert again.count("ownword STANDARD|STANDARD") == 1 and again.count("phrase @STANDARD|3000|PLAY NOW|2000") == 1
+    tree, _u = PMn.takeover_tree("", dict(o, tree=PMn.EXAMPLE))
+    std = tree[0]
+    assert (std["help"], std["phrases"], std["phrase_secs"]) == ("Play the game", ["PLAY NOW"], [3, 2])
+    out = PMn.arrange(CFG, tree, 36, opts=o).splitlines()
+    assert "fcaption NORMAL PLAY|STANDARD" in out and "coopgame |NORMAL PLAY|7|1" in out
+    assert "phrase NORMAL PLAY|3000|PLAY NOW|2000" in out and "help NORMAL PLAY|Play the game" in out
+    assert not [ln for ln in out if ln.startswith("ownword ")]
+    again = PMn.arrange("\n".join(out), tree, 36, opts=o).splitlines()
+    assert again.count("phrase NORMAL PLAY|3000|PLAY NOW|2000") == 1
 
 
 def test_the_runtime_reads_the_own_entries_lines():
@@ -485,8 +490,8 @@ def test_a_challenge_left_off_goes_on_the_hide_line_by_its_index():
     left off the start menu by its game-mode index (the runtime's own_menu_hidden takes an index as it takes a name)."""
     o = PMn.clean_options({"chal_hide": ["5", "x", 0, 7], "own_hide": ["COMPETITION"]})
     assert o["chal_hide"] == ["5", "7"]
-    assert "own_hide COMPETITION,5,7" in PMn.arrange("", [], None, opts=o).splitlines()
-    assert "own_hide 5" in PMn.arrange("", [], None, opts=PMn.clean_options({"chal_hide": [5]})).splitlines()
+    # Simon (2026-12-17): PAD draws the whole menu - a challenge left off is in Not used, no hide line
+    assert not [ln for ln in PMn.arrange("", [], None, opts=o).splitlines() if ln.startswith("own_hide")]
 
 
 def test_co_ops_styles_and_team_games_in_the_owners_order():

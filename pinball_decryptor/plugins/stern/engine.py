@@ -14098,6 +14098,9 @@ def _own_menu_changed(project):
     entries (practice_menu.py ``own_order`` / ``own_hide``)."""
     from . import practice_menu as _PMn
     try:
+        # Simon (2026-12-17): a start menu laid out since PAD draws it whole always goes on the card
+        if _PMn.takeover_saved(project):
+            return True
         o = _PMn.options(project)
         return bool(o["own_hide"]) or _PMn.own_shown(o) != list(_PMn.OWN_ENTRIES)
     except Exception:                                   # noqa: BLE001 - unreadable: none
@@ -14126,7 +14129,7 @@ class _NoPracticeMenu:
         self.setting = type("_Row", (), {"live": 0})()   # no row: the runtime reads none
 
     def log(self, text, level="info"):
-        if not str(text).startswith(("Practice mode:", "Flipper Techniques:", "Practice menu: under PRACTICE")):
+        if not str(text).startswith(("Practice mode:", "Flipper Techniques:", "Practice menu: under PRACTICE", "Start menu: PAD draws")):
             self._log(text, level)
 
 
@@ -14248,13 +14251,20 @@ class _StartMenuRowMenu(_MusicModeMenu):
     or a folder's. It starts at the project's own value (the Play options page)."""
 
     #: (caption, what it does)
-    _WORDS = {"menu_countdown": ("MENU COUNTDOWN", "the seconds the start menu waits before it closes, 10 to 60")}
+    _WORDS = {"menu_countdown": ("MENU COUNTDOWN", "the seconds the start menu waits before it closes, 10 to 60"),
+              # Simon (2026-12-17): "make it very clear that this will allow the operator to completely turn off all
+              # custom code Start menus and restore standard Stern ones"
+              "custom_menus": ("CUSTOM START MENUS", "Off turns every custom start menu off and brings back the "
+                                                     "game's own start menu as Stern made it; On by default")}
 
     def __init__(self, key, project, log):
         from . import start_menu as _SMn
         self.KEY = key
-        values, opts = _SMn.COUNT_VALUES, {"from_zero": True, "low": _SMn.COUNT_MIN,
-                                           "default": _SMn.count_row_default(project), "help_text": _SMn.COUNT_HELP}
+        if key == _SMn.MENUS_KEY:                       # Simon (2026-12-17): Off / On, On by default
+            values, opts = 2, {"onoff": True, "default": 2, "help_text": _SMn.MENUS_HELP}
+        else:
+            values, opts = _SMn.COUNT_VALUES, {"from_zero": True, "low": _SMn.COUNT_MIN,
+                                               "default": _SMn.count_row_default(project), "help_text": _SMn.COUNT_HELP}
         self.opts = opts
         super().__init__(values, (), log)
 
@@ -14284,6 +14294,12 @@ def _start_menu_jobs(project, log):
     from . import service_menu as _SvM
     from . import start_menu as _SMn
     on = _SvM.on_keys(project)
+    if _SMn.MENUS_KEY in on and not _SMn.load(project)["menus"]:
+        # Simon (2026-12-17): the custom start menus are off for the card, so their row would switch nothing
+        on = [k for k in on if k != _SMn.MENUS_KEY]
+        if log:
+            log("Start menu: CUSTOM START MENUS is not put in the operator menu: the custom start menus are switched off "
+                "on the Start menu page, so the card has the game's own start menu.", "warning")
     return [_StartMenuRowMenu(k, project, log) for k in _SMn.ROW_KEYS if k in on]
 
 
@@ -14293,7 +14309,12 @@ def _start_menu_cfg(project, menus, work, only):
     from . import start_menu as _SMn
     rows = {m.KEY: m.setting.live for m in menus if m.ok and not m.placeholder}
     settings = _SMn.load(project)
-    text = _SMn.cfg_text(settings, rows.get(_SMn.COUNT_KEY, 0), only=only)
+    text = _SMn.cfg_text(settings, rows.get(_SMn.COUNT_KEY, 0), only=only, menus_row=rows.get(_SMn.MENUS_KEY, 0))
+    if not settings["menus"]:                           # Simon (2026-12-17)
+        _lg = getattr(next(iter(menus), None), "log", None)
+        if _lg:
+            _lg("Start menu: the custom start menus are switched off, so the card has the game's own start menu as "
+                "Stern made it.", "info")
     if not text.strip() or text.strip() == "only":
         return ""
     os.makedirs(_lp(work), exist_ok=True)
@@ -14582,8 +14603,9 @@ def _mode_select_cfg(menu, work, port=None, only=False, game_elf=None, text_edit
                     menu.log("Practice menu: PAD's lettering for the list could not be made, so the folders step "
                              "through one at a time.", "warning")
                 cfg = _PMn.arrange(cfg, tree, start, menu.log, opts, unused=_PMn.load_unused(project),
-                                   own_words=_PMn.own_words_now(project))   # Simon (2026-12-15): own entries' lines
-                menu.log("Practice menu: under PRACTICE on the start menu: %s." % _PMn.summary(tree, opts), "info")
+                                   own_words=_PMn.own_words_now(project),   # Simon (2026-12-15): own entries' lines
+                                   comp_flag=_PMn.comp_flag_of(game_elf))   # Simon (2026-12-17): COMPETITION's flag
+                menu.log("Start menu: PAD draws the whole start menu: %s." % _PMn.summary(tree, opts), "info")
                 if no_practice:
                     menu.log("Start menu: the Start menu map's co-op games and the game's own entries as arranged "
                              "there are on the start menu. Practice Mode is not ticked, so no practice entries are.",

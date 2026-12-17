@@ -147,10 +147,14 @@ class PlayOptionsTab(TabService):
         try:
             from ...plugins.stern import service_menu as SM
             from ...plugins.stern import start_menu as SMn
-            return {"count": SMn.load(project)["count"], "count_min": SMn.COUNT_MIN, "count_max": SMn.COUNT_MAX,
+            got = SMn.load(project)
+            return {"count": got["count"], "count_min": SMn.COUNT_MIN, "count_max": SMn.COUNT_MAX,
                     "count_step": SMn.COUNT_STEP, "game_count": SMn.GAME_COUNT,
                     "count_row": SMn.COUNT_KEY in SM.on_keys(project), "count_help": SMn.COUNT_HELP,
-                    "count_known": SMn.countdown_known(project)}
+                    "count_known": SMn.countdown_known(project),
+                    # Simon (2026-12-17): the custom start menus on or off for the card, and their service menu row
+                    "menus": got["menus"], "menus_row": SMn.MENUS_KEY in SM.on_keys(project),
+                    "menus_help": SMn.MENUS_HELP}
         except Exception:                                   # noqa: BLE001 - shown as the game's own
             return {}
 
@@ -176,13 +180,34 @@ class PlayOptionsTab(TabService):
         return True
 
     @rpc
-    def set_start_menu_row(self, on):
-        """MENU COUNTDOWN on the card or not: the Service menu tab's own row switch."""
+    def set_start_menu_row(self, on, key=None):
+        """MENU COUNTDOWN (or *key*, Simon 2026-12-17: CUSTOM START MENUS) on the card or not: the Service menu tab's
+        own row switch."""
         from ...plugins.stern import start_menu as SMn
+        key = key if key in SMn.ROW_KEYS else SMn.COUNT_KEY
         svc = self.window.service("svcmenu")
-        ok = bool(svc is not None and svc.set_row(SMn.COUNT_KEY, bool(on)))
+        ok = bool(svc is not None and svc.set_row(key, bool(on)))
         self.publish()
         return ok
+
+    @rpc
+    def set_start_menus(self, on):
+        """Simon (2026-12-17: "This entire system should have an off facility. On by default"): the custom start menus
+        on (PAD draws the start menu) or off (the game's own start menu as Stern made it) for the card."""
+        modes = self._modes()
+        project = modes.project() if modes is not None else ""
+        if not project:
+            return False
+        from ...plugins.stern import start_menu as SMn
+        SMn.save_menus(project, bool(on))
+        self.publish()
+        svc = self.window.service("svcmenu")
+        if svc is not None and hasattr(svc, "publish"):
+            try:
+                svc.publish()
+            except Exception:                               # noqa: BLE001 - it reads it when it is shown
+                pass
+        return True
 
     def _flipper(self, project):
         """The Flipper Techniques page (Simon, 2026-12-12): its switch, the technique's name, the clip (or the stand-in
@@ -252,7 +277,7 @@ class PlayOptionsTab(TabService):
         project = self._project()
         if not project or not isinstance(changes, dict):
             return False
-        changes = {k: changes[k] for k in ("style", "top", "hold", "hold_ms", "action", "colors", "width", "rows",
+        changes = {k: changes[k] for k in ("style", "top_style", "top", "hold", "hold_ms", "action", "colors", "width", "rows",
                                                 "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide", "style_order", "shape_order", "ours_pos")
                    if k in changes}
         if any(PMn.why_not(PMn.options(project), k, v, PMn.load(project)) for k, v in changes.items() if k in ("style", "hold")):
