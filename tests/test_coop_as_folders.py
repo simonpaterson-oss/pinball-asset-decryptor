@@ -84,7 +84,7 @@ def test_a_layout_with_co_op_games_already_is_left_alone(coop):
 
 def test_no_co_op_no_change(monkeypatch, tmp_path):
     monkeypatch.setattr(CP, "load", lambda p: False)
-    assert P.shown_tree(str(tmp_path)) == P.clean([P.game_entries(str(tmp_path))["STANDARD"]] + P.PLAIN)
+    assert P.shown_tree(str(tmp_path)) == P._styled(P.clean([P.game_entries(str(tmp_path))["STANDARD"]] + P.PLAIN), "step")
 
 
 def test_the_map_has_no_co_op_step_switch_nor_a_co_op_set_button():

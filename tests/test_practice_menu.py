@@ -19,7 +19,7 @@ def test_simons_layout_is_the_lines_proven_in_the_emulator():
     got = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36).splitlines()
     head = ["row\t0x007a0000", "left 60", "right 59", "action 34", "gfx practice.padgfx", "ftq_gfx flipper.padgfx",
             "ftq_name POST PASS"]
-    tree = ["start 36", "takeover",                       # Simon (2026-12-17): PAD draws the whole start menu
+    tree = ["start 36", "takeover", "fstyle |step",       # Simon (2026-12-17): PAD draws the whole start menu
             "hold BASIC TRAINING|TARGET PRACTICE", "hold BASIC TRAINING|SCOOPS AND LOOPS",
             "ftq_folder FLIPPER TRAINING/FLIPPER SKILLS 1", "ftq_time 10", "ftq_time 5", "ftq_time 1",
             "hold FLIPPER TRAINING|FLIPPER SKILLS 2", "hold FLIPPER TRAINING|FLIPPER SKILLS 3",
@@ -75,14 +75,15 @@ def test_the_layout_is_kept_in_the_project(tmp_path):
     std = PMn.game_entries(project)["STANDARD"]
     # Simon (2026-12-17): named STANDARD, the game's line under it its help
     assert (std["kind"], std["game"], std["name"], std["help"]) == ("coop", "own", "STANDARD", "NORMAL PLAY")
-    assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
+    # Simon (2026-12-17: "remove "menu" as a choice full stop"): every folder has a style of its own
+    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.PLAIN), "step")
     PMn.save(project, PMn.EXAMPLE)
-    assert PMn.load(project) == PMn.clean([std] + PMn.EXAMPLE)
+    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.EXAMPLE), "step")
     raw = json.load(open(os.path.join(project, ".staged_changes.json"), encoding="utf-8"))
     assert raw[PMn.STAGED_KEY]["v"] == PMn.LAYOUT_V
     assert [n["name"] for n in raw[PMn.STAGED_KEY]["tree"]][:2] == ["STANDARD", "BASIC TRAINING"]
     PMn.save(project, None)
-    assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
+    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.PLAIN), "step")
 
 
 def test_the_engine_lays_the_cfg_out_by_the_project():
@@ -122,7 +123,7 @@ def test_the_page_saves_the_maps_layout(tmp_path, monkeypatch):
     tree = [{"name": "drills", "kind": "folder", "items": [{"name": "ramp shots", "kind": "hold"}]},
             {"name": "GAME MODES", "kind": "modes"}]
     assert tab.set_practice_tree(tree)
-    assert PMn.load(str(tmp_path))[0] == {"name": "DRILLS", "kind": "folder",
+    assert PMn.load(str(tmp_path))[0] == {"name": "DRILLS", "kind": "folder", "style": "step",
                                           "items": [{"name": "RAMP SHOTS", "kind": "hold", "items": []}]}
     tab.set_practice_layout(False)
     assert PMn.load(str(tmp_path)) == PMn.takeover_tree(str(tmp_path), {})[0]   # the plain menu
@@ -157,7 +158,7 @@ def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
     plain = PMn.takeover_tree(project, {})[0]
     assert PMn.load(project) == plain                         # the settings kept beside the plain menu's layout
     PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
-    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn.clean(plain[:1] + PMn.EXAMPLE)
+    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn._styled(PMn.clean(plain[:1] + PMn.EXAMPLE), "list")
     assert PMn.save_options(project, style="sideways")["style"] == "step"   # unknown words: the default
     PMn.save(project, None)
     assert PMn.options(project)["style"] == "step"
@@ -166,7 +167,7 @@ def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
 def test_step_through_writes_the_same_lines_as_before():
     tree = PMn.clean(PMn.EXAMPLE)
     assert PMn.arrange(CFG, tree, 36) == PMn.arrange(CFG, tree, 36, opts={"style": "step", "top": "one"})
-    assert "style " not in PMn.arrange(CFG, tree, 36)
+    assert not [ln for ln in PMn.arrange(CFG, tree, 36).splitlines() if ln.startswith("style ")]
 
 
 def test_the_list_writes_its_settings():
@@ -188,7 +189,7 @@ def test_one_practice_step_counts_its_folder_in_the_room():
     assert PMn.problems(tree) == {}
     # Simon (2026-12-17): a layout kept with every folder in one PRACTICE step keeps that step, a folder of the tree
     got, _u = PMn.takeover_tree("", {"style": "list", "top": "one", "tree": tree})
-    assert [n["name"] for n in got] == ["STANDARD", PMn.ROOT_NAME] and got[1]["items"] == tree
+    assert [n["name"] for n in got] == ["STANDARD", PMn.ROOT_NAME] and got[1]["items"] == PMn._styled(tree, "list")
 
 
 def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():
@@ -317,7 +318,7 @@ def test_the_controls_never_leave_the_menu_without_a_way_back(tmp_path):
     o = PMn.clean_options({"style": "step", "hold": "none"})
     assert o["hold"] == "both"                                    # Step through has no BACK step: the hold stays
     assert PMn.why_not({"style": "step"}, "hold", "none")
-    assert PMn.why_not({"style": "list", "hold": "none"}, "style", "step")
+    assert PMn.why_not({"style": "list", "hold": "none"}, "top_style", "step")   # Simon (2026-12-17): the top's own
     assert not PMn.why_not({"style": "list"}, "hold", "none")
     assert PMn.clean_options({"hold_ms": 777})["hold_ms"] == 1000
     got = PMn.arrange(CFG, PMn.clean(PMn.EXAMPLE), 36, opts={"style": "back", "hold": "left", "hold_ms": 2000,

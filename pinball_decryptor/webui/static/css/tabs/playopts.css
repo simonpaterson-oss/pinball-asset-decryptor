@@ -322,3 +322,7 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .mm-pool .pm-add-grid > .pm-new-back { --pc: #c9c04a; }
 .pm-board .mm-pool .pm-add-grid > .pm-new-help { --pc: #4aa3df; }
 .pm-board .mm-pool .pm-add-grid > .pm-padfree { --pc: #8a8f98; }
+
+/* Simon (2026-12-17): a Step level that ends with a BACK step */
+.pm-board .pm-chip-back { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #ff9a3c; color: #ff9a3c; border-radius: 9px; padding: 0 2px 0 6px; font-size: 11px; white-space: nowrap; }
+.pm-board .pm-chip-back .mm-x { margin-left: 2px; }

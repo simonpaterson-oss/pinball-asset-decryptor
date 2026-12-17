@@ -501,8 +501,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
 export function StyleBar({ m }) {
   const opts = m.options || { style: "step", top: "steps", hold: "both", hold_ms: 1000, action: "play", colors: {} };
   const set = (k, v) => call("attractmenu.set_practice_options", { [k]: v });
-  const off = opts.style !== "list";
-  const why = "Only for the List style.";
+  // the List's settings matter once any box on the map is a List
+  const anyList = opts.top_style === "list" || (function has(list) { return (list || []).some((n) => n.style === "list" || has(n.items)); })(m.tree);
+  const off = !anyList;
+  const why = "Only for a folder shown as a List. Pick List on a folder's box on the map first.";
   const holdWords = { both: "Both flippers", left: "Left flipper", right: "Right flipper", none: "No hold" };
   const holdTips = {
     both: "Hold both flipper buttons to go back a level.",
@@ -513,20 +515,9 @@ export function StyleBar({ m }) {
   const cols = opts.colors || {};
   const setColour = (k, v) => set("colors", { ...cols, [k]: v });
   return html`<div class="pm-style">
-    <div class="pm-style-row"><span class="pm-style-k">Menu style</span>
-      <${Seg} value=${opts.style} onChange=${(v) => set("style", v)} options=${[
-        { value: "step", label: "Step through", disabled: !!m.step_why, title: m.step_why || "One at a time, on the game's own start menu screen. The flippers step through a folder and go round at its ends. Action opens a folder. Holding the flippers goes back a level." },
-        { value: "back", label: "Step through with BACK", title: "The same, with a back step at the end of every folder. Action on it goes back a level." },
-        { value: "list", label: "List", title: "An open folder shows as a list over the dimmed start menu. Its last row goes back." },
-      ]} /></div>
-    ${/* Simon (2026-12-17): PAD draws the whole start menu - its top level has a style of its own, as any folder */""}
-    <div class="pm-style-row"><span class="pm-style-k">Top of the menu</span>
-      <${Seg} value=${opts.top_style || ""} onChange=${(v) => set("top_style", v || null)} options=${[
-        { value: "", label: "Same as the menu", title: "The first screen of the start menu works as the menu style above says." },
-        { value: "step", label: "Step through", disabled: opts.hold === "none", title: opts.hold === "none" ? "Step through needs a flipper hold to go back, and the hold is off." : "The first screen shows one entry at a time. Holding the flippers closes the menu." },
-        { value: "back", label: "Step through with BACK", title: "One at a time, with a BACK step at the end. Action on it closes the menu." },
-        { value: "list", label: "List", title: "The first screen is a list. Its last row closes the menu." },
-      ]} /></div>
+    ${/* Simon (2026-12-17: "Menu style is close to meaningless so remove those options"): each folder's style, and the
+       start menu's own, is picked on its box on the map */""}
+
     <div class="pm-style-row pm-style-off" title="The game always uses the Start button, so it can't be changed."><span class="pm-style-k">Start button</span>
       <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
     <div class="pm-style-row"><span class="pm-style-k">Action on an entry</span>
@@ -644,17 +635,24 @@ function TimeChip({ times, onSave, tip, open, onOpened, canClear, dragOff }) {
 }
 
 const STYLE_SHORT = { step: "Step", back: "Step+BACK", list: "List" };
+// a Step box that ends with a BACK step (the dock's BACK item put it there): its tag, × takes the BACK step off
+function BackTag({ on, onOff }) {
+  if (!on) return null;
+  return html`<span class="pm-chip pm-chip-back" title="This level ends with a BACK step: Action on it goes back a level.">↩ BACK<button
+    type="button" class="mm-x" title="Take the BACK step off" onClick=${(e) => { e.stopPropagation(); onOff(); }}>×</button></span>`;
+}
 function StyleChip({ value, top, m, onPick, game }) {
   const menu = (m.options || {}).style || "step";
   const noStep = (m.options || {}).hold === "none";     // no hold and no BACK step: no way back
-  return html`<select class="mm-val pm-style-chip" value=${value} onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
-      title=${top ? "How folders open, unless a folder has a style of its own."
-        : "How this folder opens on the machine. Step: one entry at a time on the game's own screen. Step + BACK: the same, with a BACK step at the end. List: a list over the start menu."}
+  // Simon (2026-12-17: "we don't need a step plus back because the user can just drag back on as an option"): Step or
+  // List here; a BACK step is the dock's BACK item, shown as its own tag (BackTag)
+  return html`<select class="mm-val pm-style-chip" value=${value === "back" ? "step" : value} onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
+      title=${top ? "How the first screen of the start menu shows its entries.\nStep: one at a time on the game's own screen.\nList: a list over the start menu, ending with a BACK row.\nDrag the BACK item onto it to end Step with a BACK step."
+        : "How this folder opens on the machine.\nStep: one entry at a time on the game's own screen.\nList: a list over the start menu, ending with a BACK row.\nDrag the BACK item onto it to end Step with a BACK step."}
       onChange=${(e) => onPick(e.currentTarget.value)}>
     ${game ? html`<option value="game" title="As the game shows it: no folder of PAD's.">As the game has it</option>` : null}
-    ${top ? null : html`<option value="" title=${`The menu's style: ${STYLE_SHORT[menu]}`}>Menu</option>`}
+    ${/* Simon (2026-12-17: "remove "menu" as a choice full stop"): each box has its own style */""}
     <option value="step" disabled=${noStep} title=${noStep ? "Step through needs a flipper hold to go back, and the hold is off." : ""}>Step</option>
-    <option value="back">Step+BACK</option>
     <option value="list">List</option>
   </select>`;
 }
@@ -1149,7 +1147,7 @@ export function PracticeMap({ m }) {
   // with a BACK step - the folder's style Step through with BACK (pad_mode_runtime.c frame_backs)
   const backWhy = (to) => {
     const menu = (m.options || {}).style || "step";
-    const has = (st, name) => `${name} already ends with a back step (its style is ${st === "list" ? "List" : "Step+BACK"}).`;
+    const has = (st, name) => (st === "list" ? `${name} is a List, which always ends with a BACK row.` : `${name} already ends with a BACK step.`);
     if (to === "root") {
       const st = tk ? (m.options || {}).top_style || menu : menu;
       return st === "step" ? "" : has(st, tk ? "The start menu" : "The top folder");
@@ -1304,6 +1302,11 @@ export function PracticeMap({ m }) {
     const listOf = target ? (how === "inside" ? target.items : find(next, target).list) : next;
     if (!moved) moved = { name: fresh(drag.what === "folder" ? "NEW FOLDER" : drag.what === "coop" ? "CO-OP GAME" : "NEW ENTRY", listOf), kind: drag.what, items: [] };
     if (moved.kind === "coop" && !moved.game) { moved.game = "coop"; moved.coop_style = "ask"; }
+    // Simon (2026-12-17): no "Menu" style - a new folder starts as the folder it goes in (the top: the start menu's)
+    if (OPENS[moved.kind] && !moved.style) {
+      const inner = how === "inside" && target ? target : target ? find(next, target).parent : null;
+      moved.style = (inner && inner.style) || (m.options || {}).top_style || (m.options || {}).style || "step";
+    }
     if (!target) next.push(moved);
     else if (how === "inside") target.items.push(moved);
     else { const g = find(next, target); g.list.splice(how === "before" ? g.i : g.i + 1, 0, moved); }
@@ -1835,8 +1838,9 @@ export function PracticeMap({ m }) {
               title=${"The start menu. Players open it by holding both flipper buttons in attract. PAD draws all of it: what hangs from this box, top to bottom, is what the player steps through. Anything dropped here goes at the end."}
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             <b>Start menu</b>
-            <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || ""} m=${m}
-              onPick=${(v) => setOpts({ top_style: v || null })} />
+            <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
+              onPick=${(v) => setOpts({ top_style: v })} />
+              <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} />
               <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span></span>
           </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
@@ -1934,7 +1938,8 @@ export function PracticeMap({ m }) {
               ${n.caption && d === 1 && !tk ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the folder, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
-              <${StyleChip} value=${n.style || ""} m=${m} game=${!!n.from}
+              <${BackTag} on=${n.style === "back"} onOff=${() => edit2(n, (_t, x) => { x.style = "step"; return null; })} />
+              <${StyleChip} value=${n.style || (m.options || {}).style || "step"} m=${m} game=${!!n.from}
                 onPick=${(v) => (v === "game" ? folderToOwn(n) : edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; }))} />
               <span class="small mm-count">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
@@ -2004,7 +2009,7 @@ export function PracticeMap({ m }) {
                   title="A timer. Drop it on an entry or a game mode: the player picks a length and gets a ball save for it. On a folder it asks to time everything in it."
                   ...${grab({ kind: "timer" })}>⏱ Timer</div>
               <div class=${cx("mm-node mm-new pm-new-back pm-chipnew", drag && drag.kind === "addback" && "dragging")} draggable=${true}
-                  title="A back step. Drop it on a folder: it gets a last step that goes back a level. The folder's style box takes it off again."
+                  title="A BACK step. Drop it on a folder shown as Step, or on the Start menu box: it gets a last step that goes back a level. The × on its BACK tag takes it off again."
                   ...${grab({ kind: "addback" })}>↩ BACK</div>
               <div class=${cx("mm-node mm-new pm-new-alt pm-chipnew", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
                   title="Alternative text. Drop it on a box: its name takes turns with up to 2 more phrases, each shown for 2 to 10 seconds."

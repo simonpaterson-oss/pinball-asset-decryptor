@@ -155,10 +155,25 @@ def test_a_kept_layout_is_the_tree_itself(tmp_path, monkeypatch):
     PMn.save(p, mine, [], from_map=True)
     raw = PMn._raw(p)
     assert raw["v"] == PMn.LAYOUT_V and not any(k in raw for k in PMn.OLD_KEYS)
-    assert PMn.load(p) == PMn.clean(mine)
+    assert PMn.load(p) == PMn._styled(PMn.clean(mine), "step")
     assert PMn.takeover_saved(p)
-    PMn.save_options(p, top_style="list", style="back")                 # an option change keeps the tree
-    assert PMn.load(p) == PMn.clean(mine) and PMn.options(p)["top_style"] == "list"
+    PMn.save_options(p, top_style="list")                                # an option change keeps the tree
+    assert PMn.load(p) == PMn._styled(PMn.clean(mine), "step") and PMn.options(p)["top_style"] == "list"
+
+
+def test_every_folder_and_the_top_have_a_style_of_their_own():
+    """Simon (2026-12-17: "Menu style is close to meaningless so remove those options. remove "menu" as a choice full
+    stop"): a folder that followed the menu's style takes the one it showed; the top's is the menu's when none."""
+    tree, _u = PMn.takeover_tree("", {"style": "list", "tree": [
+        {"name": "A", "kind": "folder", "items": [{"name": "B", "kind": "folder", "style": "back", "items": [
+            {"name": "x", "kind": "hold"}]}]}]})
+    a = next(n for n in tree if n["name"] == "A")
+    assert a["style"] == "list" and a["items"][0]["style"] == "back"
+    assert PMn.clean_options({"style": "list"})["top_style"] == "list"
+    assert PMn.clean_options({"style": "list", "top_style": "back"})["top_style"] == "back"
+    js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert ">Menu</option>" not in js and "Top of the menu" not in js and "Menu style</span>" not in js
 
 
 def test_a_kept_layout_names_the_games_entries_by_themselves(tmp_path):

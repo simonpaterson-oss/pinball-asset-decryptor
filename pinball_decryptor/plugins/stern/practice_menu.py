@@ -403,7 +403,8 @@ def takeover_tree(project, raw):
     unused = clean(raw.get("unused")) if isinstance(raw.get("unused"), list) else []
     coop = coop_today(project, raw) if coop_due(project, raw) else []
     if raw.get("v") == LAYOUT_V:
-        return clean(_named(coop + list(raw["tree"]) if isinstance(raw.get("tree"), list) else coop + tree)), unused
+        return (_styled(clean(_named(coop + list(raw["tree"]) if isinstance(raw.get("tree"), list) else coop + tree)),
+                        o["style"]), _styled(unused, o["style"]))
     if o["style"] == "list" and o["top"] == "one":      # the folders were all in one step: that step, as a folder
         tree = [_n(ROOT_NAME, "folder", tree)]
     made = {n.get("from") for _p, n in _walk(tree) if n.get("from")}
@@ -421,7 +422,19 @@ def takeover_tree(project, raw):
         unused += [n for k, n in keep if k < len(idx) and idx[k] in hid]
     for _p, n in _walk(out):                            # a folder of PAD's made from the game's entry: now just ours
         n.pop("from", None)
-    return clean(out), clean(unused)
+    return _styled(clean(out), o["style"]), _styled(clean(unused), o["style"])
+
+
+def _styled(tree, style):
+    """Simon (2026-12-17: "Menu style is close to meaningless so remove those options. remove "menu" as a choice full
+    stop"): every folder has a style of its own - one that had none (it followed the menu's) takes *style*, the one it
+    showed, so nothing changes on the machine."""
+    for node in tree:
+        if node["kind"] in ("folder", "flipper", "modes") and node.get("style") not in STYLES:
+            node["style"] = style
+        if node["kind"] == "folder":
+            _styled(node["items"], style)
+    return tree
 
 
 def _named(tree):
@@ -535,7 +548,9 @@ def clean_options(raw):
         v = str(cols.get(k, "")).lower()
         if re.fullmatch(r"#[0-9a-f]{6}", v) and v != default:
             out["colors"][k] = v
-    if (out["style"] == "step" or out["top_style"] == "step") and out["hold"] == "none":
+    if not out["top_style"]:                            # Simon (2026-12-17): the top's own style, always set
+        out["top_style"] = out["style"]
+    if out["top_style"] == "step" and out["hold"] == "none":
         out["hold"] = "both"                            # no BACK step and no hold: no way back
     return out
 
@@ -545,12 +560,12 @@ def why_not(opts, key, value, tree=None):
     whose folders' own styles count too (a folder set to Step through needs the hold)."""
     o = dict(clean_options(opts))
     o[key] = value
-    if (o["style"] == "step" or o["top_style"] == "step") and o["hold"] == "none":
-        return ("Step through has no BACK step, so it needs a flipper hold to go back. Pick Step through with BACK or "
-                "List to turn the hold off.")
+    if o["top_style"] == "step" and o["hold"] == "none":
+        return ("The start menu is shown as Step with no BACK step, so it needs a flipper hold to go back. Drag the BACK "
+                "item onto the Start menu box, or pick List, to turn the hold off.")
     if o["hold"] == "none" and tree and any(n.get("style") == "step" for _p, n in _walk(clean(tree))):
-        return ("A folder is set to Step through, which has no BACK step, so it needs a flipper hold to go back. "
-                "Change that folder's style first.")
+        return ("A folder is shown as Step with no BACK step, so it needs a flipper hold to go back. Drag the BACK item "
+                "onto that folder, or pick List for it, first.")
     return ""
 
 
