@@ -1837,11 +1837,12 @@ export function PracticeMap({ m }) {
           ${tk ? html`<div class=${cx("mm-node mm-root mm-r-machine pm-tk-root", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: colW[1] + "px" }}
               title=${"The start menu. Players open it by holding both flipper buttons in attract. PAD draws all of it: what hangs from this box, top to bottom, is what the player steps through. Anything dropped here goes at the end."}
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
-            <b>Start menu</b>
+            ${/* Simon (2026-12-17: "Put the burger icon on it, make the border bolder and lets line things up properly") */""}
+            <span class="pm-tk-head"><${Icon} name="list" /><b>Start menu</b>
+              <span class="small mm-count" title="Entries and folders on the first screen">${tree.filter((n) => listed(n, m)).length}</span></span>
             <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
               onPick=${(v) => setOpts({ top_style: v })} />
-              <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} />
-              <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span></span>
+              <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} /></span>
           </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
