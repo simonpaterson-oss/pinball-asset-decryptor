@@ -961,7 +961,7 @@ function MenuMap({ lay, onOpen }) {
     </select>`;
   };
   const tileEl = (k, to, style, colour) => html`<div key=${k} draggable=${edit !== k}
-      class=${cx("mm-tile", k === "edition" && "fixed", flash === k && "flash", drag && drag.key === k && "dragging",
+      class=${cx("mm-tile", "sm-key-" + k, k === "edition" && "fixed",   /* Simon (2026-12-17): found by goTo from the tab it is set on */ flash === k && "flash", drag && drag.key === k && "dragging",
         warning && warning.at === "tile:" + k && "deny",
         drag && over && over.to === "tile:" + k && (over.bad ? "deny-over" : over.how === "after" ? "over-after" : "over-before"),
         to === "pool" && "in-pool", to === "unused" && "in-off", (info[k] || {}).empty && "mm-blank")}

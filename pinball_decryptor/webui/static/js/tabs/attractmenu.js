@@ -2,7 +2,13 @@
 // above service menu. All settings for it should be in there including countdown"): the menu both flipper buttons open
 // in attract - its countdown, then its PRACTICE folders (the map, the style, the controls, the List's size, colours
 // and help lines; practice_map.js). The settings are saved through webui/tabs/attractmenu.py.
-import { html, PageHead, Card, Button, Check, Note, Empty, Select, call } from "../core/ui.js";
+import { html, PageHead, Card, Button, Check, Note, Empty, Select, Icon, call } from "../core/ui.js";
+import { goTo } from "../core/goto.js";
+
+// Simon (2026-12-17: "a button on every setting that links to the setting in the service menu ... take you to that tab
+// and flash that setting with a red border for say 5 seconds"): beside a "... in the service menu" tick
+const toRow = (key, name) => html`<button type="button" class="mm-goto am-to-row" title=${`Show ${name} on the Service menu tab`}
+  onClick=${() => goTo({ tab: "svcmenu", sel: ".sm-key-" + key, ms: 5000 })}><${Icon} name="external" /></button>`;
 import { useNs } from "../core/store.js";
 import { PracticeMap, StyleBar } from "./practice_map.js";
 
@@ -29,6 +35,7 @@ function Countdown({ m }) {
       <${Check} checked=${!!m.count_row} wrap label="Menu Countdown in the service menu" disabled=${!m.count_known && !m.count_row}
         title=${m.count_known ? `Lets the operator change it at the machine. The row starts at the value set here. ${m.count_help || ""}` : noCount}
         onChange=${(v) => call("attractmenu.set_start_menu_row", v)} />
+      ${toRow("menu_countdown", "Menu Countdown")}
     </div>
     ${!m.count_known ? html`<span class="small muted">${noCount}</span>` : null}
   <//>`;
@@ -52,6 +59,7 @@ function StartMenus({ s }) {
           title=${on ? `Adds a Custom Start Menus row (Off / On, On by default) to the operator menu.\nOff turns off every custom start menu and brings back the game's own start menu, as Stern made it, with no practice, co-op or other entries added.\nIts help line on the machine: "${s.menus_help || ""}"`
             : "The custom start menus are off for this card, so the row would switch nothing."}
           onChange=${(v) => call("attractmenu.set_start_menu_row", v, "custom_menus")} />
+        ${toRow("custom_menus", "Custom Start Menus")}
       </div>
       ${on && s.menus_row ? html`<${Note} kind="warn">The operator can turn off every custom start menu at the machine, with Custom Start Menus in the service menu. Off brings back the game's own start menu, exactly as Stern made it.<//>` : null}
     </div>
