@@ -10,6 +10,18 @@
 // settings; Start always starts a game ("Start always starts a normal game").
 import { html, useState, useEffect, useRef, Button, Card, Icon, Seg, Modal, call, cx } from "../core/ui.js";
 import { PAGE_COLOURS, FolderIcon, MapName, jumpTo, nameWidth, useFit } from "./svcmenu.js";
+import { goTo } from "../core/goto.js";
+
+// Simon (2026-12-17: "add a small shortcut to each layout item applicable to get to the service menu tab and flash the
+// border on the item"): the service menu setting an operator switches a box with - [key, its name] - and the button
+const COOP_GAME_KEYS = { coop: 1, standard: 1, "2v2": 1, "2v1": 1, "3v1": 1 };
+const svcOf = (n) => (!n ? null : n.kind === "hold" || n.kind === "flipper" || n.kind === "modes" || n.kind === "mode" || n.kind === "time"
+  ? ["mode_select", "Practice Mode"] : n.kind === "coop" && COOP_GAME_KEYS[n.game] ? ["alt_avail", "Modes Available"] : null);
+function SvcLink({ k, name }) {
+  if (!k) return null;
+  return html`<button type="button" class="mm-goto" title=${`The operator can switch this with ${name} in the service menu. Click to show ${name} on the Service menu tab.`}
+    onClick=${(e) => { e.stopPropagation(); goTo({ tab: "svcmenu", sel: ".sm-key-" + k, ms: 5000 }); }} onMouseDown=${(e) => e.stopPropagation()}><${Icon} name="external" /></button>`;
+}
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
 const COL = 44, ROW = 38, NODE_W = 270, NODE_H = 30, ROOT_W = 220;   // a level is indented COL under its folder
@@ -1843,7 +1855,8 @@ export function PracticeMap({ m }) {
               <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} />
               <${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
                 onPick=${(v) => setOpts({ top_style: v })} />
-              <span class="small mm-count" title="Entries and folders on the first screen">${tree.filter((n) => listed(n, m)).length}</span></span>
+              <span class="small mm-count" title="Entries and folders on the first screen">${tree.filter((n) => listed(n, m)).length}</span>
+              <${SvcLink} k="custom_menus" name="Custom Start Menus" /></span>
           </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
@@ -1941,6 +1954,7 @@ export function PracticeMap({ m }) {
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${BackTag} on=${n.style === "back"} onOff=${() => edit2(n, (_t, x) => { x.style = "step"; return null; })} />
+              ${svcOf(n) ? html`<${SvcLink} k=${svcOf(n)[0]} name=${svcOf(n)[1]} />` : null}
               <${StyleChip} value=${n.style || (m.options || {}).style || "step"} m=${m} game=${!!n.from}
                 onPick=${(v) => (v === "game" ? folderToOwn(n) : edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; }))} />
               <span class="small mm-count">${count}</span>
@@ -1985,6 +1999,7 @@ export function PracticeMap({ m }) {
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
+              ${svcOf(n) ? html`<${SvcLink} k=${svcOf(n)[0]} name=${svcOf(n)[1]} />` : null}
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
           })}
