@@ -1165,6 +1165,7 @@ value challenge_menu_slot             0
 site  start_menu_open        0x0005f930 0xe92d4ff0 0xed2d8b02
 site  start_menu_count       0x004231f8 0xe3a01009 0xe3a02001
 site  start_menu_count_press 0x004238b0 0xe3a02009 0xe58430a8
+value start_menu_secs_at     500   # Simon (2026-12-17): its seconds, sp+336+164 at the menu's frame (BACK at the top of a menu PAD draws runs it out)
 # the game applies the picked index's flags again as the game starts: on MODE CHALLENGE the pick is Standard's (the
 # GamePlayModes singleton, its index at +8) and the menu's pick alone makes it the mode's one-ball challenge game
 data  game_play_modes                 0x007b2814

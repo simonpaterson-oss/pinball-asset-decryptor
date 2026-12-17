@@ -193,7 +193,7 @@ def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering()
     assert "#define FLIST_ROWS 10" in src and PMn.LIST_ROWS == 10   # Simon (2026-12-14): "fit 10 items in the list"
     assert "static unsigned long fhold_need = 1000ul;" in src      # Simon: "Hold both flippers for say 1 second"
     # no font set on the card: the folders step through as before
-    assert "int listing = frame_lists() && frame_path[0] && !leaving && flist_font();" in src
+    assert "int listing = frame_lists() && (frame_path[0] || msel_takeover) && !leaving && flist_font();" in src
 
 
 def test_the_lists_words_are_the_pages():

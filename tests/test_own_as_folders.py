@@ -71,7 +71,7 @@ def test_the_map_turns_them_into_folders_and_back():
 
 def test_the_runtime_plays_the_game_s_own_games():
     src = open(SRC, encoding="utf-8").read()
-    assert "#define FRAME_GAME_KIND 7u" in src and "FRAME_COOP_STOCK - 64" in src
+    assert "#define FRAME_GAME_KIND 7u" in src and "FRAME_COOP_STOCK - 68" in src
     assert "static void frame_game_pick(unsigned *gpm, long slot_flag)" in src
     assert "frame_game_pick(gpm, flag);" in src and "frame_game_unpick(" in src
     assert 'str_starts(p, "ours_pos ")' in src and "MODE CHALLENGE moved up to entry" in src
