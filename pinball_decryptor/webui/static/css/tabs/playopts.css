@@ -217,11 +217,12 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* Simon (2026-12-14): PRACTICE as a box of its own on the map; a game entry's line under it beside its name */
 .pm-board .pm-prac { cursor: pointer; border-width: 3px; }
 /* Simon (2026-12-17): PAD draws the whole start menu - the Start menu box carries the big word and the first screen's style */
-.pm-board .pm-tk-root { cursor: pointer; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 8px; padding: 10px 12px; height: auto; border-width: 3px; }
+.pm-board .pm-tk-root { cursor: pointer; display: flex; flex-direction: row; align-items: center; padding: 0 10px; height: 40px; box-sizing: border-box; border-width: 3px; }
 .pm-board .pm-tk-head { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 14px; }
 .pm-board .pm-tk-head b { flex: 1; }
 .pm-board .pm-tk-head .icon, .pm-board .pm-tk-head svg { width: 18px; height: 18px; flex: none; }
-.pm-board .pm-tk-root .mm-count { margin-left: auto; }
+.pm-board .pm-tk-root .mm-count { margin-left: 0; }
+.pm-board .pm-tk-head .mm-val { margin-left: 0; }
 .pm-board .pm-tk-row { display: flex; align-items: center; gap: 8px; width: 100%; padding-left: 26px; }
 .am-menus { display: flex; flex-direction: column; gap: 8px; }
 .am-menus-off { border-left: 4px solid var(--warn, #e0a030); padding-left: 10px; }

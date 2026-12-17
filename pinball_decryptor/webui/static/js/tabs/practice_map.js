@@ -1375,7 +1375,7 @@ export function PracticeMap({ m }) {
   (function walk(list, d) { for (const n of list) if (n.items.length) { roFolders.push([d, n]); walk(n.items, d + 1); } })(ownObjs.flatMap((o) => o.items), 1);
   const deepest = Math.max(1, ...folders.map(depthOf), ...roFolders.map(([d]) => d));
   const gtx = (w) => ((m.game_text || {})[w] ? m.game_text[w].now : w);
-  const colW = [0, tk ? MAP.rootW + 50 : Math.max(widest([group], MAP.sW, 200),
+  const colW = [0, tk ? MAP.rootW + 110 : Math.max(widest([group], MAP.sW, 200),
     widest(own.map((n) => `${gtx(n)}    ${(scr.own_sub || {})[n] ? gtx(scr.own_sub[n]) : ""}`), MAP.sW, 60))], colX = [0, tk ? 0 : MAP.fX];
   for (let d = 1; d <= deepest; d++) {
     // (Flipper Techniques' box also holds its timer chip)
@@ -1455,7 +1455,7 @@ export function PracticeMap({ m }) {
   const W = tileX + tW + 4;
   const [fitRef, fit] = useFit(W);
   const rootTops = [pracY, ...ownNodes.map((q) => q.y)];
-  const rootY = tk ? Math.max(0, pracY - 20) : Math.max(0, (Math.min(...rootTops) + Math.max(...rootTops) + MAP.pageH) / 2 - 40);   // between its entries
+  const rootY = tk ? Math.max(0, pracY) : Math.max(0, (Math.min(...rootTops) + Math.max(...rootTops) + MAP.pageH) / 2 - 40);   // between its entries
   const nodeAt = new Map(nodes.map((q) => [q.node, q]));
   const outOf = (parent) => (parent === "start" ? [MAP.rootW, rootY + 40]
     : parent ? [colX[colOf(parent)] + colW[colOf(parent)], nodeAt.get(parent).y + MAP.pageH / 2]
@@ -1838,11 +1838,12 @@ export function PracticeMap({ m }) {
               title=${"The start menu. Players open it by holding both flipper buttons in attract. PAD draws all of it: what hangs from this box, top to bottom, is what the player steps through. Anything dropped here goes at the end."}
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             ${/* Simon (2026-12-17: "Put the burger icon on it, make the border bolder and lets line things up properly") */""}
+            ${/* Simon (2026-12-17: "make it the same vertical height as the other please"): one line, as a folder's box */""}
             <span class="pm-tk-head"><${Icon} name="list" /><b>Start menu</b>
+              <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} />
+              <${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
+                onPick=${(v) => setOpts({ top_style: v })} />
               <span class="small mm-count" title="Entries and folders on the first screen">${tree.filter((n) => listed(n, m)).length}</span></span>
-            <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
-              onPick=${(v) => setOpts({ top_style: v })} />
-              <${BackTag} on=${((m.options || {}).top_style || (m.options || {}).style) === "back"} onOff=${() => setOpts({ top_style: "step" })} /></span>
           </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
