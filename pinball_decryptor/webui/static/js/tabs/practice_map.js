@@ -824,6 +824,12 @@ export function PracticeMap({ m }) {
   const setOpts = (changes) => { remember(); optsLive.current = { ...optsNow(), ...changes }; return call("attractmenu.set_practice_options", changes); };
   const setStyleShown = (g, st, on) => { remember(); return call("attractmenu.set_style_shown", g, st, on); };
   const setCoopShown = (key, on) => { remember(); return call("attractmenu.set_coop_shown", key, on); };
+  // Simon (2026-12-17: "I tried to drag the COOP tree to the Start menu and the whole tree vanished"): it had gone to
+  // the end of the top folder, drawn far down the map - so the map now scrolls to whatever was just moved or added
+  const showMoved = () => setTimeout(() => {
+    const el = document.querySelector(".pm-board .mm-node.flash, .pm-board .mm-tile.flash");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+  }, 80);
   const commit = (next, moved, nu) => {
     const u = nu || unused;
     remember();
@@ -831,7 +837,7 @@ export function PracticeMap({ m }) {
     setUnused(u);
     sent.current = JSON.stringify([next, u]);
     call("attractmenu.set_practice_tree", next, u);
-    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
+    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); showMoved(); }
   };
   // Simon (2026-12-16): the layout and the options changed together (one Undo takes both back)
   const commitOpts = (next, moved, changes) => {
@@ -841,7 +847,7 @@ export function PracticeMap({ m }) {
     call("attractmenu.set_practice_tree", next, unused);
     optsLive.current = { ...optsNow(), ...changes };
     call("attractmenu.set_practice_options", changes);
-    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); }
+    if (moved) { setFlash(moved); setTimeout(() => setFlash(null), 2500); showMoved(); }
   };
   const back = (from, to) => {
     if (!hist[from].length) return;
