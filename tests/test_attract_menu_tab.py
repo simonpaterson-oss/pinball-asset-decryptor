@@ -364,10 +364,11 @@ def test_a_top_folder_has_its_own_big_word_and_coop_games_need_no_practice():
                   "items": [{"name": "a", "kind": "coop"}, {"name": "inner", "kind": "folder", "caption": "x",
                                                             "items": [{"name": "b", "kind": "hold"}]}]},
                  {"name": "basic", "kind": "folder", "items": [{"name": "c", "kind": "hold"}]}])
-    assert t[0]["caption"] == "CO-OP PLAY!!! AN"[:P.CAPTION_MAX].strip()
+    # Simon (2026-12-17: "I don't know where we got the "big word" idea from"): no big word any more - the machine's
+    # large line is the item's name, so a caption is dropped and never written
+    assert "caption" not in t[0]
     out = P.arrange("", t).splitlines()
-    assert "fcaption CO-OP GAMES|%s" % t[0]["caption"] in out
-    assert not any(ln.startswith("fcaption CO-OP GAMES/INNER") or ln.startswith("fcaption INNER") for ln in out)   # top only
+    assert not any(ln.startswith("fcaption ") for ln in out)
     assert P.has_coop_games(t) and not P.has_coop_games(t[1:])
 
 

@@ -161,13 +161,32 @@ def test_a_kept_layout_is_the_tree_itself(tmp_path, monkeypatch):
     assert PMn.load(p) == PMn.clean(mine) and PMn.options(p)["top_style"] == "list"
 
 
+def test_a_kept_layout_names_the_games_entries_by_themselves(tmp_path):
+    """Simon (2026-12-17: "Why does Standard challenge and coop have orange lozenges"): a layout kept while STANDARD
+    was named NORMAL PLAY under a big STANDARD is read as STANDARD, NORMAL PLAY its help."""
+    old = {"v": PMn.LAYOUT_V, "coop_added": True, "tree": [
+        {"name": "NORMAL PLAY", "kind": "coop", "game": "own", "caption": "STANDARD"},
+        {"name": "ALL RANDOMNESS REMOVED", "kind": "coop", "game": "comp", "caption": "COMPETITION", "help": "mine"}]}
+    tree, _u = PMn.takeover_tree(str(tmp_path), old)
+    assert [(n["name"], n.get("help")) for n in tree] == [("STANDARD", "NORMAL PLAY"), ("COMPETITION", "mine")]
+    assert all("caption" not in n for n in tree)
+
+
+def test_the_runtime_letters_a_step_with_its_name_and_help():
+    src = _rt()
+    assert "static const char *frame_small_line(const char *help)" in src
+    assert "pm_message_set((unsigned)msg, back_row ? \" \" : frame_small_line(frame_help_now));" in src
+    assert "frame_folder_word = msel_takeover ? (back_row ? name : phrase_now(" in src
+    assert 'str_copy(w, sizeof w, path[0] ? "" : "START MENU", sizeof w);' in src
+
+
 def test_competition_is_an_entry_kind_and_entries_stand_at_the_top():
     assert PMn.game_kind_no("comp") == PMn.COMP_KIND == 16
     tree = PMn.clean([{"name": "all randomness removed", "kind": "coop", "game": "comp", "caption": "competition"},
                       {"name": "kotm", "kind": "coop", "game": "chal0"}, {"name": "later", "kind": "hold"}])
     out = PMn.arrange("", tree, opts={"top_style": "list"}, comp_flag=17).splitlines()
     assert out[:3] == ["takeover", "compflag 17", "fstyle |list"]
-    assert "fcaption ALL RANDOMNESS REMOVED|COMPETITION" in out
+    assert not any(ln.startswith("fcaption ") for ln in out)   # Simon (2026-12-17): no big word
     assert "coopgame |ALL RANDOMNESS REMOVED|16|1" in out and "coopgame |KOTM|8|1" in out and "hold |LATER" in out
     assert PMn.problems(tree) == {}
     # no COMPETITION entry: no flag line

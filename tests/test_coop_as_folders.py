@@ -31,7 +31,7 @@ def _sidecar(project):
 def test_coop_shows_as_folders_with_no_layout_kept_yet(coop):
     tree = P.shown_tree(coop)
     # Simon (2026-12-17): PAD draws the whole start menu - the game's STANDARD first, then co-op's games, as they showed
-    assert [n["name"] for n in tree[:3]] == ["NORMAL PLAY", "CO-OP PLAY", "TEAM PLAY"]
+    assert [n["name"] for n in tree[:3]] == ["STANDARD", "CO-OP PLAY", "TEAM PLAY"]
     assert all(n["kind"] == "folder" for n in tree[1:3])                     # ordinary folders, nothing special
     assert not P.takeover_saved(coop)                                        # nothing kept yet
 
@@ -79,7 +79,7 @@ def test_the_owner_s_words_and_order_carry_over(coop):
 def test_a_layout_with_co_op_games_already_is_left_alone(coop):
     mine = P.clean([{"name": "MINE", "kind": "folder", "items": [{"name": "C", "kind": "coop", "game": "coop"}]}])
     P.save(coop, mine)
-    assert [n["name"] for n in _sidecar(coop)["tree"]] == ["NORMAL PLAY", "MINE"]   # no co-op folders added
+    assert [n["name"] for n in _sidecar(coop)["tree"]] == ["STANDARD", "MINE"]   # no co-op folders added
 
 
 def test_no_co_op_no_change(monkeypatch, tmp_path):

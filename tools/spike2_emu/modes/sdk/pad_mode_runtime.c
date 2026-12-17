@@ -19375,6 +19375,29 @@ static void frame_game_unpick(unsigned landed)
     frame_game_flag_set = 0;
 }
 
+/* Simon (2026-12-17: "I don't know where we got the "big word" idea from ... Practice was just a mode heading"; "Yes" to
+ * one rule): on a menu PAD draws whole, a step screen's large line is the item's own name and the small line under it
+ * its help (blank with none), cut at a whole word to the line's room - no heading word over PAD's items any more */
+static const char *frame_small_line(const char *help)
+{
+    static char cut[2][FRAME_HELP_HINT + 1];
+    static const char *was;
+    static int w;
+    if (!help || !help[0]) return " ";
+    if (help != was) {
+        w ^= 1;
+        str_copy(cut[w], sizeof cut[w], help, FRAME_HELP_HINT);
+        if (help[FRAME_HELP_HINT - 1] && help[FRAME_HELP_HINT] && help[FRAME_HELP_HINT] != ' ') {
+            int e = FRAME_HELP_HINT;
+            while (e > 0 && cut[w][e - 1] != ' ') e--;
+            while (e > 0 && cut[w][e - 1] == ' ') e--;
+            if (e > 0) cut[w][e] = 0;
+        }
+        was = help;
+    }
+    return cut[w];
+}
+
 static void challenge_menu_frame(pm_reg *r)
 {
     unsigned char *sp = FULL_SP(r);
@@ -19608,13 +19631,20 @@ static void challenge_menu_frame(pm_reg *r)
         frame_moving = leaving ? -1 : 0;
         if (msg > 0 && leaving) pm_message_restore((unsigned)msg);
         else if (msg > 0 && flist_up) pm_message_set((unsigned)msg, " ");   /* under the list: blank */
-        else if (msg > 0) pm_message_set((unsigned)msg, back_row ? name   /* Simon (2026-12-15): its phrases swap */
+        else if (msg > 0 && msel_takeover) {                 /* Simon (2026-12-17): its help under its name */
+            pm_message_set((unsigned)msg, back_row ? " " : frame_small_line(frame_help_now));
+            frame_help_now = 0;                              /* (the hint line keeps the buttons' words) */
+        } else if (msg > 0) pm_message_set((unsigned)msg, back_row ? name   /* Simon (2026-12-15): its phrases swap */
                                          : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
-        frame_folder_word = back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
-                            : item < 0 || msel_takeover ? fcaption_of(name) : 0;   /* 2026-12-17: an entry at the top */
-        if (!back_row)
+        frame_folder_word = msel_takeover ? (back_row ? name : phrase_now(item >= 0 ? own_challenge[own[item]].folder
+                                                                            : frame_path, name))   /* 2026-12-17: its name */
+                            : back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
+                            : item < 0 ? fcaption_of(name) : 0;
+        if (msel_takeover && back_row && !listing)
+            frame_caption(cmsg, 0, leaving, 0);              /* Simon (2026-12-17): the BACK step's name, large */
+        else if (!back_row)
             frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
         frame_folder_word = 0;
         if (!frame_on || frame_sub != prev_sub || frame_folder != prev_folder || frame_resay || !str_eq(prev_path, frame_path))
@@ -19682,13 +19712,17 @@ static void challenge_menu_frame(pm_reg *r)
                            : flist_help_of(own_challenge[own[top[frame_sub]]].folder, own_challenge[own[top[frame_sub]]].name);
         /* PAD-2004 round 4 (DoomWalrus666: "when you scroll over to practice, it says challenges and then the text
          * flips to practice"): the caption goes up on the arrival frame too, with the name */
-        frame_folder_word = frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]])
-                          : frame_moving && msel_takeover ? fcaption_of(own_challenge[own[top[frame_sub]]].name) : 0;
+        frame_folder_word = frame_moving && msel_takeover ? (top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
+                                                             : own_challenge[own[top[frame_sub]]].name)   /* 2026-12-17 */
+                          : frame_moving && top[frame_sub] < 0 ? fcaption_of(frame_comp_top[own[-1 - top[frame_sub]]]) : 0;
         if (frame_moving)
             frame_caption(cmsg, top[frame_sub] < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - top[frame_sub]]].stock)
                                                     : own_challenge[own[top[frame_sub]]].stock, 0, 1);
         frame_folder_word = 0;
-        if (frame_moving && msg > 0)
+        if (frame_moving && msg > 0 && msel_takeover) {      /* Simon (2026-12-17): its help under its name */
+            pm_message_set((unsigned)msg, frame_small_line(frame_help_now));
+            frame_help_now = 0;
+        } else if (frame_moving && msg > 0)
             pm_message_set((unsigned)msg, top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
                                                              : own_challenge[own[top[frame_sub]]].name);
         /* PAD-1715 (David: on "VIDEO MODES" Action started King of the Monsters): an arrival made ready above that
@@ -41969,6 +42003,8 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                        PM_ALIGN_RIGHT, (200.0f * flist_t));
         }
         str_copy(w, sizeof w, pw_word(PW_GROUP, "PRACTICE"), sizeof w);   /* the heading: PRACTICE / its folders */
+        if (msel_takeover) str_copy(w, sizeof w, path[0] ? "" : "START MENU", sizeof w);   /* Simon (2026-12-17): no
+                                                             * heading word - the open folders, START MENU at the top */
         x = 0;
         if (flist_root) {                                    /* `list_top one`: the folders' own folder left out */
             while (path[x] && path[x] != '/') x++;
@@ -41977,7 +42013,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
         at = 0;
         while (w[at]) at++;                                  /* (the group word's own length, not PRACTICE's) */
         while (path[x] && at + 4 < sizeof w) {                 /* each folder after " / " */
-            w[at++] = ' '; w[at++] = '/'; w[at++] = ' ';
+            if (at) { w[at++] = ' '; w[at++] = '/'; w[at++] = ' '; }   /* (none before the first: 2026-12-17) */
             while (path[x] && path[x] != '/' && at + 1 < sizeof w) w[at++] = path[x++];
             if (path[x] == '/') x++;
         }

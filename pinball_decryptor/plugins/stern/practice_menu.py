@@ -263,9 +263,9 @@ def clean(tree):
         if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
             made["phrases"] = phrases_of(node.get("phrases"))
             made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(made["phrases"]))
-        # Simon (2026-12-15): its big word. Simon (2026-12-17): an entry at the top of the menu has one too
-        if name_of(node.get("caption"))[:CAPTION_MAX]:
-            made["caption"] = name_of(node.get("caption"))[:CAPTION_MAX].strip()
+        # Simon (2026-12-17: "I don't know where we got the "big word" idea from"): no big word of its own any more -
+        # on the machine the large line is the item's name and the small line its help (pad_mode_runtime.c
+        # frame_small_line); an old "caption" is dropped
         if kind == "coop":                              # Simon (2026-12-15): the co-op game it plays, at what style
             made["game"] = (node.get("game") if node.get("game") in [g for g, _n, _l in COOP_GAMES] + list(OWN_GAMES)
                             else "coop")
@@ -365,9 +365,9 @@ def game_entries(project, opts=None):
     sub = SPIKE2_SCREEN["own_sub"]
 
     def entry(e, game):
-        node = _n(name_of(sub.get(e) or words.get(e, e)), "coop")
+        # Simon (2026-12-17): named as the game names it, the game's line under it as its help
+        node = _n(name_of(words.get(e, e)), "coop", help_text=help_of(sub.get(e, "")))
         node["game"], node["coop_style"] = game, "normal"
-        node["caption"] = name_of(words.get(e, e))[:CAPTION_MAX]
         t = o["own_text"].get(e) or {}
         if t.get("help"):
             node["help"] = t["help"]
@@ -403,7 +403,7 @@ def takeover_tree(project, raw):
     unused = clean(raw.get("unused")) if isinstance(raw.get("unused"), list) else []
     coop = coop_today(project, raw) if coop_due(project, raw) else []
     if raw.get("v") == LAYOUT_V:
-        return clean(coop + tree), unused
+        return clean(_named(coop + list(raw["tree"]) if isinstance(raw.get("tree"), list) else coop + tree)), unused
     if o["style"] == "list" and o["top"] == "one":      # the folders were all in one step: that step, as a folder
         tree = [_n(ROOT_NAME, "folder", tree)]
     made = {n.get("from") for _p, n in _walk(tree) if n.get("from")}
@@ -422,6 +422,26 @@ def takeover_tree(project, raw):
     for _p, n in _walk(out):                            # a folder of PAD's made from the game's entry: now just ours
         n.pop("from", None)
     return clean(out), clean(unused)
+
+
+def _named(tree):
+    """Simon (2026-12-17): a layout kept while the game's entries were named by their second line (NORMAL PLAY under a
+    big STANDARD) is named by the entry itself, that line its help."""
+    sub = {v: k for k, v in SPIKE2_SCREEN["own_sub"].items()}
+    out = []
+    for node in tree or ():
+        if not isinstance(node, dict):
+            continue
+        node = dict(node)
+        cap = name_of(node.get("caption"))
+        if node.get("kind") == "coop" and node.get("game") in ("own", "comp") and cap and sub.get(name_of(node.get("name"))):
+            if not node.get("help"):
+                node["help"] = help_of(node["name"])
+            node["name"] = cap
+        if isinstance(node.get("items"), list):
+            node["items"] = _named(node["items"])
+        out.append(node)
+    return out
 
 
 def takeover_saved(project):
@@ -681,9 +701,6 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             out.append(_phrase_line("@" + key, v["phrases"], v.get("phrase_secs")))
         if v.get("help"):
             out.append("help @%s|%s" % (key, v["help"]))
-    for node in tree:                                   # ... and each top-level box's own big word (entries too)
-        if node.get("caption"):
-            out.append("fcaption %s|%s" % (node["name"], node["caption"]))
     if opts["hold"] != "both":                          # Simon (2026-12-14): the modder's controls
         out.append("back_hold %s" % opts["hold"])
     if opts["hold_ms"] != 1000:

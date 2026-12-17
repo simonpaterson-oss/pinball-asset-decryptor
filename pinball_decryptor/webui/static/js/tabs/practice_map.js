@@ -291,9 +291,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // Simon (2026-12-15: "COOP was implemented before Practice"): a folder at the top of the menu may have a big word of
   // its own over its name (pad_mode_runtime.c fcaption), else the menu's word
   const topFolder = !!cur && !cur.of && !cur.root && (OPENS[cur.kind] || (tk && cur.kind !== "back")) && !nav.folders.length;
-  const top = !cur ? "" : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS")
+  // Simon (2026-12-17: one rule): a menu PAD draws whole - the large line is the item's name, the small line its help
+  const top = !cur ? "" : tk ? (cur.kind === "back" ? scr.back || "BACK" : cur.name)
+    : cur.ro ? cur.caption || "" : coopE ? (coopE.group === "coop" ? "CO-OP" : "TEAMS")
     : topFolder && cur.caption ? cur.caption : coopWord || (cur.kind === "own" ? said_(cur.name) : scr.group);
-  const second0 = !cur ? "" : cur.ro ? ((((m.options || {}).step_text || {})[cur.key] || {}).name || cur.name) : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
+  const second0 = !cur ? "" : tk ? (cur.kind === "back" || !cur.help ? "" : hintCut(cur.help, scr.hint_room || 42)) : cur.ro ? ((((m.options || {}).step_text || {})[cur.key] || {}).name || cur.name) : coopE ? cur.name : cur.kind === "own" ? (subOf(cur.name) ? said_(subOf(cur.name)) : "") : cur.name;
   const hintKind = !cur ? "" : opens && cur.kind !== "own" ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
   const wf = nav.folders.filter((f) => f && !f.root && OPENS[f.kind]);
@@ -303,7 +305,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const room = scr.hint_room || 42;
   // Simon (2026-12-15): the game's own entries' help and phrases (the options' own_text; pad_mode_runtime.c own_text_frame)
   const ownT = cur && cur.kind === "own" && !coopE ? (((m.options || {}).own_text || {})[cur.name] || {}) : null;
-  const ownHelp = inList || !cur ? "" : ownT ? (ownT.help ? hintCut(ownT.help, room) : "")
+  const ownHelp = inList || !cur || tk ? "" : ownT ? (ownT.help ? hintCut(ownT.help, room) : "")
     : !coopE && cur.kind !== "own" && cur.kind !== "back" && !cur.root && cur.help ? hintCut(cur.help, room) : "";
   const coopHints = (m.options || {}).coop_hints || {};
   const stepHelp = cur && cur.ro && cur.key ? ((((m.options || {}).step_text || {})[cur.key] || {}).help || "") : "";
@@ -334,12 +336,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   }, [curKey, phr.join("|"), secs.join(","), gapMs]);
   const count = String(m.countdown || 10);
   const cycled = phr.length > 1 ? (pi % 2 ? " " : phr[(pi / 2) % phr.length]) : null;
-  const second = cycled !== null && !ownT ? cycled : second0;
-  const topShown = cycled !== null && ownT ? cycled : top;
+  const second = cycled !== null && !ownT && !tk ? cycled : second0;
+  const topShown = cycled !== null && (ownT || tk) ? cycled : top;
   const shot = useShot(inList ? { dim: true, count, title } : { entry: topShown, sub: second, hint, count, title });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
-    for (const p of phr) call("attractmenu.screen_picture", ownT ? { entry: p, sub: second0, hint, count, title }
+    for (const p of phr) call("attractmenu.screen_picture", ownT || tk ? { entry: p, sub: second0, hint, count, title }
       : { entry: top, sub: p, hint, count, title }).then(() => {}, () => {});
   }, [phr.join("|"), top, hint, count, title, inList]);
   const words = (m.options || {}).words || {};
@@ -372,11 +374,14 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       : { locked: cur.tip || "" }) },
   ] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
-    { id: "big", top: 36, h: 13, ...(!cur ? {} : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
+    { id: "big", top: 36, h: 13, ...(!cur ? {} : tk ? (cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone())
+      : coopE ? { locked: "Co-op's own word for its entries." } : cur.kind === "own" ? gameZone(cur.name, top)
       : topFolder ? { text: cur.caption || "", max: 16, save: (v) => edits.caption(cur, v),
         tip: tk ? "Its own big word on the start menu. Leave it empty to use the menu's word." : "This folder's own big word on the start menu. Leave it empty to use the top folder's word." }
       : wordZone("group", top, "The word over PAD's entries on the start menu")) },
-    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : coopE ? { text: coopE.name, max: 24, tip: "Its name.",
+    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : tk ? (canHelp ? { text: cur.help || "", max: lim.help || 90, save: (v) => edits.help(cur, folder, v),
+        tip: `Its help line, in small letters under its name. This screen shows the first ${room} characters.` } : { locked: "" })
+      : coopE ? { text: coopE.name, max: 24, tip: "Its name.",
         save: (v) => edits.setOpts({ coop_names: { ...(edits.optsNow().coop_names || {}), [coopE.key]: v } }) }
       : cur.kind === "own" ? (subOf(cur.name) ? gameZone(subOf(cur.name), second) : { locked: "" })
       : cur.kind === "back" ? wordZone("back", second, "The BACK step's name") : nameZone()) },
@@ -425,7 +430,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
     listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
-      <div class="pm-l-head">${zoneEdit === "lhead" ? html`<span class="pm-l-path">${html`<${EditBox} text=${scr.group || "PRACTICE"} max=${wordMost.group || 16}
+      <div class="pm-l-head">${tk ? html`<span class="pm-l-path" title="The open folders. The first screen reads START MENU.">${heads.length ? heads.join(" / ") : "START MENU"}</span>`
+        : zoneEdit === "lhead" ? html`<span class="pm-l-path">${html`<${EditBox} text=${scr.group || "PRACTICE"} max=${wordMost.group || 16}
           onClose=${() => setZoneEdit(null)} onSave=${(v) => setWord("group", v)} />`}</span>`
         : html`<span class="pm-l-path sm-editable" title=${"The list's heading starts with the top folder's word. Click to change that word."}
             onClick=${() => setZoneEdit("lhead")}>${[scr.group || "PRACTICE", ...heads].join(" / ")}<span class="sm-pencil">✎</span></span>`}
@@ -1829,10 +1835,6 @@ export function PracticeMap({ m }) {
               title=${"The start menu. Players open it by holding both flipper buttons in attract. PAD draws all of it: what hangs from this box, top to bottom, is what the player steps through. Anything dropped here goes at the end."}
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
             <b>Start menu</b>
-            <span class="pm-tk-row"><span class="small muted" title="The big word over an entry or folder of the first screen that has no big word of its own.">Big word</span>
-              <${MapName} tip="The big word over an entry or folder of the first screen that has no big word of its own. Click to change it." value=${group} placeholder=${group} max=${16} editing=${edit === "prac"}
-                onEdit=${(on) => setEdit(on ? "prac" : null)}
-                onSave=${(v) => setOpts({ words: { ...words, group: v } })} /></span>
             <span class="pm-tk-row"><${StyleChip} value=${(m.options || {}).top_style || ""} m=${m}
               onPick=${(v) => setOpts({ top_style: v || null })} />
               <span class="small mm-count">${tree.filter((n) => listed(n, m)).length}</span></span>
@@ -1929,7 +1931,7 @@ export function PracticeMap({ m }) {
               ${n.kind === "flipper" ? html`<${TimeChip} times=${n.times && n.times.length ? n.times : [10, 5, 1]} dragOff=${offTimer({ node: n })}
                 tip="The practice lengths in minutes. The player picks one on the machine."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
-              ${n.caption && d === 1 ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the folder, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
+              ${n.caption && d === 1 && !tk ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the folder, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${StyleChip} value=${n.style || ""} m=${m} game=${!!n.from}
@@ -1970,7 +1972,6 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               <span class="mm-grip" aria-hidden="true">⠿</span>
               ${nameEl(n)}
-              ${tk && n.caption && depthOf(n) === 1 ? html`<span class="pm-chip pm-chip-cap" title="Its own big word on the start menu. Click the entry, then the word on the machine screen, to change it.">${n.caption}</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               ${n.kind === "coop" || n.kind === "hold" ? html`<${PlaysPick} n=${n} scr=${scr} coopOn=${coopOn} onPlays=${(v) => setPlays(n, v)}
                 onStyle=${(v) => edit2(n, (_t, x) => { x.coop_style = v; return null; })} />` : null}
@@ -2063,7 +2064,7 @@ export function PracticeMap({ m }) {
           swaps=${(m.screen || {}).swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${(m.screen || {}).phrase_gap_ms || 500}
           onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
         ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} room=${(m.screen || {}).hint_room || 42} onSave=${(v) => edits.help(sel, null, v)} />` : null}
-        <${FolderWords} m=${m} folders=${nav.folders} group=${group}
+        <${FolderWords} m=${m} folders=${nav.folders} group=${tk ? "the start menu" : group}
           style=${(nav.folders.length && nav.folders[nav.folders.length - 1].style) || (m.options || {}).style || "step"}
           onSave=${(f, k, v) => edits.words(f, k, v)} />
       </div>

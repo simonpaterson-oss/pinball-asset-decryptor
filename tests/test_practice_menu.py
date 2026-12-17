@@ -73,13 +73,14 @@ def test_the_layout_is_kept_in_the_project(tmp_path):
     project = str(tmp_path)
     # Simon (2026-12-17): the whole start menu - the game's own STANDARD an entry of it, PAD's folders after it
     std = PMn.game_entries(project)["STANDARD"]
-    assert (std["kind"], std["game"], std["caption"], std["name"]) == ("coop", "own", "STANDARD", "NORMAL PLAY")
+    # Simon (2026-12-17): named STANDARD, the game's line under it its help
+    assert (std["kind"], std["game"], std["name"], std["help"]) == ("coop", "own", "STANDARD", "NORMAL PLAY")
     assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
     PMn.save(project, PMn.EXAMPLE)
     assert PMn.load(project) == PMn.clean([std] + PMn.EXAMPLE)
     raw = json.load(open(os.path.join(project, ".staged_changes.json"), encoding="utf-8"))
     assert raw[PMn.STAGED_KEY]["v"] == PMn.LAYOUT_V
-    assert [n["name"] for n in raw[PMn.STAGED_KEY]["tree"]][:2] == ["NORMAL PLAY", "BASIC TRAINING"]
+    assert [n["name"] for n in raw[PMn.STAGED_KEY]["tree"]][:2] == ["STANDARD", "BASIC TRAINING"]
     PMn.save(project, None)
     assert PMn.load(project) == PMn.clean([std] + PMn.PLAIN)
 
@@ -187,7 +188,7 @@ def test_one_practice_step_counts_its_folder_in_the_room():
     assert PMn.problems(tree) == {}
     # Simon (2026-12-17): a layout kept with every folder in one PRACTICE step keeps that step, a folder of the tree
     got, _u = PMn.takeover_tree("", {"style": "list", "top": "one", "tree": tree})
-    assert [n["name"] for n in got] == ["NORMAL PLAY", PMn.ROOT_NAME] and got[1]["items"] == tree
+    assert [n["name"] for n in got] == ["STANDARD", PMn.ROOT_NAME] and got[1]["items"] == tree
 
 
 def test_the_runtime_reads_the_list_lines_and_falls_back_without_its_lettering():
@@ -418,11 +419,11 @@ def test_the_game_own_entries_text_goes_on_the_card():
     std = tree[0]
     assert (std["help"], std["phrases"], std["phrase_secs"]) == ("Play the game", ["PLAY NOW"], [3, 2])
     out = PMn.arrange(CFG, tree, 36, opts=o).splitlines()
-    assert "fcaption NORMAL PLAY|STANDARD" in out and "coopgame |NORMAL PLAY|7|1" in out
-    assert "phrase NORMAL PLAY|3000|PLAY NOW|2000" in out and "help NORMAL PLAY|Play the game" in out
+    assert "coopgame |STANDARD|7|1" in out and not any(ln.startswith("fcaption ") for ln in out)
+    assert "phrase STANDARD|3000|PLAY NOW|2000" in out and "help STANDARD|Play the game" in out
     assert not [ln for ln in out if ln.startswith("ownword ")]
     again = PMn.arrange("\n".join(out), tree, 36, opts=o).splitlines()
-    assert again.count("phrase NORMAL PLAY|3000|PLAY NOW|2000") == 1
+    assert again.count("phrase STANDARD|3000|PLAY NOW|2000") == 1
 
 
 def test_the_runtime_reads_the_own_entries_lines():
