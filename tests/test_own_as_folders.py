@@ -17,7 +17,7 @@ JS = os.path.join(ROOT, "pinball_decryptor", "webui", "static", "js", "tabs", "p
 def game(monkeypatch, tmp_path):
     """A project with co-op's characters, every style of Standard and Normal only for the challenges, and two challenges."""
     monkeypatch.setattr(CP, "load", lambda p: True)
-    monkeypatch.setattr(CP, "load_characters", lambda p: ["x"])
+    monkeypatch.setattr(CP, "load_characters", lambda p: {"pick": True, "list": ["x"]})
     monkeypatch.setattr(CP, "load_grid", lambda p: sum(CP.grid_bit("standard", st) for st in CP.STYLES_DEFAULT)
                         | CP.grid_bit("challenge", "normal"))
     monkeypatch.setattr(P, "game_challenges", lambda p: ["KING OF THE MONSTERS", "KING OF THE MONSTERS TIME ATTACK"])
@@ -38,7 +38,7 @@ def test_standard_and_challenge_as_folders(game):
 
 
 def test_a_hidden_challenge_is_left_out_and_no_styles_is_one_entry(game, monkeypatch):
-    monkeypatch.setattr(CP, "load_characters", lambda p: [])
+    monkeypatch.setattr(CP, "load_characters", lambda p: {"pick": False, "list": []})
     f = P.own_folders(game, {"chal_hide": ["5"]})
     assert [n["name"] for n in f["STANDARD"]["items"]] == ["STANDARD"]
     assert [n["name"] for n in f["CHALLENGE"]["items"]] == ["KING OF THE MONSTERS"]

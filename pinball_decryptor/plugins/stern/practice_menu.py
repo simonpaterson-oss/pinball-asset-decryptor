@@ -902,6 +902,14 @@ COOP_ENTRIES = tuple(n for _k, n, _g in COOP_KINDS)
 COOP_NAME_MAX = 24
 
 
+def _picks(CP, project):
+    """Simon (2026-12-17, the emulator showed STANDARD with one entry where the map had three): whether the card's co-op
+    lets players pick characters - the pick ticked and characters to pick (coop_play.character_lines writes ``pick
+    on`` only then). load_characters always gives a record, so its truth was always yes."""
+    got = CP.load_characters(project) or {}
+    return bool(got.get("pick") and got.get("list"))
+
+
 def coop_entries(project, opts=None):
     """Simon (2026-12-14: "don't hard code any changes to them, maintain current functionality but wherever possible
     expose the ability to do whatever the user wants"): the co-op entries this card's start menu gets, each ``{key,
@@ -911,7 +919,7 @@ def coop_entries(project, opts=None):
         from . import coop_play as CP
         if not project or not CP.load(project):
             return []
-        chooser = bool(CP.load_characters(project))
+        chooser = _picks(CP, project)
         mask = CP.load_grid(project)
     except Exception:                                   # noqa: BLE001 - co-op unreadable: none shown
         return []
@@ -976,7 +984,7 @@ def coop_today(project, opts=None):
         from . import coop_play as CP
         if not project or not CP.load(project):
             return []
-        chooser = bool(CP.load_characters(project))
+        chooser = _picks(CP, project)
         mask = CP.load_grid(project)
     except Exception:                                   # noqa: BLE001 - co-op unreadable: nothing to copy
         return []
@@ -1036,7 +1044,7 @@ def own_folders(project, opts=None):
     try:
         from . import coop_play as CP
         if project and CP.load(project):
-            chooser = bool(CP.load_characters(project))
+            chooser = _picks(CP, project)
             mask = CP.load_grid(project)
             names = dict(zip(CP.STYLES_DEFAULT, [x[0] for x in CP.STYLES]))
     except Exception:                                   # noqa: BLE001 - co-op unreadable: no style steps
@@ -1169,7 +1177,7 @@ def own_branches(project, opts=None, entries=None):
     try:
         from . import coop_play as CP
         if project and CP.load(project):
-            chooser = bool(CP.load_characters(project))
+            chooser = _picks(CP, project)
             mask = CP.load_grid(project)
             try:
                 team = " ".join(str(CP.team_words(project) or "YOUR TEAM").split()).upper() or "YOUR TEAM"
@@ -1223,7 +1231,7 @@ def styles_off(project):
     co-op always offers (CP.GRID_ALWAYS)."""
     try:
         from . import coop_play as CP
-        if not project or not CP.load(project) or not CP.load_characters(project):
+        if not project or not CP.load(project) or not _picks(CP, project):
             return []
         mask = CP.load_grid(project)
         return [[g, st] for g in CP.GRID_GROUPS for st in CP.STYLES_DEFAULT

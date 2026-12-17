@@ -17,7 +17,7 @@ SRC = os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "mode
 def coop(monkeypatch, tmp_path):
     """A project with co-op on, its characters and every style of co-op and teams in the grid."""
     monkeypatch.setattr(CP, "load", lambda p: True)
-    monkeypatch.setattr(CP, "load_characters", lambda p: ["x"])
+    monkeypatch.setattr(CP, "load_characters", lambda p: {"pick": True, "list": ["x"]})
     monkeypatch.setattr(CP, "load_grid", lambda p: sum(CP.grid_bit(g, st) for g in ("coop", "teams")
                                                        for st in CP.STYLES_DEFAULT))
     return str(tmp_path)

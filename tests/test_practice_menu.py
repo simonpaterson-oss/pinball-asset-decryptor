@@ -371,7 +371,7 @@ def test_the_text_size_keeps_the_list_on_the_screen():
 def _coop(monkeypatch, chooser, mask, challenges=("King of the Monsters",)):
     from pinball_decryptor.plugins.stern import coop_play as CP
     monkeypatch.setattr(CP, "load", lambda _p: True)
-    monkeypatch.setattr(CP, "load_characters", lambda _p: ["x"] if chooser else [])
+    monkeypatch.setattr(CP, "load_characters", lambda _p: {"pick": bool(chooser), "list": ["x"] if chooser else []})
     monkeypatch.setattr(CP, "load_grid", lambda _p: mask)
     monkeypatch.setattr(PMn, "game_challenges", lambda _p: [c.upper() for c in challenges])
 

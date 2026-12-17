@@ -325,7 +325,7 @@ def test_coop_as_it_is_today_is_made_of_folders_and_coop_games(monkeypatch):
     from pinball_decryptor.plugins.stern import practice_menu as P
     from pinball_decryptor.plugins.stern import coop_play as CP
     monkeypatch.setattr(CP, "load", lambda p: True)
-    monkeypatch.setattr(CP, "load_characters", lambda p: ["x"])
+    monkeypatch.setattr(CP, "load_characters", lambda p: {"pick": True, "list": ["x"]})
     monkeypatch.setattr(CP, "load_grid", lambda p: CP.grid_bit("coop", "normal") | CP.grid_bit("coop", "enhanced")
                         | CP.grid_bit("teams", "characters"))
     t = P.coop_today("project")
@@ -335,7 +335,7 @@ def test_coop_as_it_is_today_is_made_of_folders_and_coop_games(monkeypatch):
     assert [f["name"] for f in t[1]["items"]] == ["TEAMS 2 VS 2", "TEAMS 2 VS 1", "TEAMS 3 VS 1"]
     assert t[1]["items"][0]["items"][0]["game"] == "2v2" and t[1]["items"][0]["phrases"] == ["4 PLAYERS, 2 PER TEAM"]
     assert t[0]["items"][0]["phrases"] == ["THE GAME AS IT IS"]                # co-op's own words
-    monkeypatch.setattr(CP, "load_characters", lambda p: [])
+    monkeypatch.setattr(CP, "load_characters", lambda p: {"pick": False, "list": []})
     assert [n["game"] for n in P.coop_today("project")[1]["items"]] == ["2v2", "2v1", "3v1"]   # no style step
 
 
