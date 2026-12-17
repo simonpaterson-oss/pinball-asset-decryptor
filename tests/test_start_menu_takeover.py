@@ -262,3 +262,11 @@ def test_the_runtime_leaves_the_games_own_menu_alone_when_off():
     assert "if (smc_menus_card_off || (smc_menus_row && " in comp        # no PROLONGED entry either
     sty = _lift(src, "static int sty_wanted(void)")
     assert sty.index("if (custom_menus_off()) return 0;") < sty.index("return coop.on")   # an IF in front of co-op's
+
+
+def test_a_new_menu_opens_on_its_first_entry():
+    """Simon (2026-12-17, emulator): a menu closed with Action on the top's BACK step opened on BACK again."""
+    frame = _rt()
+    frame = frame[frame.index("static void challenge_menu_frame(pm_reg *r)\n{"):]
+    i = frame.index("if ((unsigned long)sp != frame_sp) {                     /* a new menu: the top */")
+    assert "if (msel_takeover) frame_sub = 0;" in frame[i:i + 500]

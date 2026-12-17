@@ -19467,6 +19467,9 @@ static void challenge_menu_frame(pm_reg *r)
     if ((unsigned long)sp != frame_sp) {                     /* a new menu: the top */
         frame_path[0] = 0;
         frame_released = 0;
+        /* Simon (2026-12-17, emulator): taken over, the cursor never arrives from a game entry beside ours, so a menu
+         * closed on its BACK step opened on it again - a new menu starts on its first entry */
+        if (msel_takeover) frame_sub = 0;
     }
     mt = challenge_frame_level(n, own, folders, "", top, frame_comp_top);
     m = frame_path[0] ? challenge_frame_level(n, own, folders, frame_path, items, frame_comp_in) : mt;
