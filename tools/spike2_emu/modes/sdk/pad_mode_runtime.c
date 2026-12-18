@@ -18535,6 +18535,17 @@ static int challenge_frame_level(int n, const int *own, int folders, const char 
     return m;
 }
 
+/* Simon (2026-12-18: "What I should see is that with it's first option below it. Then I would press action and the
+ * flippers would scroll that line"): the name of the first thing folder `path` holds (" " when it holds nothing) */
+static const char *frame_first_in(int n, const int *own, int folders, const char *path)
+{
+    static int its[N_OWN_CHALLENGE];
+    static char cmp[N_OWN_CHALLENGE][40];
+    int m = challenge_frame_level(n, own, folders, path, its, cmp);
+    if (m <= 0) return " ";
+    return its[0] >= 0 ? own_challenge[own[its[0]]].name : cmp[own[-1 - its[0]]];
+}
+
 static unsigned frame_act_id(void);         /* the Action button folders open with, 0 none */
 static int frame_folder = -1;               /* PAD-1715: the open folder (its first mode's position), -1 none */
 static int frame_shows_folder = -1;         /* the folder the entry shows as a step now, -1 a mode */
@@ -19687,6 +19698,8 @@ static void challenge_menu_frame(pm_reg *r)
         else if (msg > 0 && msel_takeover && frame_path[0])  /* Simon (2026-12-18): inside a folder, the item under */
             pm_message_set((unsigned)msg, back_row ? name     /* the folder's name */
                            : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
+        else if (msg > 0 && msel_takeover && item < 0 && !back_row)   /* 2026-12-18: a folder, its first option under */
+            pm_message_set((unsigned)msg, frame_first_in(n, own, folders, name));
         else if (msg > 0 && msel_takeover) {                 /* Simon (2026-12-17): its help under its name */
             pm_message_set((unsigned)msg, back_row ? " " : frame_small_line(frame_help_now));
             frame_help_now = 0;                              /* (the hint line keeps the buttons' words) */
@@ -19778,7 +19791,10 @@ static void challenge_menu_frame(pm_reg *r)
             frame_caption(cmsg, top[frame_sub] < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - top[frame_sub]]].stock)
                                                     : own_challenge[own[top[frame_sub]]].stock, 0, 1);
         frame_folder_word = 0;
-        if (frame_moving && msg > 0 && msel_takeover) {      /* Simon (2026-12-17): its help under its name */
+        if (frame_moving && msg > 0 && msel_takeover && top[frame_sub] < 0) {   /* 2026-12-18: a folder's first option */
+            pm_message_set((unsigned)msg, frame_first_in(n, own, folders, frame_comp_top[own[-1 - top[frame_sub]]]));
+            frame_help_now = 0;
+        } else if (frame_moving && msg > 0 && msel_takeover) {      /* Simon (2026-12-17): its help under its name */
             pm_message_set((unsigned)msg, frame_small_line(frame_help_now));
             frame_help_now = 0;
         } else if (frame_moving && msg > 0)

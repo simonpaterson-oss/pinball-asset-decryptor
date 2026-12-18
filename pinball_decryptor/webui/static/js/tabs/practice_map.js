@@ -272,7 +272,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const openF = nav.folders.length ? nav.folders[nav.folders.length - 1] : null;
   const inside = !!openF && !inList;
   const bigLine = inside ? openF.name : topShown;
-  const smallLine = inside ? topShown : second;
+  // Simon (2026-12-18: "What I should see is that with it's first option below it"): a folder shows its first option
+  // under its name (pad_mode_runtime.c frame_first_in)
+  const firstOf = (f) => { const k = kidsOf(f, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)); return k.length ? k[0].name : ""; };
+  const smallLine = inside ? topShown : opens ? firstOf(cur) : second;
   const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
