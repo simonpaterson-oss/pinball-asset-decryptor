@@ -424,57 +424,74 @@ export function StyleBar({ m }) {
   const [pickedScheme, setPickedScheme] = useState("");
   const pickedOk = (m.schemes || []).find((x) => x[0] === pickedScheme && same(cols, x[2]));
   const schemeNow = pickedOk ? pickedScheme : ((m.schemes || []).find((x) => same(cols, x[2])) || [""])[0];
-  return html`<div class="pm-style">
+  const offTip = (t) => (off ? why : t);
+  const rowsRange = m.rows_range || [3, 11];
+  // Simon (2026-12-18: "tidy up the way this area looks - similar grid format to scenes and other areas"): three
+  // panels side by side, as the Scenes side panel's (tree-panel), each with equal-width labelled boxes
+  return html`<div class="pm-style pm-grid3">
     ${/* Simon (2026-12-17: "Menu style is close to meaningless so remove those options"): each folder's style, and the
        start menu's own, is picked on its box on the map */""}
-
-    <div class="pm-style-row pm-style-off" title="The game always uses the Start button, so it can't be changed."><span class="pm-style-k">Start button</span>
-      <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
-    <div class="pm-style-row"><span class="pm-style-k">Action on an entry</span>
-      <${Seg} value=${opts.action} onChange=${(v) => set("action", v)} options=${[
-        { value: "play", label: "Plays it", title: "Action plays the entry. Start does the same." },
-        { value: "none", label: "Does nothing", title: "Only Start plays an entry. Action opens folders and goes back on BACK." },
-      ]} /></div>
-    <div class="pm-style-row"><span class="pm-style-k">Go back by holding</span>
-      <${Seg} value=${opts.hold} onChange=${(v) => set("hold", v)}
-        options=${(m.holds || ["both", "left", "right", "none"]).map((h) => ({ value: h, label: holdWords[h],
-          disabled: h === "none" && !!m.hold_none_why, title: holdTips[h] }))} />
-      <select class="pm-sel" value=${String(opts.hold_ms)} disabled=${opts.hold === "none"}
-        title="How long the flipper button or buttons are held to go back."
-        onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
-        ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
-      </select></div>
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List size</span>
-      <select class="pm-sel" value=${String(opts.width || 75)} disabled=${off} title=${off ? why : "How wide the list is, in percent of the screen's width."}
-        onChange=${(e) => set("width", Number(e.currentTarget.value))}>
-        ${(m.widths || [75]).map((w) => html`<option value=${String(w)}>${w}% wide</option>`)}
-      </select>
-      <select class="pm-sel" value=${String(opts.rows || 10)} disabled=${off}
-        title=${off ? why : `How many rows show at once. A longer list scrolls. ${(m.rows_range || [3, 11])[1]} rows fill the screen's height.`}
-        onChange=${(e) => set("rows", Number(e.currentTarget.value))}>
-        ${Array.from({ length: ((m.rows_range || [3, 11])[1] - (m.rows_range || [3, 11])[0]) + 1 }, (_, k) => (m.rows_range || [3, 11])[0] + k)
-          .map((r) => html`<option value=${String(r)}>${r} rows</option>`)}
-      </select>
-      <select class="pm-sel" value=${String(opts.text || 100)} disabled=${off}
-        title=${off ? why : "How large the list's text is. Its rows grow with it, so a larger size fits fewer rows."}
-        onChange=${(e) => set("text", Number(e.currentTarget.value))}>
-        ${(m.texts || [100]).map((t) => html`<option value=${String(t)}>Text ${t}%</option>`)}
-      </select></div>
+    <div class="tree-panel pm-gp">
+      <p class="eyebrow">Buttons</p>
+      <div class="pm-gbox pm-gbox-off" title="The game always uses the Start button, so it can't be changed.">
+        <span class="pm-gk">Start button</span>
+        <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
+      <div class="pm-gbox"><span class="pm-gk">Action on an entry</span>
+        <${Seg} value=${opts.action} onChange=${(v) => set("action", v)} options=${[
+          { value: "play", label: "Plays it", title: "Action plays the entry. Start does the same." },
+          { value: "none", label: "Does nothing", title: "Only Start plays an entry. Action opens folders and goes back on BACK." },
+        ]} /></div>
+      <div class="pm-gbox"><span class="pm-gk">Go back by holding</span>
+        <${Seg} value=${opts.hold} onChange=${(v) => set("hold", v)}
+          options=${(m.holds || ["both", "left", "right", "none"]).map((h) => ({ value: h, label: holdWords[h],
+            disabled: h === "none" && !!m.hold_none_why, title: holdTips[h] }))} /></div>
+      <div class="pm-gbox"><span class="pm-gk">Hold for</span>
+        <select class="pm-sel" value=${String(opts.hold_ms)} disabled=${opts.hold === "none"}
+          title="How long the flipper button or buttons are held to go back."
+          onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
+          ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
+        </select></div>
+    </div>
+    <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
+      <p class="eyebrow">List size</p>
+      <div class="pm-gtrio">
+        <div class="pm-gbox"><span class="pm-gk">Width</span>
+          <select class="pm-sel" value=${String(opts.width || 75)} disabled=${off} title=${offTip("How wide the list is, in percent of the screen's width.")}
+            onChange=${(e) => set("width", Number(e.currentTarget.value))}>
+            ${(m.widths || [75]).map((w) => html`<option value=${String(w)}>${w}%</option>`)}
+          </select></div>
+        <div class="pm-gbox"><span class="pm-gk">Rows</span>
+          <select class="pm-sel" value=${String(opts.rows || 10)} disabled=${off}
+            title=${offTip(`How many rows show at once. A longer list scrolls. ${rowsRange[1]} rows fill the screen's height.`)}
+            onChange=${(e) => set("rows", Number(e.currentTarget.value))}>
+            ${Array.from({ length: (rowsRange[1] - rowsRange[0]) + 1 }, (_, k) => rowsRange[0] + k)
+              .map((r) => html`<option value=${String(r)}>${r}</option>`)}
+          </select></div>
+        <div class="pm-gbox"><span class="pm-gk">Text</span>
+          <select class="pm-sel" value=${String(opts.text || 100)} disabled=${off}
+            title=${offTip("How large the list's text is. Its rows grow with it, so a larger size fits fewer rows.")}
+            onChange=${(e) => set("text", Number(e.currentTarget.value))}>
+            ${(m.texts || [100]).map((t) => html`<option value=${String(t)}>${t}%</option>`)}
+          </select></div>
+      </div>
+    </div>
     ${/* Simon (2026-12-18: "a pallete of colours for the whole menu"): a scheme sets every colour below */""}
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Color scheme</span>
-      <select class="pm-sel" disabled=${off} value=${schemeNow}
-        title=${off ? why : "Sets all the list's colors at once. You can still change any of them below."}
-        onChange=${(e) => { const sc = (m.schemes || []).find((x) => x[0] === e.currentTarget.value); if (sc) { setPickedScheme(sc[0]); set("colors", ownOf(sc[2])); } }}>
-        ${(m.schemes || []).map(([k, label]) => html`<option value=${k}>${label}</option>`)}
-        ${schemeNow === "" ? html`<option value="">Colors not kept yet</option>` : null}
-      </select>
-      <${SchemeTools} off=${off} now=${(m.schemes || []).find((x) => x[0] === schemeNow)} onKept=${setPickedScheme} /></div>
-    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colors</span>
-      <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>
+    <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
+      <p class="eyebrow">List colors</p>
+      <div class="pm-gbox"><span class="pm-gk">Color scheme</span>
+        <select class="pm-sel" disabled=${off} value=${schemeNow}
+          title=${offTip("Sets all the list's colors at once. You can still change any of them below.")}
+          onChange=${(e) => { const sc = (m.schemes || []).find((x) => x[0] === e.currentTarget.value); if (sc) { setPickedScheme(sc[0]); set("colors", ownOf(sc[2])); } }}>
+          ${(m.schemes || []).map(([k, label]) => html`<option value=${k}>${label}</option>`)}
+          ${schemeNow === "" ? html`<option value="">Colors not kept yet</option>` : null}
+        </select>
+        <${SchemeTools} off=${off} now=${(m.schemes || []).find((x) => x[0] === schemeNow)} onKept=${setPickedScheme} /></div>
+      <div class="pm-gcols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-gcol" title=${words}>
         <input type="color" disabled=${off} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
         <span class="small">${words}</span></label>`)}
         <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
-          title="Use PAD's own colors again.">Reset<//></div></div>
+          title="Use PAD's own colors again.">Reset colors<//></div>
+    </div>
   </div>`;
 }
 
