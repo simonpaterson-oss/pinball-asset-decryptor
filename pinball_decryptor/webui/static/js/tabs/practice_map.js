@@ -14,13 +14,32 @@ import { goTo } from "../core/goto.js";
 
 // Simon (2026-12-17: "add a small shortcut to each layout item applicable to get to the service menu tab and flash the
 // border on the item"): the service menu setting an operator switches a box with - [key, its name] - and the button
-const COOP_GAME_KEYS = { coop: 1, standard: 1, "2v2": 1, "2v1": 1, "3v1": 1 };
-const svcOf = (n) => (!n ? null : n.kind === "hold" || n.kind === "flipper" || n.kind === "modes" || n.kind === "mode" || n.kind === "time"
-  ? ["mode_select", "Practice Mode"] : n.kind === "coop" && COOP_GAME_KEYS[n.game] ? ["alt_avail", "Modes Available"] : null);
-function SvcLink({ k, name }) {
-  if (!k) return null;
-  return html`<button type="button" class="mm-goto" title=${`The operator can switch this with ${name} in the service menu. Click to show ${name} on the Service menu tab.`}
-    onClick=${(e) => { e.stopPropagation(); goTo({ tab: "svcmenu", sel: ".sm-key-" + k, ms: 5000 }); }} onMouseDown=${(e) => e.stopPropagation()}><${Icon} name="external" /></button>`;
+// Simon (2026-12-18: "no reason why they shouldn't have the same shortcuts as their parent"; "What if more stuff is
+// added later?"): which rows those are comes from the server (menu_settings.START_MENU, screen "svc_rows" by tag), so a
+// new row needs no change here. A folder links to every row its contents do, a box PAD fills to its folder's.
+const PRACTICE_KINDS = { hold: 1, flipper: 1, modes: 1, mode: 1, time: 1 };
+function tagsOf(n, m, depth = 0) {
+  if (!n) return [];
+  if (n === "root") return ["menu"];
+  if (PRACTICE_KINDS[n.kind]) return ["practice"];
+  if (n.kind === "coop") {
+    const g = String(n.game || "");
+    return [g === "own" ? "standard" : g === "comp" ? "competition" : g.startsWith("chal") ? "challenge" : "coop"];
+  }
+  if (depth > 8) return [];
+  return [...new Set(kidsOf(n, m).flatMap((k) => tagsOf(k, m, depth + 1)))];
+}
+const linksOf = (n, m) => {
+  const rows = ((m && m.screen) || {}).svc_rows || {}, seen = {}, out = [];
+  for (const t of tagsOf(n, m)) for (const [k, name] of rows[t] || []) if (!seen[k]) { seen[k] = 1; out.push([k, name]); }
+  return out;
+};
+function SvcLink({ links }) {
+  if (!links || !links.length) return null;
+  const names = links.map((l) => l[1]);
+  return html`<button type="button" class="mm-goto" title=${`Service menu settings that change this:\n${names.join("\n")}\nClick to show them on the Service menu tab.`}
+    onClick=${(e) => { e.stopPropagation(); goTo({ tab: "svcmenu", sel: links.map((l) => ".sm-key-" + l[0]).join(", "), ms: 5000 }); }}
+    onMouseDown=${(e) => e.stopPropagation()}><${Icon} name="external" /></button>`;
 }
 
 const COLOURS = ["#e0a030", "#4aa3df", "#5cc08a", "#d46aa4", "#a688e6", "#e2775c", "#3fb8b0", "#c9c04a"];
@@ -1856,7 +1875,7 @@ export function PracticeMap({ m }) {
               <${StyleChip} value=${(m.options || {}).top_style || (m.options || {}).style || "step"} top=${true} m=${m}
                 onPick=${(v) => setOpts({ top_style: v })} />
               <span class="small mm-count" title="Entries and folders on the first screen">${tree.filter((n) => listed(n, m)).length}</span>
-              <${SvcLink} k="custom_menus" name="Custom Start Menus" /></span>
+              <${SvcLink} links=${linksOf("root", m)} /></span>
           </div>` : html`<div class=${cx("mm-node mm-root mm-r-machine", ring("root"))} style=${{ left: "0px", top: rootY + "px", width: MAP.rootW + "px" }}
               title="The start menu. Players open it by holding both flipper buttons in attract. A folder dropped here goes at the end of the top folder."
               onClick=${() => { setNav({ folders: [], i: 0 }); setSel(null); jumpTo(".pm-hero"); }} ...${target("root")} ...${hoverOn("root")}>
@@ -1954,7 +1973,7 @@ export function PracticeMap({ m }) {
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
               ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${BackTag} on=${n.style === "back"} onOff=${() => edit2(n, (_t, x) => { x.style = "step"; return null; })} />
-              ${svcOf(n) ? html`<${SvcLink} k=${svcOf(n)[0]} name=${svcOf(n)[1]} />` : null}
+              <${SvcLink} links=${linksOf(n, m)} />
               <${StyleChip} value=${n.style || (m.options || {}).style || "step"} m=${m} game=${!!n.from}
                 onPick=${(v) => (v === "game" ? folderToOwn(n) : edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; }))} />
               <span class="small mm-count">${count}</span>
@@ -1979,6 +1998,7 @@ export function PracticeMap({ m }) {
                   : html`<span class="mm-name">${g.name}</span>`}
                 ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
                 ${(g.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[g.name, ...g.phrases].join("\n")}>⟳ ${g.phrases.length + 1}</span>` : null}
+                <${SvcLink} links=${linksOf(t.parent, m)} />
                 <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); toUnusedD({ kind: "gen", g }); }}
                   title="Move it to Not used. It stays off the card until you put it back.">×</button>
                 ${g.kind === "mode" && (g.times || []).length ? html`<${TimeChip} times=${g.times} canClear dragOff=${offTimer({ gen: g })} open=${timerOpen === keyOf(g)} onOpened=${() => setTimerOpen(null)}
@@ -1999,7 +2019,7 @@ export function PracticeMap({ m }) {
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
                 tip="A timed practice: a game with a ball save for the time the player picks."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
-              ${svcOf(n) ? html`<${SvcLink} k=${svcOf(n)[0]} name=${svcOf(n)[1]} />` : null}
+              <${SvcLink} links=${linksOf(n, m)} />
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
           })}

@@ -270,3 +270,22 @@ def test_a_new_menu_opens_on_its_first_entry():
     frame = frame[frame.index("static void challenge_menu_frame(pm_reg *r)\n{"):]
     i = frame.index("if ((unsigned long)sp != frame_sp) {                     /* a new menu: the top */")
     assert "if (msel_takeover) frame_sub = 0;" in frame[i:i + 500]
+
+
+def test_every_service_menu_setting_is_decided_for_the_start_menu():
+    """Simon (2026-12-18: "What if more stuff is added later?"): a new setting must say whether it changes the start
+    menu (menu_settings.START_MENU, which the map's shortcuts read) or not (NOT_START_MENU)."""
+    from pinball_decryptor.plugins.stern import menu_settings as MS
+    decided = set(MS.START_MENU) | set(MS.NOT_START_MENU) | {MS.MORE_SELECT, MS.MORE_VALUE} | set(MS.SLOT_KEYS)
+    assert set(MS.SETTINGS) - decided == set()
+    assert not set(MS.START_MENU) & set(MS.NOT_START_MENU)
+
+
+def test_the_map_gets_the_rows_for_each_kind_of_box():
+    from pinball_decryptor.plugins.stern import practice_menu as PM
+    rows = PM.screen()["svc_rows"]
+    keys = lambda tag: [k for k, _n in rows[tag]]            # noqa: E731
+    assert keys("menu") == ["menu_countdown", "custom_menus"]
+    assert keys("practice") == ["mode_select", "practice_save"]
+    assert "online_coop" in keys("coop") and "coop_awards" in keys("coop")
+    assert keys("competition") == ["online_coop", "prolonged_comp"]

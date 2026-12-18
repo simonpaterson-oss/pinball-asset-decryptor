@@ -1294,6 +1294,17 @@ def list_help(opts=None):
             for kind in ("entry", "folder", "hold", "back")}
 
 
+def svc_rows():
+    """Simon (2026-12-18): the service menu rows that switch each kind of start menu box - {tag: [[key, name], ...]}
+    from menu_settings.START_MENU, in the menu's own order - for the map's shortcut on every box."""
+    from . import menu_settings as MS
+    out = {}
+    for key, (_ad, _cap, name, _w) in MS.SETTINGS.items():
+        for tag in MS.START_MENU.get(key, ()):
+            out.setdefault(tag, []).append([key, name])
+    return out
+
+
 def screen(project=None, opts=None):
     """The start menu the page draws for *project*'s game (:data:`SPIKE2_SCREEN` until PAD reads a machine's own), its
     List's help and colours as *opts* set them. Simon (2026-12-17: "create this lot from scratch and replace the Stern
@@ -1310,7 +1321,7 @@ def screen(project=None, opts=None):
     more = dict(takeover=True, coop_on=coop_on, hint_room=HINT_ROOM, coop_games=games, coop_own="off",
                 coop_styles=[[st, label] for st, _n, label in COOP_STYLES],
                 coop_today=[], own_game=[], own_hidden=[], own_branches={}, own_folders={}, ours_pos=None, own_all=[],
-                chal_hide=[], chal_names={}, styles_off=[], top_style=o["top_style"])
+                chal_hide=[], chal_names={}, styles_off=[], top_style=o["top_style"], svc_rows=svc_rows())
     return dict(SPIKE2_SCREEN, own=[], coop=[], coop_entries=[], **more, help=list_help(o), rows=o["rows"],
                 width=o["width"], group=word("group"), back=word("back"),
                 hints={"open": word("hint_open"), "back": word("hint_back"), "hold": word("hint_hold"),

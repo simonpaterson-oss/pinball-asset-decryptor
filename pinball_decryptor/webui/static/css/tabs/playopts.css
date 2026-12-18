@@ -332,3 +332,9 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-board .pm-chip-back { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #ff9a3c; color: #ff9a3c; border-radius: 9px; padding: 0 2px 0 6px; font-size: 11px; white-space: nowrap; }
 .pm-board .pm-chip-back .mm-x { margin-left: 2px; }
 .pm-board .pm-tk-row .mm-val { margin-left: 0; }
+
+/* Simon (2026-12-18: "The small shortcut icon ... is too small and out of line"): the jump button sits beside its tick,
+   the size of the tick's box, centred on its line */
+.am-tick-link { display: inline-flex; align-items: center; gap: 6px; }
+.am-tick-link .am-to-row { width: 24px; height: 24px; margin: 0; }
+.am-tick-link .am-to-row svg { width: 16px; height: 16px; }

@@ -32,10 +32,10 @@ function Countdown({ m }) {
     <div class="row" style="gap:16px;flex-wrap:wrap;align-items:center">
       <${Select} value=${m.count == null ? "" : String(m.count)} options=${counts} disabled=${!m.count_known}
         title=${m.count_known ? "" : noCount} onChange=${(v) => call("attractmenu.set_start_menu", v === "" ? null : Number(v))} />
-      <${Check} checked=${!!m.count_row} wrap label="Menu Countdown in the service menu" disabled=${!m.count_known && !m.count_row}
+      <span class="am-tick-link"><${Check} checked=${!!m.count_row} wrap label="Menu Countdown in the service menu" disabled=${!m.count_known && !m.count_row}
         title=${m.count_known ? `Lets the operator change it at the machine. The row starts at the value set here. ${m.count_help || ""}` : noCount}
         onChange=${(v) => call("attractmenu.set_start_menu_row", v)} />
-      ${toRow("menu_countdown", "Menu Countdown")}
+      ${toRow("menu_countdown", "Menu Countdown")}</span>
     </div>
     ${!m.count_known ? html`<span class="small muted">${noCount}</span>` : null}
   <//>`;
@@ -55,11 +55,11 @@ function StartMenus({ s }) {
         <${Check} checked=${on} wrap label="Use the custom start menus (On by default)"
           title="Untick it to give the card the game's own start menu, as Stern made it. The layout below is kept for when you tick it again."
           onChange=${(v) => call("attractmenu.set_start_menus", v)} />
-        <${Check} checked=${!!s.menus_row} wrap disabled=${!on && !s.menus_row} label="Custom Start Menus in the service menu"
+        <span class="am-tick-link"><${Check} checked=${!!s.menus_row} wrap disabled=${!on && !s.menus_row} label="Custom Start Menus in the service menu"
           title=${on ? `Adds a Custom Start Menus row (Off / On, On by default) to the operator menu.\nOff turns off every custom start menu and brings back the game's own start menu, as Stern made it, with no practice, co-op or other entries added.\nIts help line on the machine: "${s.menus_help || ""}"`
             : "The custom start menus are off for this card, so the row would switch nothing."}
           onChange=${(v) => call("attractmenu.set_start_menu_row", v, "custom_menus")} />
-        ${toRow("custom_menus", "Custom Start Menus")}
+        ${toRow("custom_menus", "Custom Start Menus")}</span>
       </div>
       ${on && s.menus_row ? html`<${Note} kind="warn">The operator can turn off every custom start menu at the machine, with Custom Start Menus in the service menu. Off brings back the game's own start menu, exactly as Stern made it.<//>` : null}
     </div>

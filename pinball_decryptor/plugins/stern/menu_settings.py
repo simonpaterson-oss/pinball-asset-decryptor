@@ -194,6 +194,24 @@ SETTINGS = {
 }
 SETTINGS.update({gain_key(_m): (None, "MODE %d LOUDNESS" % _m, "Mode %d Loudness" % _m, 13) for _m in range(1, 9)})
 
+#: Simon (2026-12-18: "Aren't we supposed to be pulling all this stuff? What if more stuff is added later?"): what each
+#: setting changes on the start menu, so the start menu map links every box to the rows an operator switches it with
+#: (practice_menu.screen "svc_rows"). The tags: "menu" the whole start menu, "practice" practice entries and folders,
+#: "standard" / "competition" / "challenge" the game's own games, "coop" co-op and team games. A new setting goes in
+#: here or in NOT_START_MENU: a test refuses one in neither, so nobody forgets to decide.
+START_MENU = {
+    CUSTOM_MENUS: ("menu",), MENU_COUNTDOWN: ("menu",),
+    MODE_SELECT: ("practice",), PRACTICE_SAVE: ("practice",),
+    ALT_AVAIL: ("standard", "challenge", "coop"), ALT_STYLE: ("standard", "challenge", "coop"),
+    ALT_PICK: ("standard", "challenge", "coop"), COOP_PICK_TIME: ("standard", "challenge", "coop"),
+    COOP_AWARDS: ("coop",), COOP_PLAY: ("coop",), ALT_MODES: ("coop",),
+    ONLINE_COOP: ("standard", "competition", "challenge", "coop"),
+    PROLONGED_COMP: ("competition",),
+}
+NOT_START_MENU = frozenset((MUSIC_MODE, AUDIO_PROFILE, EDITION, BRIGHTNESS, CONTRAST, SATURATION, HANDICAP, DIFFICULTY,
+                            IMAGE_SET, SAVED_PROGRESS, VIDEO_MODES, COLOUR_BLIND, SPOKEN_SCORES, BOOT_FLIP, BOOT_SHOW,
+                            BOOT_TIMER, GAME_HISTORY) + tuple(gain_key(_m) for _m in range(1, 9)))
+
 
 def caption_of(key):
     """The menu's caption of setting *key* ("CO-OP PLAY"), for the Write's words about it."""

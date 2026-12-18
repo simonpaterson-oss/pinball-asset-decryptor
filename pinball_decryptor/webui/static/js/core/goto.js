@@ -18,8 +18,9 @@ export function goTo(where) {
   else call("ui.select_tab", where.tab);
   const start = Date.now();
   const look = () => {
-    const el = [...document.querySelectorAll(where.sel)].find(shown);
-    if (el) return flash(el, where.ms);
+    // Simon (2026-12-18): a start menu box changed by several rows flashes them all
+    const els = [...document.querySelectorAll(where.sel)].filter(shown);
+    if (els.length) return els.forEach((el, i) => flash(el, where.ms, i === 0));
     if (Date.now() - start < WAIT_MS) return setTimeout(look, 120);
     const alt = where.also ? [...document.querySelectorAll(where.also)].find(shown) : null;
     if (alt) flash(alt, where.ms);
@@ -27,8 +28,8 @@ export function goTo(where) {
   setTimeout(look, 150);
 }
 
-function flash(el, ms) {
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+function flash(el, ms, scroll = true) {
+  if (scroll) el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.remove("goto-flash");
   void el.offsetWidth;                                  // restart the animation if it is still showing
   el.classList.add("goto-flash");
