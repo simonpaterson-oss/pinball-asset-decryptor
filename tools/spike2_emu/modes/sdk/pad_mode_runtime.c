@@ -42157,10 +42157,33 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                 flist_rbox(bx, by, bw, bh, flist_col[FC_ACCENT], 1.0f, 5.0f * flist_t, 3);
                 flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], 1.0f, 5.0f * flist_t - bb, 3);
             }
-            if (fh && fh[0] && bw > 40.0f * flist_t) {        /* one line as large as fits, two lines half the height */
+            if (fh && fh[0] && bw > 40.0f * flist_t) {        /* Simon (2026-12-18: "put that on one line with a small
+                                                              * divider between the two"): both lines on one, a short
+                                                              * bar between, as large as fits */
+                char h1[84], h2[84];
+                float sz = 24.0f * flist_t, room = bw - (24.0f * flist_t), gapd = 0.0f, w1, w2;
                 unsigned two = 0;
-                for (e = 0; fh[e]; e++) if (fh[e] == '\n') two = 1;
-                flist_text_box(fh, bx + (10.0f * flist_t), by, bw - (20.0f * flist_t), bh, (two ? 14.0f : 24.0f) * flist_t);
+                for (e = 0; fh[e] && fh[e] != '\n'; e++) ;
+                str_copy(h1, sizeof h1, fh, e + 1 < sizeof h1 ? e + 1 : sizeof h1);
+                h1[e < sizeof h1 ? e : sizeof h1 - 1] = 0;
+                h2[0] = 0;
+                if (fh[e] == '\n') { str_copy(h2, sizeof h2, fh + e + 1, sizeof h2); two = h2[0] != 0; }
+                w1 = pm_gfx_text_width(prc_gfx_fnt, h1, sz);
+                w2 = two ? pm_gfx_text_width(prc_gfx_fnt, h2, sz) : 0.0f;
+                gapd = two ? 30.0f * flist_t : 0.0f;
+                if (w1 + gapd + w2 > room) {                     /* shrink everything to fit */
+                    float k = room / (w1 + gapd + w2);
+                    sz *= k; w1 *= k; w2 *= k; gapd *= k;
+                }
+                {
+                    float x0 = bx + (bw - (w1 + gapd + w2)) / 2.0f, ty = by + (bh - sz) / 2.0f;
+                    pm_gfx_text(prc_gfx_fnt, h1, x0, ty, sz, PM_ALIGN_LEFT, flist_col[FC_TEXT], 1.0f, 0);
+                    if (two) {
+                        pm_gfx_box(x0 + w1 + gapd / 2.0f - 1.0f * flist_t, by + bh * 0.25f, 2.0f * flist_t, bh * 0.5f,
+                                   flist_col[FC_ACCENT], 1.0f, 0);
+                        pm_gfx_text(prc_gfx_fnt, h2, x0 + w1 + gapd, ty, sz, PM_ALIGN_LEFT, flist_col[FC_TEXT], 1.0f, 0);
+                    }
+                }
             }
         }
         first = flist_first(n, sub, rows);
