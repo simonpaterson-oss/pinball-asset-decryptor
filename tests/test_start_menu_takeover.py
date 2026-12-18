@@ -191,7 +191,7 @@ def test_the_runtime_letters_a_step_with_its_name_and_help():
     src = _rt()
     assert "static const char *frame_small_line(const char *help)" in src
     assert "pm_message_set((unsigned)msg, back_row ? \" \" : frame_small_line(frame_help_now));" in src
-    assert "frame_folder_word = msel_takeover ? (back_row ? name : phrase_now(" in src
+    assert ": msel_takeover ? (back_row ? name : phrase_now(" in src
     assert 'str_copy(w, sizeof w, path[0] ? "" : "START MENU", sizeof w);' in src
 
 
@@ -349,3 +349,14 @@ def test_every_play_type_has_a_start_menu_entry():
         assert need <= games, group
     assert {st for st, _n, _l in PM.COOP_STYLES} >= {st for st in CP.STYLES_DEFAULT}
     assert "pmode" in PM.KINDS                                # the modes' own challenges (Modes tab)
+
+
+def test_inside_a_folder_the_step_screen_keeps_the_folders_name_above():
+    """Simon (2026-12-18: "We should see the sub menu appear below the main folder")."""
+    src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c"),
+               encoding="utf-8").read()
+    assert "static const char *frame_open_word(void)" in src
+    assert "msel_takeover && frame_path[0] ? frame_open_word()" in src
+    pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert "const bigLine = inside ? openF.name : topShown;" in pm

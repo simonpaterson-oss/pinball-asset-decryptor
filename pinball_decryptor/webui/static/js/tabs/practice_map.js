@@ -267,11 +267,18 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const count = String(m.countdown || 10);
   const cycled = phr.length > 1 ? (pi % 2 ? " " : phr[(pi / 2) % phr.length]) : null;
   const topShown = cycled !== null ? cycled : top;
-  const shot = useShot(inList ? { dim: true, count, title } : { entry: topShown, sub: second, hint, count, title });
+  // Simon (2026-12-18: "We should see the sub menu appear below the main folder"): inside a folder the large line keeps
+  // the open folder's name and the item steps on the small line under it (pad_mode_runtime.c frame_open_word)
+  const openF = nav.folders.length ? nav.folders[nav.folders.length - 1] : null;
+  const inside = !!openF && !inList;
+  const bigLine = inside ? openF.name : topShown;
+  const smallLine = inside ? topShown : second;
+  const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
-    for (const p of phr) call("attractmenu.screen_picture", { entry: p, sub: second, hint, count, title }).then(() => {}, () => {});
-  }, [phr.join("|"), second, hint, count, title, inList]);
+    for (const p of phr) call("attractmenu.screen_picture", inside ? { entry: bigLine, sub: p, hint, count, title }
+      : { entry: p, sub: second, hint, count, title }).then(() => {}, () => {});
+  }, [phr.join("|"), second, hint, count, title, inList, inside, bigLine]);
   const wordMost = Object.fromEntries((scr.word_list || []).map(([k, _w, n]) => [k, n]));
   const setWord = (k, v) => edits.setOpts({ words: { ...(edits.optsNow().words || {}), [k]: v } });
   const setGame = (line, v) => call("attractmenu.set_game_text", line, v);
@@ -290,8 +297,13 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     : { locked: cur && cur.kind === "time" ? "PAD names the practice lengths itself." : "" });
   const zones = !shot || inList ? [] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
-    { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
-    { id: "sub", top: 49.5, h: 11.5, locked: "" },
+    ...(inside ? [
+      { id: "big", top: 36, h: 13, locked: "The open folder's name. Rename it on its box." },
+      { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
+    ] : [
+      { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
+      { id: "sub", top: 49.5, h: 11.5, locked: "" },
+    ]),
     { id: "hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
       : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
         : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
@@ -377,8 +389,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
       ${shot || inList ? html`<div class="pm-s-group"></div>` : editing === "name" ? html`<div class="pm-s-group pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
-            onClick=${() => { if (canName) setEditing("name"); }}>${topShown}${canName ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
-      <div class="pm-s-entry">${shot || inList ? "" : second}</div>
+            onClick=${() => { if (canName && !inside) setEditing("name"); }}>${bigLine}${canName && !inside ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
+      <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>

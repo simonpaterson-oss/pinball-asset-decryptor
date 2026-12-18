@@ -19414,6 +19414,20 @@ static void frame_game_unpick(unsigned landed)
 /* Simon (2026-12-17: "I don't know where we got the "big word" idea from ... Practice was just a mode heading"; "Yes" to
  * one rule): on a menu PAD draws whole, a step screen's large line is the item's own name and the small line under it
  * its help (blank with none), cut at a whole word to the line's room - no heading word over PAD's items any more */
+/* Simon (2026-12-18: "We should see the sub menu appear below the main folder"): inside a folder a Step screen keeps the
+ * open folder's name on the large line (swapping with its own help lines) and steps its items on the small line under
+ * it (each swapping with its help lines) - as the game's own menu and co-op's show a choice under its heading */
+static const char *frame_open_word(void)
+{
+    static char par[FRAME_PATH_MAX];
+    unsigned e = 0, last = 0;
+    if (!frame_path[0]) return 0;
+    while (frame_path[e]) { if (frame_path[e] == '/') last = e + 1; e++; }
+    str_copy(par, sizeof par, frame_path, last ? last : 1);
+    par[last ? last - 1 : 0] = 0;
+    return phrase_now(par, frame_path + last);
+}
+
 static const char *frame_small_line(const char *help)
 {
     static char cut[2][FRAME_HELP_HINT + 1];
@@ -19670,6 +19684,9 @@ static void challenge_menu_frame(pm_reg *r)
         frame_moving = leaving ? -1 : 0;
         if (msg > 0 && leaving) pm_message_restore((unsigned)msg);
         else if (msg > 0 && flist_up) pm_message_set((unsigned)msg, " ");   /* under the list: blank */
+        else if (msg > 0 && msel_takeover && frame_path[0])  /* Simon (2026-12-18): inside a folder, the item under */
+            pm_message_set((unsigned)msg, back_row ? name     /* the folder's name */
+                           : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         else if (msg > 0 && msel_takeover) {                 /* Simon (2026-12-17): its help under its name */
             pm_message_set((unsigned)msg, back_row ? " " : frame_small_line(frame_help_now));
             frame_help_now = 0;                              /* (the hint line keeps the buttons' words) */
@@ -19677,11 +19694,14 @@ static void challenge_menu_frame(pm_reg *r)
                                          : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
-        frame_folder_word = msel_takeover ? (back_row ? name : phrase_now(item >= 0 ? own_challenge[own[item]].folder
+        frame_folder_word = msel_takeover && frame_path[0] ? frame_open_word()   /* 2026-12-18: the open folder's name */
+                            : msel_takeover ? (back_row ? name : phrase_now(item >= 0 ? own_challenge[own[item]].folder
                                                                             : frame_path, name))   /* 2026-12-17: its name */
                             : back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
                             : item < 0 ? fcaption_of(name) : 0;
-        if (msel_takeover && back_row && !listing)
+        if (msel_takeover && back_row && !listing && frame_path[0])   /* 2026-12-18: the folder's name over BACK */
+            frame_caption(cmsg, FRAME_FOLDER_STOCK(0), leaving, 0);
+        else if (msel_takeover && back_row && !listing)
             frame_caption(cmsg, 0, leaving, 0);              /* Simon (2026-12-17): the BACK step's name, large */
         else if (!back_row)
             frame_caption(cmsg, item < 0 ? FRAME_FOLDER_STOCK(own_challenge[own[-1 - item]].stock) : own_challenge[own[item]].stock, leaving, 0);
