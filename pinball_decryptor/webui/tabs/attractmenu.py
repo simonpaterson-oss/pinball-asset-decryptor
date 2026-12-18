@@ -349,7 +349,8 @@ class AttractMenuTab(TabService):
         from ...plugins.stern import start_screen as SS
         return SS.picture(project, entry=str(words.get("entry") or ""), sub=str(words.get("sub") or ""),
                           hint=str(words.get("hint") or ""), count=str(words.get("count") or ""),
-                          dim=bool(words.get("dim")), title=str(words.get("title") or ""))
+                          dim=bool(words.get("dim")), title=str(words.get("title") or ""),
+                          help_text=str(words.get("help") or ""))
 
     # ---- Simon (2026-12-14: "we MUST be as consistent as possible across as many areas as possible"): the Service menu
     # tab's Save layout / Load layout / Clear, for this menu

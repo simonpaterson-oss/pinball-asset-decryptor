@@ -252,7 +252,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // phrases ... say 0.5 secs. The only timer we need is one for each phrase"): the name line shows the name and each
   // phrase for its own time, blank for the gap between, from the name each time the step changes (pad_mode_runtime.c
   // phrase_now)
-  const phr = cur && !inList && cur.kind !== "back" ? [cur.name, ...(cur.phrases || [])] : [];
+  // Simon (2026-12-18): on a Step screen the name stays still; its help is a smaller line of its own (helpLine)
+  const phr = [];
   const secs = phr.map((_p, k) => ((cur && cur.phrase_secs) || [])[k] || scr.swap_default || 2);
   const gapMs = scr.phrase_gap_ms || 500;
   const [pi, setPi] = useState(0);                     // even = phrase pi/2 on, odd = the gap after it
@@ -276,7 +277,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // under its name (pad_mode_runtime.c frame_first_in)
   const firstOf = (f) => { const k = kidsOf(f, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)); return k.length ? k[0].name : ""; };
   const smallLine = inside ? topShown : opens ? firstOf(cur) : second;
-  const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title });
+  const helpLine = cur && !inList && cur.kind !== "back" ? (cur.phrases || []).join("\n") : "";
+  const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
     for (const p of phr) call("attractmenu.screen_picture", inside ? { entry: bigLine, sub: p, hint, count, title }
@@ -394,6 +396,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
             onClick=${() => { if (canName && !inside) setEditing("name"); }}>${bigLine}${canName && !inside ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
       <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
+      <div class="pm-s-help">${shot || inList ? "" : (cur && cur.phrases || []).join("  |  ")}</div>
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>

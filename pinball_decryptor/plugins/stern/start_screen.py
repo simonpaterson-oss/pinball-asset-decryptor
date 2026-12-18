@@ -91,12 +91,14 @@ def _backdrop(project, key, size):
     return img
 
 
-def picture(project, entry="", sub="", hint="", count="", dim=False, title=""):
+def picture(project, entry="", sub="", hint="", count="", dim=False, title="", help_text=""):
     """The start menu as the game draws it with these words, a JPEG data URL; None when PAD can't draw this game's.
-    *dim*: the List style's screen, its own words blank and the picture dimmed behind the panel."""
+    *dim*: the List style's screen, its own words blank and the picture dimmed behind the panel. *help_text*: Simon
+    (2026-12-18) the picked item's help on a smaller line of its own above the hint, as PAD draws it on the machine
+    (pad_mode_runtime.c shelp_show: both lines on one, a short bar between)."""
     if not project:
         return None
-    words = (entry, sub, hint, count, bool(dim), title)
+    words = (entry, sub, hint, count, bool(dim), title, help_text)
     with _lock:
         if (project, words) in _shots:
             return _shots[(project, words)]
@@ -143,6 +145,8 @@ def picture(project, entry="", sub="", hint="", count="", dim=False, title=""):
             c = (stage[3] if len(stage) > 3 else None) or [0.1, 0.1, 0.1, 1.0]
             back = Image.new("RGBA", (w, h), tuple(int(255 * v) for v in c[:3]) + (255,))
         out = Image.alpha_composite(back.copy(), layer.convert("RGBA")).convert("RGB")
+        if help_text and not dim:
+            _help_line(out, help_text, w)
         if dim:
             out = ImageEnhance.Brightness(out).enhance(0.45)
         out = out.resize(SHOWN, Image.LANCZOS)
@@ -156,6 +160,40 @@ def picture(project, entry="", sub="", hint="", count="", dim=False, title=""):
             _shots.clear()
         _shots[(project, words)] = url
     return url
+
+
+def _help_line(img, text, width):
+    """The help line drawn as the runtime draws it: white with a shadow, 30 px at y 476 on the 1360 x 768 stage,
+    centred, two lines side by side with a short bar between, shrunk to fit 1160 px."""
+    from PIL import ImageDraw, ImageFont
+    k = width / 1360.0
+    parts = [p for p in str(text).split("\n") if p][:2]
+    size = 30
+    def font(n):
+        for name in ("arialbd.ttf", "DejaVuSans-Bold.ttf"):
+            try:
+                return ImageFont.truetype(name, max(8, int(n * k)))
+            except OSError:
+                continue
+        return ImageFont.load_default()
+    gap = 36 if len(parts) > 1 else 0
+    f = font(size)
+    widths = [f.getlength(p) for p in parts]
+    total = sum(widths) + gap * k
+    if total > 1160 * k:
+        size = size * 1160 * k / total
+        f = font(size)
+        widths = [f.getlength(p) for p in parts]
+        gap = gap * size / 30
+        total = sum(widths) + gap * k
+    d = ImageDraw.Draw(img)
+    x, y = (width - total) / 2.0, 476 * k
+    for n, (p, wd) in enumerate(zip(parts, widths)):
+        if n:
+            d.rectangle([x - gap * k / 2 - 1, y + size * k * 0.15, x - gap * k / 2 + 2, y + size * k * 0.95], fill=(255, 200, 40))
+        d.text((x + 2, y + 2), p, font=f, fill=(0, 0, 0))
+        d.text((x, y), p, font=f, fill=(255, 255, 255))
+        x += wd + gap * k
 
 
 _fonts = {}

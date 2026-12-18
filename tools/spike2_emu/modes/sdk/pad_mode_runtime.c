@@ -19050,6 +19050,8 @@ static int flist_font(void);
 static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts,
                        const char **helps);
 static void flist_hide(void);
+static void shelp_show(const char *text);          /* Simon (2026-12-18): a Step screen's help line, below */
+static int shelp_up;                               /* ... drawn now */
 static int switch_held(unsigned id);               /* the co-op section below */
 static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
 static int frame_moving;                    /* PAD-1715: this frame's press moves the cursor onto our entry (1) or off
@@ -19434,9 +19436,8 @@ static const char *frame_open_word(void)
     unsigned e = 0, last = 0;
     if (!frame_path[0]) return 0;
     while (frame_path[e]) { if (frame_path[e] == '/') last = e + 1; e++; }
-    str_copy(par, sizeof par, frame_path, last ? last : 1);
-    par[last ? last - 1 : 0] = 0;
-    return phrase_now(par, frame_path + last);
+    str_copy(par, sizeof par, frame_path + last, sizeof par);   /* (2026-12-18: its help on a line of its own) */
+    return par;
 }
 
 static const char *frame_small_line(const char *help)
@@ -19696,20 +19697,25 @@ static void challenge_menu_frame(pm_reg *r)
         if (msg > 0 && leaving) pm_message_restore((unsigned)msg);
         else if (msg > 0 && flist_up) pm_message_set((unsigned)msg, " ");   /* under the list: blank */
         else if (msg > 0 && msel_takeover && frame_path[0])  /* Simon (2026-12-18): inside a folder, the item under */
-            pm_message_set((unsigned)msg, back_row ? name     /* the folder's name */
-                           : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
+            pm_message_set((unsigned)msg, name);              /* the folder's name */
+        if (msel_takeover)                                   /* Simon (2026-12-18): the picked item's help, smaller,
+                                                              * on a line of its own above the button hint */
+            shelp_show(leaving || listing || back_row ? 0
+                       : flist_box_of(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
+        if (msg > 0 && leaving) ;
+        else if (msg > 0 && flist_up) ;
+        else if (msg > 0 && msel_takeover && frame_path[0]) ;   /* (set above) */
         else if (msg > 0 && msel_takeover && item < 0 && !back_row)   /* 2026-12-18: a folder, its first option under */
             pm_message_set((unsigned)msg, frame_first_in(n, own, folders, name));
-        else if (msg > 0 && msel_takeover) {                 /* Simon (2026-12-17): its help under its name */
-            pm_message_set((unsigned)msg, back_row ? " " : frame_small_line(frame_help_now));
+        else if (msg > 0 && msel_takeover) {                 /* 2026-12-18: nothing under an entry (its help is its own */
+            pm_message_set((unsigned)msg, " ");               /* line, shelp_show) */
             frame_help_now = 0;                              /* (the hint line keeps the buttons' words) */
         } else if (msg > 0) pm_message_set((unsigned)msg, back_row ? name   /* Simon (2026-12-15): its phrases swap */
                                          : phrase_now(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         /* PAD-2004 (DoomWalrus666: "the category Challenge should be called Practice"): the game's own modes PRACTICE
          * MODE put on the entry are lettered PRACTICE, a pack's challenges the game's CHALLENGE; leaving, its own */
         frame_folder_word = msel_takeover && frame_path[0] ? frame_open_word()   /* 2026-12-18: the open folder's name */
-                            : msel_takeover ? (back_row ? name : phrase_now(item >= 0 ? own_challenge[own[item]].folder
-                                                                            : frame_path, name))   /* 2026-12-17: its name */
+                            : msel_takeover ? name                                     /* 2026-12-17: its name */
                             : back_row ? 0 : frame_path[0] ? fcaption_inside(frame_path)   /* Simon (2026-12-15) */
                             : item < 0 ? fcaption_of(name) : 0;
         if (msel_takeover && back_row && !listing && frame_path[0])   /* 2026-12-18: the folder's name over BACK */
@@ -19794,8 +19800,8 @@ static void challenge_menu_frame(pm_reg *r)
         if (frame_moving && msg > 0 && msel_takeover && top[frame_sub] < 0) {   /* 2026-12-18: a folder's first option */
             pm_message_set((unsigned)msg, frame_first_in(n, own, folders, frame_comp_top[own[-1 - top[frame_sub]]]));
             frame_help_now = 0;
-        } else if (frame_moving && msg > 0 && msel_takeover) {      /* Simon (2026-12-17): its help under its name */
-            pm_message_set((unsigned)msg, frame_small_line(frame_help_now));
+        } else if (frame_moving && msg > 0 && msel_takeover) {      /* 2026-12-18: its help on its own line */
+            pm_message_set((unsigned)msg, " ");
             frame_help_now = 0;
         } else if (frame_moving && msg > 0)
             pm_message_set((unsigned)msg, top[frame_sub] < 0 ? frame_comp_top[own[-1 - top[frame_sub]]]
@@ -42252,6 +42258,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
         pm_gfx_end();
         if (!flist_up) say("challenge menu: the folder %s is drawn as a list over the start menu", path);
         flist_up = 1;
+        shelp_up = 0;                                    /* (its drawing took the Step help line's place) */
         frame_hinted = -1;                                   /* the game's hint line blanked */
         str_copy(flist_key, sizeof flist_key, key, sizeof key);
     } else say("challenge menu: the practice list could not be drawn (no room to draw)");
@@ -42283,6 +42290,7 @@ static void flist_stale(void)
         say("challenge menu: the start menu's frame stopped - the practice list goes");
         flist_hide();
     }
+    if (shelp_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) shelp_show(0);   /* (2026-12-18) */
 }
 
 static void flist_hide(void)
@@ -42294,6 +42302,58 @@ static void flist_hide(void)
     flist_up = 0;
     flist_key[0] = 0;
     frame_hinted = -1;
+}
+
+/* Simon (2026-12-18: "if the user adds help text to a step item it would appear in a slightly smaller font below the
+ * sub folder line but above the "USE flippers to change""): on a Step screen the picked item's help, drawn by PAD in
+ * the practice lettering - both its lines on one, a short bar between - and taken down when it has none, a List goes
+ * up or the start menu goes (flist_stale) */
+static char shelp_key[96];
+static void shelp_show(const char *text)
+{
+    const struct pm_mode *was = current;
+    char h1[84], h2[84];
+    unsigned e;
+    float sz = 30.0f, w1, w2, gapd, x0, y = 476.0f, room = 1160.0f;
+    if (!text || !text[0] || flist_up) {
+        if (shelp_up && !flist_up) {
+            current = &drawn_owner;
+            pm_gfx_clear();
+            current = was;
+        }
+        shelp_up = 0;
+        shelp_key[0] = 0;
+        return;
+    }
+    if (shelp_up && str_eq(shelp_key, text)) return;
+    if (!flist_font()) return;
+    for (e = 0; text[e] && text[e] != '\n'; e++) ;
+    str_copy(h1, sizeof h1, text, e + 1 < sizeof h1 ? e + 1 : sizeof h1);
+    h1[e < sizeof h1 ? e : sizeof h1 - 1] = 0;
+    h2[0] = 0;
+    if (text[e] == '\n') str_copy(h2, sizeof h2, text + e + 1, sizeof h2);
+    w1 = pm_gfx_text_width(prc_gfx_fnt, h1, sz);
+    w2 = h2[0] ? pm_gfx_text_width(prc_gfx_fnt, h2, sz) : 0.0f;
+    gapd = h2[0] ? 36.0f : 0.0f;
+    if (w1 + gapd + w2 > room) {
+        float k = room / (w1 + gapd + w2);
+        sz *= k; w1 *= k; w2 *= k; gapd *= k;
+    }
+    x0 = 680.0f - (w1 + gapd + w2) / 2.0f;
+    current = &drawn_owner;
+    if (pm_gfx_begin()) {
+        pm_gfx_text(prc_gfx_fnt, h1, x0 + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);   /* a shadow */
+        pm_gfx_text(prc_gfx_fnt, h1, x0, y, sz, PM_ALIGN_LEFT, 0xffffffu, 1.0f, 0);
+        if (h2[0]) {
+            pm_gfx_box(x0 + w1 + gapd / 2.0f - 1.0f, y + sz * 0.1f, 3.0f, sz * 0.85f, 0xffc828u, 1.0f, 0);
+            pm_gfx_text(prc_gfx_fnt, h2, x0 + w1 + gapd + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);
+            pm_gfx_text(prc_gfx_fnt, h2, x0 + w1 + gapd, y, sz, PM_ALIGN_LEFT, 0xffffffu, 1.0f, 0);
+        }
+        pm_gfx_end();
+        shelp_up = 1;
+        str_copy(shelp_key, sizeof shelp_key, text, sizeof shelp_key);
+    }
+    current = was;
 }
 
 /* START MENU: the game's own reset, from a process of ours */
@@ -42954,6 +43014,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
 }
 static void flist_hide(void) {}
 static void flist_stale(void) {}
+static void shelp_show(const char *text) { (void)text; (void)shelp_up; }
 static unsigned prc_change(unsigned r0, unsigned r1, unsigned r2, unsigned r3)
 {
     prc_held = 0;

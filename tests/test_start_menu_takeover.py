@@ -190,8 +190,9 @@ def test_a_kept_layout_names_the_games_entries_by_themselves(tmp_path):
 def test_the_runtime_letters_a_step_with_its_name_and_help():
     src = _rt()
     assert "static const char *frame_small_line(const char *help)" in src
-    assert "pm_message_set((unsigned)msg, back_row ? \" \" : frame_small_line(frame_help_now));" in src
-    assert ": msel_takeover ? (back_row ? name : phrase_now(" in src
+    # Simon (2026-12-18): the name stays still; the picked item's help is a smaller line PAD draws (shelp_show)
+    assert "static void shelp_show(const char *text)" in src and "shelp_show(leaving || listing || back_row ? 0" in src
+    assert ": msel_takeover ? name " in src
     assert 'str_copy(w, sizeof w, path[0] ? "" : "START MENU", sizeof w);' in src
 
 

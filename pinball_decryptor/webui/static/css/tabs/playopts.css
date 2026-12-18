@@ -367,3 +367,11 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-grid3 > .pm-gp { height: 100%; box-sizing: border-box; }
 .pm-gtrio { flex: 1 1 auto; grid-auto-rows: 1fr; }
 .pm-gtrio .pm-gbox { justify-content: center; }
+/* Simon (2026-12-18: "we are supposed to be able to change that text and I can't see a way"): every line of the preview
+   that can be changed shows its pencil and a faint outline all the time, not only under the pointer */
+.pm-zone.sm-editable { outline: 1px dashed rgba(255, 255, 255, .28); outline-offset: -2px; border-radius: 4px; cursor: text; }
+.pm-zone.sm-editable .sm-pencil { opacity: .85 !important; visibility: visible !important; display: inline !important; }
+.pm-zone.sm-editable:hover { outline-color: rgba(255, 200, 40, .8); }
+/* the Step screen's help line (shown only when PAD draws its own screen; the picture carries it otherwise) */
+.pm-s-help { position: absolute; left: 0; right: 0; top: 61%; text-align: center; color: #fff; font-size: clamp(10px, 2vw, 15px); text-shadow: 0 2px 0 #000; }
+.pm-screen.pm-real .pm-s-help { display: none; }
