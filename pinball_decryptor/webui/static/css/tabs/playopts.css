@@ -351,7 +351,11 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
    bordered box at the heading's right (pad_mode_runtime.c flist_show), drawn even when empty for now */
 .pm-list .pm-l-text { flex-direction: column; gap: 0; }
 .pm-l-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.pm-l-fhelp { flex: 1 1 0; min-width: 0; align-self: stretch; margin: calc(.5cqw * var(--t, 1)) calc(1cqw * var(--t, 1)) calc(.5cqw * var(--t, 1)) auto;
-  max-width: 52%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+.pm-l-fhelp { flex: 1 1 0; min-width: 0; align-self: center; height: calc(2.5cqw * var(--t, 1)); margin: 0 calc(1.6cqw * var(--t, 1));
+  display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; box-sizing: border-box;
   border: calc(.15cqw * var(--t, 1)) solid var(--c-accent, #ffc828); border-radius: calc(.37cqw * var(--t, 1));
-  color: var(--c-text, #d8dce8); font-size: calc(1.25cqw * var(--t, 1)); line-height: 1.15; overflow: hidden; }
+  color: var(--c-text, #d8dce8); font-size: calc(1.75cqw * var(--t, 1)); line-height: 1; overflow: hidden; }
+.pm-l-fhelp .pm-l-line:nth-child(2), .pm-l-fhelp .pm-l-line:first-child:not(:last-child) { font-size: calc(1.0cqw * var(--t, 1)); line-height: 1.15; }   /* (Simon, 2026-12-18: level with the title's letters, from the title to the count) */
+
+.pm-phrase-name { padding: 0 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-l-head .pm-l-path { flex: 0 1 auto; max-width: 55%; }   /* (the title as long as its words; the help box takes the rest) */

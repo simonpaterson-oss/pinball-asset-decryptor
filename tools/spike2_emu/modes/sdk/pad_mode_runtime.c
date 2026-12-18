@@ -42136,8 +42136,13 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                                                               * title and fit the text in there"): the open folder's
                                                               * help, in a box between the title and the count -
                                                               * drawn even when empty, for now */
-            float bx = FLIST_X + FLIST_W * 0.40f, bw = FLIST_W - FLIST_W * 0.40f - (44.0f * flist_t) - cw;
-            float by = py + (7.0f * flist_t), bh = FLIST_HEAD_H - (14.0f * flist_t), bb = 2.0f * flist_t;
+            /* Simon (2026-12-18: "use all space approx. Make the top and bottom of the border line up with the main
+             * text"): from just after the title to just before the count, as tall as the title's letters */
+            float tx = FLIST_X + (28.0f * flist_t), room_t = FLIST_W * 0.55f;
+            float tw = pm_gfx_text_width(prc_gfx_fnt, w, 34.0f * flist_t);
+            float bx = tx + (tw < room_t ? tw : room_t) + (22.0f * flist_t);
+            float bw = FLIST_X + FLIST_W - (28.0f * flist_t) - (cw > 0.0f ? cw + (22.0f * flist_t) : 0.0f) - bx;
+            float by = py + (13.0f * flist_t), bh = 34.0f * flist_t, bb = 2.0f * flist_t;
             const char *fh = 0;
             char par[FRAME_PATH_MAX];
             unsigned e = 0, lastsl = 0;
@@ -42147,11 +42152,16 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                 if (lastsl) par[lastsl - 1] = 0; else par[0] = 0;
                 fh = flist_box_of(par, path + lastsl);
             }
-            flist_line(w, FLIST_X + (28.0f * flist_t), py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT,
-                       bx - FLIST_X - (40.0f * flist_t));
-            flist_rbox(bx, by, bw, bh, flist_col[FC_ACCENT], 1.0f, 5.0f * flist_t, 3);
-            flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], 1.0f, 5.0f * flist_t - bb, 3);
-            if (fh && fh[0]) flist_text_box(fh, bx + (10.0f * flist_t), by, bw - (20.0f * flist_t), bh, 17.0f * flist_t);
+            flist_line(w, tx, py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT, room_t);
+            if (bw > 40.0f * flist_t) {
+                flist_rbox(bx, by, bw, bh, flist_col[FC_ACCENT], 1.0f, 5.0f * flist_t, 3);
+                flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], 1.0f, 5.0f * flist_t - bb, 3);
+            }
+            if (fh && fh[0] && bw > 40.0f * flist_t) {        /* one line as large as fits, two lines half the height */
+                unsigned two = 0;
+                for (e = 0; fh[e]; e++) if (fh[e] == '\n') two = 1;
+                flist_text_box(fh, bx + (10.0f * flist_t), by, bw - (20.0f * flist_t), bh, (two ? 14.0f : 24.0f) * flist_t);
+            }
         }
         first = flist_first(n, sub, rows);
         for (k = 0; k < rows; k++)

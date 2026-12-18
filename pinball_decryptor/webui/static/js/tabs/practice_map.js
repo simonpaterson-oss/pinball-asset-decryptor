@@ -677,12 +677,15 @@ function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
       each for the time beside it, with ${gap / 1000} s of nothing between. In a List the help lines fill the help box.</div>
     ${[0, 1, 2].slice(0, most + 1).map((k) => html`<label key=${k} class="pm-phrase-row">
       <span class="small">${k ? `Help line ${k}` : "Name"}</span>
-      <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${k ? LINE_MAX : max} placeholder=${k ? "Optional" : ""}
-        title=${k ? "A help line. Leave it empty to not use it." : "The name."}
+      ${/* Simon (2026-12-18: "we do not need that top box - the name is the setting/folder name"): the name is shown,
+         not typed here (rename it on its box); only how long it stays on a Step screen is set here */""}
+      ${k ? html`<input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${LINE_MAX} placeholder="Optional"
+        title="A help line. Leave it empty to not use it."
         onInput=${(e) => { const v = [...vals]; v[k] = e.currentTarget.value; setVals(v); }}
         onBlur=${(e) => save(k, e.currentTarget.value)}
         onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} />
-      <span class="sm-count">${(vals[k] || "").length}/${k ? LINE_MAX : max}</span>
+      <span class="sm-count">${(vals[k] || "").length}/${LINE_MAX}</span>`
+        : html`<span class="pm-phrase-name" title="Its name. Rename it on its box.">${sel.name}</span><span></span>`}
       ${(() => {
         const on = swapping && (k === 0 || (sel.phrases || [])[k - 1]);
         const v = secs[k];
