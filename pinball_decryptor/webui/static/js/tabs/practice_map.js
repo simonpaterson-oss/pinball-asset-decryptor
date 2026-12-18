@@ -558,7 +558,7 @@ function HintWords({ m, words, onSave }) {
   const box = (k, label) => html`<label key=${k + "|" + (words[k] || "")} class="pm-gbox"><span class="pm-gk">${label}</span>
     <input type="text" class="sm-input" maxLength=${most[k] || 60} defaultValue=${words[k] || ""}
       placeholder=${pad[k] || "USE FLIPPERS TO CHANGE / START TO SELECT"}
-      title="Leave it empty to use the words shown greyed."
+      title="Leave it empty to use the words shown in gray."
       onBlur=${(e) => { const v = e.currentTarget.value.toUpperCase().trim(); if (v !== (words[k] || "")) onSave(k, v); }}
       onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} /></label>`;
   return html`<div class="tree-panel pm-gp pm-hints">
