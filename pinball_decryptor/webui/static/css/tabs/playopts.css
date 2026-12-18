@@ -375,3 +375,10 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* the Step screen's help line (shown only when PAD draws its own screen; the picture carries it otherwise) */
 .pm-s-help { position: absolute; left: 0; right: 0; top: 61%; text-align: center; color: #fff; font-size: clamp(10px, 2vw, 15px); text-shadow: 0 2px 0 #000; }
 .pm-screen.pm-real .pm-s-help { display: none; }
+
+/* Simon (2026-12-18: "we do need some method in the general UI to change the flipper text"): the button hints, a
+   panel across the card's width under the other three */
+.pm-grid3 > .pm-hints { grid-column: 1 / -1; order: 9; height: auto; }
+.pm-hint-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pm-hint-col { display: flex; flex-direction: column; gap: 6px; }
+.pm-hints .sm-input { width: 100%; box-sizing: border-box; text-transform: uppercase; }

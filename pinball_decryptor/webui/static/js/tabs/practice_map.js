@@ -493,6 +493,9 @@ export function StyleBar({ m }) {
           </select></div>
       </div>
     </div>
+    ${/* Simon (2026-12-18: "we do need some method in the general UI to change the flipper text"): the button hint
+       lines, here as well as on the preview; empty = PAD's own (or, on an entry, the game's) */""}
+    <${HintWords} m=${m} words=${opts.words || {}} onSave=${(k, v) => set("words", { ...(opts.words || {}), [k]: v })} />
     ${/* Simon (2026-12-18: "a pallete of colours for the whole menu"): a scheme sets every colour below */""}
     <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
       <p class="eyebrow">List colors</p>
@@ -544,6 +547,29 @@ const GAME_OWN = (k) => k === "own" || k === "comp" || /^chal\d+$/.test(k);
 // Simon (2026-12-18: "Let the player add their own colour schemes with save and load options"): the colors as they are
 // kept under a name of the user's (every project offers it), the user's own scheme removed, saved to a file to share,
 // or loaded from one
+const HINT_ROWS = {
+  step: [["hint_open", "On a folder"], ["hint_play", "On an entry that plays"], ["hint_hold", "On an entry not set up yet"], ["hint_back", "On the BACK step"]],
+  list: [["help_folder", "On a folder"], ["help_entry", "On an entry that plays"], ["help_hold", "On an entry not set up yet"], ["help_back", "On the BACK row"]],
+};
+function HintWords({ m, words, onSave }) {
+  const list = ((m.screen || {}).word_list || []);
+  const pad = Object.fromEntries(list.map(([k, w]) => [k, w]));
+  const most = Object.fromEntries(list.map(([k, _w, n]) => [k, n]));
+  const box = (k, label) => html`<label key=${k + "|" + (words[k] || "")} class="pm-gbox"><span class="pm-gk">${label}</span>
+    <input type="text" class="sm-input" maxLength=${most[k] || 60} defaultValue=${words[k] || ""}
+      placeholder=${pad[k] || "USE FLIPPERS TO CHANGE / START TO SELECT"}
+      title="Leave it empty to use the words shown greyed."
+      onBlur=${(e) => { const v = e.currentTarget.value.toUpperCase().trim(); if (v !== (words[k] || "")) onSave(k, v); }}
+      onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} /></label>`;
+  return html`<div class="tree-panel pm-gp pm-hints">
+    <p class="eyebrow">Button hints</p>
+    <div class="pm-hint-cols">
+      <div class="pm-hint-col"><span class="small muted">Step screens: the line at the bottom</span>${HINT_ROWS.step.map(([k, l]) => box(k, l))}</div>
+      <div class="pm-hint-col"><span class="small muted">Lists: the line along the bottom</span>${HINT_ROWS.list.map(([k, l]) => box(k, l))}</div>
+    </div>
+  </div>`;
+}
+
 function SchemeTools({ off, now, onKept }) {
   const [name, setName] = useState("");
   const own = now && now[3];
