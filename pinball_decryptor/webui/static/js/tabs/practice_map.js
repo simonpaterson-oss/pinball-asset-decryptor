@@ -1180,10 +1180,28 @@ export function PracticeMap({ m }) {
   };
   useEffect(() => {                                   // after a change: the same box in the new layout
     const was = selKey.current;
-    if (!was || was === "root") return;
+    if (!was || was === "root") {
+      // Simon (2026-12-18: "I changed the team play to list but ... the preview ... was unaffected"): with nothing
+      // picked, the open folders are found again by name in the new layout, so a change to them (a folder's style)
+      // shows at once
+      setNav((nv) => {
+        let list = tree;
+        const folders = [];
+        for (const f of nv.folders) {
+          const again = (list || []).find((x) => x.name === f.name && x.kind === f.kind);
+          if (!again) return { folders: [], i: 0 };
+          folders.push(again);
+          list = again.items || [];
+        }
+        return folders.every((f, k) => f === nv.folders[k]) ? nv : { ...nv, folders };
+      });
+      return;
+    }
     let again = null;
     (function walk(list) { for (const n of list) { if (fullOf(n) === was) again = n; const k = filledKids(n, m); if (k) for (const g of k) if (keyOf(g) === was) again = g; walk(n.items || []); } })(tree);
-    if (again) show(again, true, true); else { setSel(null); setNav({ folders: [], i: 0 }); }
+    // (a picked folder that was open on the screen stays open, in its new style)
+    const wasOpen = again && OPENS[again.kind] && nav.folders.length && nav.folders[nav.folders.length - 1].name === again.name;
+    if (again) show(again, true, !wasOpen); else { setSel(null); setNav({ folders: [], i: 0 }); }
   }, [tree]);
   // Simon (2026-12-14: "I don't see the lists in the preview?"): a folder clicked on the map opens on the screen, so its
   // list (or its first step) shows; an entry shows picked in its folder
