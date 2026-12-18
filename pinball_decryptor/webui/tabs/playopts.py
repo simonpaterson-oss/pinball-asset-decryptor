@@ -248,6 +248,7 @@ class PlayOptionsTab(TabService):
                     "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS), "widths": list(PMn.WIDTHS),
                     "rows_range": [PMn.ROWS_MIN, PMn.rows_fit(opts["text"])], "texts": list(PMn.TEXTS),
                     "colors": [list(c) for c in PMn.COLORS],
+                    "schemes": [[k, label, dict(zip(PMn.COLOR_KEYS, cols))] for k, label, cols in PMn.SCHEMES],
                     "hold_none_why": PMn.why_not(opts, "hold", "none", shown),
                     "step_why": PMn.why_not(opts, "style", "step"),
                     "modes": PMn.game_modes(project),

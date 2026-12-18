@@ -289,3 +289,15 @@ def test_the_map_gets_the_rows_for_each_kind_of_box():
     assert keys("practice") == ["mode_select", "practice_save"]
     assert "online_coop" in keys("coop") and "coop_awards" in keys("coop")
     assert keys("competition") == ["online_coop", "prolonged_comp"]
+
+
+def test_colour_schemes_set_every_list_colour():
+    """Simon (2026-12-18): "a pallete of colours for the whole menu - grey, red, green, yellow and so on"."""
+    import re
+    from pinball_decryptor.plugins.stern import practice_menu as PM
+    assert PM.SCHEMES[0][0] == "blue" and PM.scheme_colors("blue") == {}
+    for key, _label, cols in PM.SCHEMES:
+        assert len(cols) == len(PM.COLORS) and all(re.fullmatch(r"#[0-9a-f]{6}", c) for c in cols)
+    got = PM.clean_options({"colors": PM.scheme_colors("greenred")})["colors"]
+    assert got == PM.scheme_colors("greenred") and got["pick"] == "#b4231e"
+    assert PM.scheme_colors("nope") is None

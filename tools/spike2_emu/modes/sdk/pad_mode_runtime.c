@@ -41944,16 +41944,38 @@ static void flist_line(const char *w, float x, float y, float size, unsigned ink
     pm_gfx_text(prc_gfx_fnt, w, x, y, size, align, ink, 1.0f, 0);
 }
 
-/* a help line in the box under the rows: up to two lines `room` wide, split between words */
+/* Simon (2026-12-18: "Give the entire panel small radius corners"): a box with its corners rounded `r` - its top two
+ * (`corners` 1), its bottom two (2) or all four (3) - drawn as its middle and a strip a unit tall for each row of a
+ * corner, each strip as wide as the curve allows there (no strip over another: the panel's alpha stays even) */
+static void flist_rbox(float x, float y, float w, float h, unsigned rgb, float alpha, float r, int corners)
+{
+    int i, n = (int)(r + 0.5f);
+    float top = (corners & 1) ? (float)n : 0.0f, bot = (corners & 2) ? (float)n : 0.0f;
+    if (n < 1 || h < top + bot) { pm_gfx_box(x, y, w, h, rgb, alpha, 0); return; }
+    pm_gfx_box(x, y + top, w, h - top - bot, rgb, alpha, 0);
+    for (i = 0; i < n; i++) {
+        float dy = (float)n - (float)i - 0.5f, q = (float)(n * n) - dy * dy, s = q > 1.0f ? q : 1.0f, in;
+        int k;
+        for (k = 0; k < 8; k++) s = 0.5f * (s + q / s);      /* its square root (no libm here) */
+        in = (float)n - (q > 0.0f ? s : 0.0f);
+        if (corners & 1) pm_gfx_box(x + in, y + (float)i, w - 2.0f * in, 1.0f, rgb, alpha, 0);
+        if (corners & 2) pm_gfx_box(x + in, y + h - 1.0f - (float)i, w - 2.0f * in, 1.0f, rgb, alpha, 0);
+    }
+}
+
+/* a help line in the box under the rows: up to two lines `room` wide, split between words, centred across `room` from
+ * `x` and down the box from `y` (Simon, 2026-12-18: "auto center any text ... If only one line is entered center that
+ * single line vertically") */
 static void flist_help_box(const char *text, float x, float y, float room)
 {
     char a[96], b[96];
     unsigned i = 0, cut = 0, l = 0;
     float size = (26.0f * flist_t);
     unsigned ink = flist_col[FC_TEXT];
+    float mid = x + room / 2.0f, gap = 32.0f * flist_t, one = y + (FLIST_HELP_H - size) / 2.0f;
     while (text[l]) l++;
     if (pm_gfx_text_width(prc_gfx_fnt, text, size) <= room) {
-        pm_gfx_text(prc_gfx_fnt, text, x, y + (16.0f * flist_t), size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+        pm_gfx_text(prc_gfx_fnt, text, mid, one, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
         return;
     }
     for (i = 0; i < l && i + 1 < sizeof a; i++) {             /* the last space that still fits on line one */
@@ -41965,9 +41987,9 @@ static void flist_help_box(const char *text, float x, float y, float room)
     str_copy(a, sizeof a, text, sizeof a);
     a[cut < sizeof a ? cut : sizeof a - 1] = 0;
     str_copy(b, sizeof b, text + cut + (text[cut] == ' ' ? 1 : 0), sizeof b);
-    pm_gfx_text(prc_gfx_fnt, a, x, y + 2.0f, size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+    pm_gfx_text(prc_gfx_fnt, a, mid, one - gap / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
     size = pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) > room ? (26.0f * flist_t) * room / pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) : (26.0f * flist_t);
-    pm_gfx_text(prc_gfx_fnt, b, x, y + (34.0f * flist_t), size, PM_ALIGN_LEFT, ink, 1.0f, 0);
+    pm_gfx_text(prc_gfx_fnt, b, mid, one + gap / 2.0f + ((26.0f * flist_t) - size) / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
 }
 
 /* `m` entries in names[0..m-1], the BACK row names[m] (when the style has one); kinds as flist_help's, counts a
@@ -41988,16 +42010,17 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     flist_icons();                                           /* (the set is the drawing's own: looked up as it) */
     rows = n < flist_rows ? n : flist_rows;
     if (rows > flist_rows_fit(1)) rows = flist_rows_fit(1);  /* never off the glass */
-    for (k = 0; helps && k < n; k++)
-        if (helps[k] && helps[k][0]) any_help = 1;         /* the help box is there for the whole list, or not at all */
+    any_help = 1;                                            /* Simon (2026-12-18): the help box on every list, empty
+                                                              * where a row has none - one height from row to row and
+                                                              * list to list, as PAD's preview draws it */
     {
         float ph = FLIST_HEAD_H + (28.0f * flist_t) + FLIST_ROW_H * (float)rows + (26.0f * flist_t) + (any_help ? FLIST_HELP_H + (8.0f * flist_t) : 0.0f)
                    + FLIST_FOOT_H;                         /* its height, its top (centred), its first row */
         float py = 384.0f - ph / 2.0f, ptop = py + FLIST_HEAD_H + (28.0f * flist_t), cw = 0.0f;
     if (pm_gfx_begin()) {
         pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
-        pm_gfx_box(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f, 0);   /* the panel */
-        pm_gfx_box(FLIST_X, py, FLIST_W, FLIST_HEAD_H, flist_col[FC_STRIP], 1.0f, 0);   /* its heading strip */
+        flist_rbox(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f, 10.0f * flist_t, 3);   /* the panel */
+        flist_rbox(FLIST_X, py, FLIST_W, FLIST_HEAD_H, flist_col[FC_STRIP], 1.0f, 10.0f * flist_t, 1);   /* its heading */
         pm_gfx_box(FLIST_X, py + FLIST_HEAD_H, FLIST_W, (3.0f * flist_t), flist_col[FC_ACCENT], 1.0f, 0);
         if (sub < m) {                                       /* "2 OF 20" at the heading's right */
             pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
@@ -42040,11 +42063,13 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
         }
         if (any_help) {                                      /* the picked row's help, in its own box */
             float hy = ptop + FLIST_ROW_H * (float)rows + (26.0f * flist_t);
-            pm_gfx_box(FLIST_X + (14.0f * flist_t), hy, FLIST_W - (28.0f * flist_t), FLIST_HELP_H, flist_col[FC_HELPBOX], 1.0f, 0);
-            pm_gfx_box(FLIST_X + (14.0f * flist_t), hy, (5.0f * flist_t), FLIST_HELP_H, flist_col[FC_ACCENT], 1.0f, 0);
-            if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + (34.0f * flist_t), hy + (4.0f * flist_t), FLIST_W - (68.0f * flist_t));
+            float bw = 3.0f * flist_t;                       /* Simon (2026-12-18): "a yellow border around the entire area" */
+            flist_rbox(FLIST_X + (14.0f * flist_t), hy, FLIST_W - (28.0f * flist_t), FLIST_HELP_H, flist_col[FC_ACCENT], 1.0f, 6.0f * flist_t, 3);
+            flist_rbox(FLIST_X + (14.0f * flist_t) + bw, hy + bw, FLIST_W - (28.0f * flist_t) - 2.0f * bw, FLIST_HELP_H - 2.0f * bw,
+                       flist_col[FC_HELPBOX], 1.0f, 6.0f * flist_t - bw, 3);
+            if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + (34.0f * flist_t), hy, FLIST_W - (68.0f * flist_t));
         }
-        pm_gfx_box(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_STRIP], 1.0f, 0);   /* help strip */
+        flist_rbox(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_STRIP], 1.0f, 10.0f * flist_t, 2);   /* help strip */
         flist_line(flist_help(kinds[sub]), 680.0f, py + ph - FLIST_FOOT_H + (14.0f * flist_t), (24.0f * flist_t),
                    flist_shade(flist_col[FC_TEXT], -30), PM_ALIGN_CENTER, FLIST_W - (40.0f * flist_t));
         pm_gfx_end();

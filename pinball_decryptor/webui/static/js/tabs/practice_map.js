@@ -453,7 +453,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const help = scr.help || {};
     const kindOf = (n) => (n.kind === "back" ? "back" : opensAt(n) ? "folder" : n.kind === "hold" && !(n.times || []).length ? "hold" : "entry");
     const entries = list.length - 1;
-    const anyHelp = list.some((n) => n.help) || canHelp;
+    // Simon (2026-12-18: "Leave the place holder in place in the preview for the back button since it appears there in
+    // game anyway"): the box is there for the whole list, BACK's row too, so the panel keeps its height
+    const anyHelp = true;          // (the machine draws the box on every list too, empty where a row has none)
     const scrolls = list.length > rows;
     const icon = (kd) => (kd === "folder" ? html`<${Icon} name="folder" />` : kd === "entry" ? html`<${Icon} name="play" />`
       : kd === "back" ? html`<${Icon} name="undo" />` : html`<span class="pm-l-ring"></span>`);
@@ -545,6 +547,10 @@ export function StyleBar({ m }) {
   };
   const cols = opts.colors || {};
   const setColour = (k, v) => set("colors", { ...cols, [k]: v });
+  const defs = Object.fromEntries((m.colors || []).map(([k, d]) => [k, d]));
+  const ownOf = (all) => Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== defs[k]));   // as options keep them
+  const same = (a, b) => Object.keys(defs).every((k) => (a[k] || defs[k]) === (b[k] || defs[k]));
+  const schemeNow = ((m.schemes || []).find((x) => same(cols, x[2])) || [""])[0];
   return html`<div class="pm-style">
     ${/* Simon (2026-12-17: "Menu style is close to meaningless so remove those options"): each folder's style, and the
        start menu's own, is picked on its box on the map */""}
@@ -580,6 +586,14 @@ export function StyleBar({ m }) {
         title=${off ? why : "How large the list's text is. Its rows grow with it, so a larger size fits fewer rows."}
         onChange=${(e) => set("text", Number(e.currentTarget.value))}>
         ${(m.texts || [100]).map((t) => html`<option value=${String(t)}>Text ${t}%</option>`)}
+      </select></div>
+    ${/* Simon (2026-12-18: "a pallete of colours for the whole menu"): a scheme sets every colour below */""}
+    <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">Color scheme</span>
+      <select class="pm-sel" disabled=${off} value=${schemeNow}
+        title=${off ? why : "Sets all the list's colors at once. You can still change any of them below."}
+        onChange=${(e) => { const sc = (m.schemes || []).find((x) => x[0] === e.currentTarget.value); if (sc) set("colors", ownOf(sc[2])); }}>
+        ${(m.schemes || []).map(([k, label]) => html`<option value=${k}>${label}</option>`)}
+        ${schemeNow === "" ? html`<option value="">Your own colors</option>` : null}
       </select></div>
     <div class=${cx("pm-style-row", off && "pm-style-off")} title=${off ? why : ""}><span class="pm-style-k">List colors</span>
       <div class="pm-cols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-col" title=${words}>
@@ -1054,7 +1068,7 @@ export function PracticeMap({ m }) {
       : "Drop it on the start menu or on one of the game's own entries to show it again.";
     if (to === "unused") return drag.kind === "new" || drag.kind === "pad" ? "Only what is on the map can go to Not used."
       : drag.kind === "unused" || drag.kind === "genoff" ? "" : "";
-    if (drag.kind === "gen") return "A game mode stays in its folder. Drag it to Not used to leave it off the card.";
+    if (drag.kind === "gen") return "PAD keeps the game's modes in their folder. Drag one to Not used to leave it off the card.";
     // Simon (2026-12-14): co-op's entries keep their place (co-op's own); Not used hides them, the map shows them again
     if (drag.kind === "coop") return "A co-op entry keeps its place on the start menu. Drag it to Not used to hide it.";
     if (drag.kind === "coopoff") return "";
@@ -1198,14 +1212,22 @@ export function PracticeMap({ m }) {
   const dragWhy = (to) => (drag.kind === "timer" ? timerWhy(to) : drag.kind === "addback" ? backWhy(to) : LOZ[drag.kind] ? lozWhy(to, LOZ[drag.kind]) : "");
   const dragPut = (to) => (drag.kind === "timer" ? putTimer(to) : drag.kind === "addback" ? putBack(to) : putLoz(to, LOZ[drag.kind]));
   // a game mode's box takes only the Timer and the text items (it can't be moved)
+  // (review, 2026-12-18): a box dropped on a box PAD fills is refused there, red with the reason, as on any other box -
+  // it used to land inside the folder instead
+  const filledWhy = (g) => (g.of ? `PAD fills ${g.of.name} itself, so nothing else goes in it.` : "");
   const timerTarget = (g) => ({
     onDragOver: (e) => {
-      if (!drag || !DOCK(drag.kind)) return;
+      if (!drag) return;
       e.preventDefault(); e.stopPropagation();
-      const bad = !!dragWhy(g);
+      const bad = DOCK(drag.kind) ? !!dragWhy(g) : !!filledWhy(g);
       if (!over || over.to !== g || over.bad !== bad) setOver({ to: g, how: "inside", bad });
     },
-    onDrop: (e) => { if (!drag || !DOCK(drag.kind)) return; e.preventDefault(); e.stopPropagation(); dragPut(g); setDrag(null); setOver(null); },
+    onDrop: (e) => {
+      if (!drag) return;
+      e.preventDefault(); e.stopPropagation();
+      if (DOCK(drag.kind)) dragPut(g); else if (filledWhy(g)) warn(keyOf(g), filledWhy(g));
+      setDrag(null); setOver(null);
+    },
   });
   // Simon (2026-12-15): the game's own entries in a new order: `name` put before or after `at` (null: at the end),
   // shown again if it was hidden
@@ -1519,6 +1541,11 @@ export function PracticeMap({ m }) {
         lines.forEach((l) => { if (l.ro && under(l.roNode)) hotLines.add(l.key); });
       }
     }
+    else if (hot.gen) {                                  // Simon (2026-12-18: "the whole tree is highlighted.. it shouldn't
+      hotLines.add("t" + hot.gen.id);                   // be"): a box PAD fills lights its own line and up, as an entry's
+      if (hot.gen.parent && hot.gen.parent !== "start") up(hot.gen.parent);
+      hotLines.add("wprac");
+    }
     else if (hot === "prac") lines.forEach((l) => { if ((l.parent !== "start" && !l.ro) || l.key === "wprac") hotLines.add(l.key); });
     else {
       const h = hot.node;
@@ -1706,7 +1733,7 @@ export function PracticeMap({ m }) {
       return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>⏱ Let go to take the timer off</div>`;
     }
     if (drag.kind === "addback" && !why) {
-      return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>↩ ${name || group} ends with a BACK step</div>`;
+      return html`<div class="pm-drop-tag inside" style=${{ left: Math.max(0, x) + "px", top: Math.max(0, y) + "px" }}>↩ ${to === "root" ? "The start menu" : name || group} ends with a BACK step</div>`;
     }
     if (LOZ[drag.kind] && !why) {
       const had = to && typeof to === "object" && hasLoz(to, LOZ[drag.kind]);
@@ -1811,7 +1838,7 @@ export function PracticeMap({ m }) {
     <//>`;
   return html`<div>
     ${askEl}
-    <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="drag an entry onto a folder; click a box to see it on the machine"
+    <${Card} cls="sm-board-card pm-board" title="Arrange the menu" sub="Drag a box to move it. Click a box to see it on the machine."
       extra=${html`<div class="row sm-jump">
         <${Button} size="sm" onClick=${() => back("undo", "redo")} disabled=${!hist.undo.length}
           title=${hist.undo.length ? "Undo the last change (Ctrl+Z)" : "Nothing to undo yet"}>↶ Undo<//>
@@ -1976,7 +2003,7 @@ export function PracticeMap({ m }) {
               <${SvcLink} links=${linksOf(n, m)} />
               <${StyleChip} value=${n.style || (m.options || {}).style || "step"} m=${m} game=${!!n.from}
                 onPick=${(v) => (v === "game" ? folderToOwn(n) : edit2(n, (_t, x) => { if (v) x.style = v; else delete x.style; return null; }))} />
-              <span class="small mm-count">${count}</span>
+              <span class="small mm-count" title="What it holds">${count}</span>
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }}
                 title="Move it, and all it holds, to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
@@ -1986,17 +2013,17 @@ export function PracticeMap({ m }) {
             if (t.gen) {
               const g = t.gen;
               const tRing = warning && warning.at === keyOf(g) && Date.now() - warning.n < 1400 ? "deny"
+                : drag && !DOCK(drag.kind) && over && over.to === g && over.bad ? "deny-over"
                 : drag && (drag.kind === "timer" || LOZ[drag.kind]) ? (over && over.to === g ? (over.bad ? "deny-over" : "over") : dragWhy(g) ? "full" : "can") : "";
               return html`<div key=${t.id} class=${cx("mm-tile fixed", isSel(g) && "pm-picked", drag && drag.g === g && "dragging", tRing)} style=${style}
                   draggable=${edit !== keyOf(g)}
                   title=${(g.kind === "mode" ? "One of the game's own modes. Click its name to rename it." : "A flipper practice length. PAD names it.")
                     + " Drag it to Not used to leave it off the card."}
-                  onClick=${() => show(g)} ...${grab({ kind: "gen", g })} ...${timerTarget(g)} ...${hoverOn({ node: t.parent })}>
+                  onClick=${() => show(g)} ...${grab({ kind: "gen", g })} ...${timerTarget(g)} ...${hoverOn({ gen: t })}>
                 <${Icon} name="play" />
                 ${g.kind === "mode" ? html`<${MapName} tip="Click to rename it." value=${g.name} placeholder=${g.name} max=${39} editing=${edit === keyOf(g)}
                     onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
                   : html`<span class="mm-name">${g.name}</span>`}
-                ${g.help ? html`<span class="small muted" title=${g.help}>?</span>` : null}
                 ${(g.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[g.name, ...g.phrases].join("\n")}>⟳ ${g.phrases.length + 1}</span>` : null}
                 <${SvcLink} links=${linksOf(t.parent, m)} />
                 <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); toUnusedD({ kind: "gen", g }); }}
@@ -2055,7 +2082,7 @@ export function PracticeMap({ m }) {
                   title="Help text. Drop it on a box: its help shows in small letters under it on the machine."
                   ...${grab({ kind: "addhelp" })}>? Help</div>
               ${padFree.map((f) => html`<div key=${f.kind} class="mm-node mm-new pm-chipnew pm-padfree" draggable=${true}
-                  title=${`${f.tip} It is not on the map, so PAD puts it at the end of the top folder. Drag it where you want it.`}
+                  title=${`${f.tip} It is not on the map, so PAD puts it at the end of the start menu. Drag it where you want it.`}
                   ...${grab({ kind: "pad", what: f.kind })}><${FolderIcon} /> ${f.name}</div>`)}
             </div>
           </div>
@@ -2065,7 +2092,7 @@ export function PracticeMap({ m }) {
             ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
                 title=${u.kind === "folder" ? "A folder, with what is in it. Drag it onto the map to use it again."
                   : FILLED[u.kind] ? "A folder PAD fills. Drag it onto the map to use it again."
-                  : "An entry. Drag it into a folder to use it again."}
+                  : "An entry. Drag it onto the map to use it again."}
                 ...${grab({ kind: "unused", node: u })}>
               ${OPENS[u.kind] ? html`<${FolderIcon} />` : html`<span class="mm-grip" aria-hidden="true">⠿</span>`}
               <span class="mm-name">${u.name}</span>
