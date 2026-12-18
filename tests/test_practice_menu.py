@@ -297,20 +297,24 @@ def test_the_list_has_its_icons():
 
 
 def test_help_lines_are_kept_and_written():
-    """Simon (2026-12-14): "User MAY want help text on each item ... perhaps under the menu list in it's own box"."""
+    """Simon (2026-12-14): "User MAY want help text on each item ... perhaps under the menu list in it's own box".
+    Simon (2026-12-18: "the first option IS the actual name of the item ... The remaining items ARE help text"): an old
+    help line folds into the item's two help lines, which the card writes as the phrases its name line swaps with."""
     tree = PMn.clean(PMn.EXAMPLE)
-    assert "help" not in tree[0]                                  # none until the modder writes one
-    tree[1]["items"][0]["help"] = "Hold and pass  | the ball." + "x" * 200
+    assert "help" not in tree[0] and "phrases" not in tree[0]      # none until the modder writes one
+    tree[1]["items"][0]["help"] = "Hold and pass  | the ball." + " then trap it" * 20
     tree = PMn.clean(tree)
-    assert tree[1]["items"][0]["help"].startswith("Hold and pass the ball.")
-    assert len(tree[1]["items"][0]["help"]) == PMn.HELP_MAX
+    item = tree[1]["items"][0]
+    assert "help" not in item and item["phrases"][0].startswith("HOLD AND PASS THE BALL.")
+    assert len(item["phrases"]) == 2 and all(len(x) <= PMn.LINE_MAX for x in item["phrases"])
     got = PMn.arrange(CFG, tree, 36, opts={"style": "list"}).splitlines()
-    assert any(ln.startswith("help FLIPPER TRAINING/FLIPPER SKILLS 1|Hold and pass the ball.") for ln in got)
+    assert any(ln.startswith("phrase FLIPPER TRAINING/FLIPPER SKILLS 1|2000|HOLD AND PASS THE BALL.") for ln in got)
+    assert not any(ln.startswith("help ") for ln in got)
     again = PMn.arrange("\n".join(got) + "\n", tree, 36, opts={"style": "list"})
-    assert sum(1 for ln in again.splitlines() if ln.startswith("help ")) == 1      # never doubled
+    assert sum(1 for ln in again.splitlines() if ln.startswith("phrase ")) == 1    # never doubled
     src = _rt()
-    assert 'str_starts(p, "help ")' in src and "flist_help_of(" in src
-    assert "if (any_help) {" in src                                # the box is there for the whole list, or not at all
+    assert 'str_starts(p, "help ")' in src and "flist_box_of(" in src             # older cards' help still read
+    assert "any_help = 1;" in src                                  # the box on every list (2026-12-18)
 
 
 
@@ -419,13 +423,13 @@ def test_the_game_own_entries_text_goes_on_the_card():
     assert o["own_text"] == {"STANDARD": {"help": "Play the game", "phrases": ["PLAY NOW"], "phrase_secs": [3, 2]}}
     tree, _u = PMn.takeover_tree("", dict(o, tree=PMn.EXAMPLE))
     std = tree[0]
-    assert (std["help"], std["phrases"], std["phrase_secs"]) == ("Play the game", ["PLAY NOW"], [3, 2])
+    assert (std.get("help"), std["phrases"], std["phrase_secs"]) == (None, ["PLAY NOW", "PLAY THE GAME"], [3, 2, 2])
     out = PMn.arrange(CFG, tree, 36, opts=o).splitlines()
     assert "coopgame |STANDARD|7|1" in out and not any(ln.startswith("fcaption ") for ln in out)
-    assert "phrase STANDARD|3000|PLAY NOW|2000" in out and "help STANDARD|Play the game" in out
+    assert "phrase STANDARD|3000|PLAY NOW|2000|PLAY THE GAME|2000" in out and "help STANDARD|" not in out
     assert not [ln for ln in out if ln.startswith("ownword ")]
     again = PMn.arrange("\n".join(out), tree, 36, opts=o).splitlines()
-    assert again.count("phrase STANDARD|3000|PLAY NOW|2000") == 1
+    assert again.count("phrase STANDARD|3000|PLAY NOW|2000|PLAY THE GAME|2000") == 1
 
 
 def test_the_runtime_reads_the_own_entries_lines():

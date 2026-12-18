@@ -18752,6 +18752,28 @@ static const char *flist_help_of(const char *folder, const char *name)
         if (str_eq(flist_helps[k].key, key)) return flist_helps[k].text;
     return 0;
 }
+/* Simon (2026-12-18: "the first option IS the actual name of the item ... The remaining items ARE help text"): what a
+ * List's help box (and a list's heading box, for the open folder) shows for an entry or folder - its help line where an
+ * older card has one, else its two help lines (the phrases its name line swaps with on a Step screen), "line 1\nline 2" */
+static const char *flist_box_of(const char *folder, const char *name)
+{
+    static char pool[N_OWN_CHALLENGE + 4][84];
+    static unsigned at;
+    char key[64];
+    const char *h = flist_help_of(folder, name);
+    int k;
+    if (h) return h;
+    if (!phrases_n || !name) return 0;
+    if (folder && folder[0]) pm_snprintf(key, sizeof key, "%s/%s", folder, name);
+    else pm_snprintf(key, sizeof key, "%s", name);
+    for (k = 0; k < phrases_n; k++)
+        if (str_eq(phrases[k].key, key)) break;
+    if (k >= phrases_n || !phrases[k].p[1][0]) return 0;
+    at = (at + 1) % (N_OWN_CHALLENGE + 4);
+    if (phrases[k].p[2][0]) pm_snprintf(pool[at], sizeof pool[at], "%s\n%s", phrases[k].p[1], phrases[k].p[2]);
+    else str_copy(pool[at], sizeof pool[at], phrases[k].p[1], sizeof pool[at]);
+    return pool[at];
+}
 /* Simon (2026-12-15: "if possible we should expose ALL aspects of all menu items including challenge, standard and so on
  * so that they can have their names edited, help text added and so on"): the game's own start menu entries (STANDARD,
  * COMPETITION, CHALLENGE) - modeselect.cfg `ownword <ENTRY>|<its big line as the card has it>` with `phrase @<ENTRY>|...`
@@ -19627,8 +19649,8 @@ static void challenge_menu_frame(pm_reg *r)
                       : frame_path[0] ? frame_comp_in[own[-1 - items[k]]] : frame_comp_top[own[-1 - items[k]]];
                 kd[k] = items[k] < 0 ? 1 : own_challenge[own[items[k]]].stock == FRAME_HOLD_STOCK ? 2 : 0;
                 ct[k] = 0;
-                hp[k] = items[k] < 0 ? flist_help_of(frame_path, nm[k])        /* Simon (2026-12-14): its help */
-                      : flist_help_of(own_challenge[own[items[k]]].folder, nm[k]);
+                hp[k] = items[k] < 0 ? flist_box_of(frame_path, nm[k])         /* Simon (2026-12-14): its help */
+                      : flist_box_of(own_challenge[own[items[k]]].folder, nm[k]);   /* (2026-12-18: its two lines) */
                 if (items[k] < 0) {                          /* Simon (2026-12-14): a folder says what it holds */
                     if (frame_path[0]) pm_snprintf(sub_path, sizeof sub_path, "%s/%s", frame_path, nm[k]);
                     else str_copy(sub_path, sizeof sub_path, nm[k], 40);   /* Simon (2026-12-17): a top folder */
@@ -42013,30 +42035,49 @@ static void flist_rbox(float x, float y, float w, float h, unsigned rgb, float a
 /* a help line in the box under the rows: up to two lines `room` wide, split between words, centred across `room` from
  * `x` and down the box from `y` (Simon, 2026-12-18: "auto center any text ... If only one line is entered center that
  * single line vertically") */
-static void flist_help_box(const char *text, float x, float y, float room)
+static void flist_text_box(const char *text, float x, float y, float room, float h, float base)
 {
     char a[96], b[96];
     unsigned i = 0, cut = 0, l = 0;
-    float size = (26.0f * flist_t);
+    float size = base, sb = base;
     unsigned ink = flist_col[FC_TEXT];
-    float mid = x + room / 2.0f, gap = 32.0f * flist_t, one = y + (FLIST_HELP_H - size) / 2.0f;
+    float mid = x + room / 2.0f, gap = base * 1.23f;
     while (text[l]) l++;
-    if (pm_gfx_text_width(prc_gfx_fnt, text, size) <= room) {
-        pm_gfx_text(prc_gfx_fnt, text, mid, one, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+    for (i = 0; i < l && text[i] != '\n'; i++) ;
+    if (i < l) {                                             /* Simon (2026-12-18): two help lines, as given */
+        str_copy(a, sizeof a, text, i + 1 < sizeof a ? i + 1 : sizeof a);
+        a[i < sizeof a ? i : sizeof a - 1] = 0;
+        str_copy(b, sizeof b, text + i + 1, sizeof b);
+    } else if (pm_gfx_text_width(prc_gfx_fnt, text, size) <= room) {
+        if (pm_gfx_text_width(prc_gfx_fnt, text, size) > room) size = size * room / pm_gfx_text_width(prc_gfx_fnt, text, size);
+        pm_gfx_text(prc_gfx_fnt, text, mid, y + (h - size) / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+        return;
+    } else {
+        for (i = 0; i < l && i + 1 < sizeof a; i++) {         /* the last space that still fits on line one */
+            a[i] = text[i];
+            a[i + 1] = 0;
+            if (text[i] == ' ' && pm_gfx_text_width(prc_gfx_fnt, a, size) <= room) cut = i;
+        }
+        if (!cut) cut = l / 2;
+        str_copy(a, sizeof a, text, sizeof a);
+        a[cut < sizeof a ? cut : sizeof a - 1] = 0;
+        str_copy(b, sizeof b, text + cut + (text[cut] == ' ' ? 1 : 0), sizeof b);
+    }
+    if (!b[0]) {                                             /* one line after all: in the middle */
+        if (pm_gfx_text_width(prc_gfx_fnt, a, size) > room) size = size * room / pm_gfx_text_width(prc_gfx_fnt, a, size);
+        pm_gfx_text(prc_gfx_fnt, a, mid, y + (h - size) / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
         return;
     }
-    for (i = 0; i < l && i + 1 < sizeof a; i++) {             /* the last space that still fits on line one */
-        a[i] = text[i];
-        a[i + 1] = 0;
-        if (text[i] == ' ' && pm_gfx_text_width(prc_gfx_fnt, a, size) <= room) cut = i;
-    }
-    if (!cut) cut = l / 2;
-    str_copy(a, sizeof a, text, sizeof a);
-    a[cut < sizeof a ? cut : sizeof a - 1] = 0;
-    str_copy(b, sizeof b, text + cut + (text[cut] == ' ' ? 1 : 0), sizeof b);
-    pm_gfx_text(prc_gfx_fnt, a, mid, one - gap / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
-    size = pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) > room ? (26.0f * flist_t) * room / pm_gfx_text_width(prc_gfx_fnt, b, (26.0f * flist_t)) : (26.0f * flist_t);
-    pm_gfx_text(prc_gfx_fnt, b, mid, one + gap / 2.0f + ((26.0f * flist_t) - size) / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+    if (pm_gfx_text_width(prc_gfx_fnt, a, size) > room) size = size * room / pm_gfx_text_width(prc_gfx_fnt, a, size);
+    if (pm_gfx_text_width(prc_gfx_fnt, b, sb) > room) sb = sb * room / pm_gfx_text_width(prc_gfx_fnt, b, sb);
+    pm_gfx_text(prc_gfx_fnt, a, mid, y + (h - gap - base) / 2.0f + (base - size) / 2.0f, size, PM_ALIGN_CENTER, ink, 1.0f, 0);
+    pm_gfx_text(prc_gfx_fnt, b, mid, y + (h - gap - base) / 2.0f + gap + (base - sb) / 2.0f, sb, PM_ALIGN_CENTER, ink, 1.0f, 0);
+}
+
+/* the help box under the rows: up to two lines, centred across `room` from `x` and down the box from `y` */
+static void flist_help_box(const char *text, float x, float y, float room)
+{
+    flist_text_box(text, x, y, room, FLIST_HELP_H, 26.0f * flist_t);
 }
 
 /* `m` entries in names[0..m-1], the BACK row names[m] (when the style has one); kinds as flist_help's, counts a
@@ -42091,7 +42132,27 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             if (path[x] == '/') x++;
         }
         w[at] = 0;
-        flist_line(w, FLIST_X + (28.0f * flist_t), py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT, FLIST_W - (80.0f * flist_t) - cw);
+        {                                                    /* Simon (2026-12-18: "a help border to the right of the
+                                                              * title and fit the text in there"): the open folder's
+                                                              * help, in a box between the title and the count -
+                                                              * drawn even when empty, for now */
+            float bx = FLIST_X + FLIST_W * 0.40f, bw = FLIST_W - FLIST_W * 0.40f - (44.0f * flist_t) - cw;
+            float by = py + (7.0f * flist_t), bh = FLIST_HEAD_H - (14.0f * flist_t), bb = 2.0f * flist_t;
+            const char *fh = 0;
+            char par[FRAME_PATH_MAX];
+            unsigned e = 0, lastsl = 0;
+            while (path[e]) { if (path[e] == '/') lastsl = e + 1; e++; }
+            if (path[0]) {
+                str_copy(par, sizeof par, path, lastsl ? lastsl : 1);
+                if (lastsl) par[lastsl - 1] = 0; else par[0] = 0;
+                fh = flist_box_of(par, path + lastsl);
+            }
+            flist_line(w, FLIST_X + (28.0f * flist_t), py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT,
+                       bx - FLIST_X - (40.0f * flist_t));
+            flist_rbox(bx, by, bw, bh, flist_col[FC_ACCENT], 1.0f, 5.0f * flist_t, 3);
+            flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], 1.0f, 5.0f * flist_t - bb, 3);
+            if (fh && fh[0]) flist_text_box(fh, bx + (10.0f * flist_t), by, bw - (20.0f * flist_t), bh, 17.0f * flist_t);
+        }
         first = flist_first(n, sub, rows);
         for (k = 0; k < rows; k++)
             flist_row(names[first + k], ptop + FLIST_ROW_H * (float)k, first + k == sub, kinds[first + k],

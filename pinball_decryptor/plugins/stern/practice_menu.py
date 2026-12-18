@@ -349,11 +349,40 @@ def help_of(text):
     return " ".join(text.split())[:HELP_MAX]
 
 
+#: Simon (2026-12-18: "the first option IS the actual name of the item ... The remaining items ARE help text"): an
+#: entry's or folder's help is its two help lines - on a Step screen its name line swaps with them, in a List they fill
+#: the help box (a folder's the list's heading box). Each as long as the machine keeps one (pad_mode_runtime.c
+#: phrases[].p, 39)
+LINE_MAX = 39
+
+
+def line_of(text):
+    """A help line as the machine keeps it: capitals, one space between words, no / or |, at most :data:`LINE_MAX`."""
+    text = str(text or "").replace("/", " ").replace("|", " ")
+    text = "".join(c if 32 <= ord(c) < 127 else " " for c in text)
+    return " ".join(text.split()).upper()[:LINE_MAX]
+
+
 def phrases_of(raw):
-    """Up to :data:`PHRASES_MAX` more phrases for a name line, each as :func:`name_of` makes a name; empty ones
+    """Up to :data:`PHRASES_MAX` help lines (the phrases a name line swaps with), each :func:`line_of`; empty ones
     dropped."""
-    out = [name_of(p) for p in (raw if isinstance(raw, (list, tuple)) else ())]
+    out = [line_of(p) for p in (raw if isinstance(raw, (list, tuple)) else ())]
     return [p for p in out if p][:PHRASES_MAX]
+
+
+def split_help(text):
+    """An older single help line (up to :data:`HELP_MAX`) as help lines of :data:`LINE_MAX`, cut between words."""
+    words, lines = " ".join(str(text or "").split()).split(), [""]
+    for w in words:
+        if lines[-1] and len(lines[-1]) + 1 + len(w) > LINE_MAX:
+            lines.append("")
+        lines[-1] = (lines[-1] + " " + w).strip()
+    return [line_of(x) for x in lines if line_of(x)]
+
+
+def fold_help(phrases, help_text):
+    """Simon (2026-12-18): one help text of two lines - the lines kept, then an older help line folded in after them."""
+    return (phrases_of(phrases) + split_help(help_of(help_text)))[:PHRASES_MAX]
 
 
 def secs_of(raw, n):
@@ -386,10 +415,11 @@ def clean(tree):
         name = name_of(node.get("name"))
         if not name:
             continue
-        made = _n(name, kind, clean(node.get("items")) if kind == "folder" else (), help_of(node.get("help")))
-        if phrases_of(node.get("phrases")):             # Simon (2026-12-15): phrases its name line swaps with
-            made["phrases"] = phrases_of(node.get("phrases"))
-            made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(made["phrases"]))
+        made = _n(name, kind, clean(node.get("items")) if kind == "folder" else ())
+        lines = fold_help(node.get("phrases"), node.get("help"))   # Simon (2026-12-18): its two help lines
+        if lines:                                       # Simon (2026-12-15): the phrases its name line swaps with
+            made["phrases"] = lines
+            made["phrase_secs"] = secs_of(node.get("phrase_secs"), 1 + len(lines))
         # Simon (2026-12-17: "I don't know where we got the "big word" idea from"): no big word of its own any more -
         # on the machine the large line is the item's name and the small line its help (pad_mode_runtime.c
         # frame_small_line); an old "caption" is dropped
@@ -423,13 +453,12 @@ def clean(tree):
         if kind in FILLED_KINDS:
             names = {entry_key(k): name_of(v) for k, v in (node.get("names") or {}).items()
                      if kind == "modes" and entry_key(k) and name_of(v) and name_of(v) != entry_key(k)}
-            helps = {entry_key(k): help_of(v) for k, v in (node.get("helps") or {}).items() if entry_key(k) and help_of(v)}
-            phr = {entry_key(k): phrases_of(v) for k, v in (node.get("entry_phrases") or {}).items()
-                   if entry_key(k) and phrases_of(v)}
+            helps = {entry_key(k): v for k, v in (node.get("helps") or {}).items() if entry_key(k) and help_of(v)}
+            got = {entry_key(k): v for k, v in (node.get("entry_phrases") or {}).items() if entry_key(k)}
+            phr = {k: fold_help(got.get(k), helps.get(k)) for k in set(got) | set(helps)}   # (2026-12-18: folded)
+            phr = {k: v for k, v in phr.items() if v}
             if names:
                 made["names"] = names
-            if helps:
-                made["helps"] = helps
             if phr:
                 made["entry_phrases"] = phr
                 ps = node.get("entry_phrase_secs") if isinstance(node.get("entry_phrase_secs"), dict) else {}

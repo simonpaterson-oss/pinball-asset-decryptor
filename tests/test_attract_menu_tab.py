@@ -47,13 +47,13 @@ def test_a_game_modes_name_and_help_go_on_the_card():
                      "helps": {"BATTLE VS GIGAN": "Fight Gigan.", "BATTLE VS EBIRAH": "|"}},
                     {"name": "F", "kind": "folder", "items": [{"name": "FT", "kind": "flipper", "names": {"10 MINUTES": "X"},
                                                                "helps": {"10 MINUTES": "Ten."}}]}])
-    assert tree[0]["names"] == {"BATTLE VS GIGAN": "GIGAN FIGHT"} and tree[0]["helps"] == {"BATTLE VS GIGAN": "Fight Gigan."}
+    assert tree[0]["names"] == {"BATTLE VS GIGAN": "GIGAN FIGHT"} and tree[0]["entry_phrases"] == {"BATTLE VS GIGAN": ["FIGHT GIGAN."]}
     assert "names" not in tree[1]["items"][0]                   # the runtime names Flipper Techniques' lengths
     text = "gfx x\nmode\tA 1\tBattle vs Gigan\nmode\tA 2\tBattle vs Ebirah\nftq_time 10\n"
     out = P.arrange(text, tree).splitlines()
     assert "mode\tA 1\tGIGAN FIGHT" in out and "mode\tA 2\tBattle vs Ebirah" in out
-    assert "help GAME MODES/GIGAN FIGHT|Fight Gigan." in out
-    assert "help F/FT/10 MINUTES|Ten." in out
+    assert "phrase GAME MODES/GIGAN FIGHT|2000|FIGHT GIGAN.|2000" in out       # (2026-12-18: its help lines)
+    assert "phrase F/FT/10 MINUTES|2000|TEN.|2000" in out
 
 
 def test_the_screen_is_the_games_own_start_menu():
@@ -289,7 +289,7 @@ def test_the_page_has_the_phrase_times_and_helper_text():
     assert "SwapTime" not in am and 'title="Timing"' in am
     assert "gapMs" in pm and "setSecs" in pm and "am-step" in pm         # a time per phrase, the preview's gap
     assert "function PhraseBox" in pm and "function FolderWords" in pm and "export function wordAt" in pm
-    assert "pm-chip-cyc" in pm and "pm-chip-help" in pm
+    assert "pm-loz-help" in pm and "Help line ${k}" in pm                 # Simon (2026-12-18): one help text, 2 lines
     assert "phr[(pi / 2) % phr.length]" in pm                          # the preview swaps too
 
 
@@ -416,8 +416,8 @@ def test_the_runtime_puts_help_on_a_step_screens_hint_line():
 
 def test_the_page_shows_help_on_the_step_hint_line():
     pm = _js("practice_map.js")
-    # Simon (2026-12-17: one rule): the small line under an item's name is its help, cut at a whole word
-    assert "hintCut(cur.help, room)" in pm and "room=${(m.screen || {}).hint_room || 42}" in pm
+    # Simon (2026-12-18): help is the name line's turns on a Step screen, and the List's help box and heading box
+    assert 'const second = "";' in pm and "pm-l-fhelp" in pm and "lineEls(cur)" in pm
 
 
 # Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own start menu entries moved and hidden

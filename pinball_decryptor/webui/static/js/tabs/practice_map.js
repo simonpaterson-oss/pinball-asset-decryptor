@@ -240,7 +240,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // Simon (2026-12-17: one rule): a menu PAD draws whole - the large line is the item's name, the small line its help
   // (cut at a whole word, as the runtime's hint line - pad_mode_runtime.c frame_small_line)
   const top = !cur ? "" : cur.kind === "back" ? scr.back || "BACK" : cur.name;
-  const second = !cur || cur.kind === "back" || !cur.help ? "" : hintCut(cur.help, room);
+  const second = "";                                  // (2026-12-18: help is the name line's turns now)
   const hintKind = !cur ? "" : opens ? "open" : cur.kind === "hold" && !(cur.times || []).length ? "hold" : cur.kind === "back" ? "back" : "game";
   // Simon (2026-12-15): the open folder's own helper text, else its parents', else the menu's (wordAt)
   const wf = nav.folders.filter((f) => f && OPENS[f.kind]);
@@ -291,8 +291,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const zones = !shot || inList ? [] : [
     { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
-    { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : canHelp ? { text: cur.help || "", max: lim.help || 90, save: (v) => edits.help(cur, folder, v),
-        tip: `Its help line, in small letters under its name. This screen shows the first ${room} characters.` } : { locked: "" }) },
+    { id: "sub", top: 49.5, h: 11.5, locked: "" },
     { id: "hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
       : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
         : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
@@ -312,9 +311,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   });
   const nameEdit = () => html`<${EditBox} text=${cur.name} max=${cur.kind === "mode" ? 39 : lim.name || 32}
     onClose=${() => setEditing(null)} onSave=${(v) => edits.rename(cur, folder, v)} />`;
-  const helpEdit = () => html`<${EditBox} text=${cur.help || ""} max=${lim.help || 90} rows=${2} cls="pm-help-edit-in"
-    onClose=${() => setEditing(null)} onSave=${(v) => edits.help(cur, folder, v)} />`;
   const tipName = canName ? "Click to rename it" : cur && cur.kind === "time" ? "PAD names the practice lengths itself" : "";
+  const lineEls = (x) => ((x && x.phrases) || []).map((p, k) => html`<span key=${k} class="pm-l-line">${p}</span>`);
   // the List as runtime draws it (pad_mode_runtime.c flist_show), over the game's dimmed screen
   let listView = null;
   if (inList) {
@@ -337,6 +335,10 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
     listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
       <div class="pm-l-head"><span class="pm-l-path" title="The open folders. The first screen reads START MENU.">${heads.length ? heads.join(" / ") : "START MENU"}</span>
+        ${/* Simon (2026-12-18: "a help border to the right of the title and fit the text in there"): the open folder's
+           help lines, drawn even when empty for now */""}
+        <span class="pm-l-fhelp" title="The open folder's help lines. Change them with the folder's Help text on the map.">${
+          lineEls(nav.folders.length ? nav.folders[nav.folders.length - 1] : null)}</span>
         <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
       <div class="pm-l-body">
@@ -359,9 +361,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         ${scrolls ? html`<div class="pm-l-bar"><div style=${`height:${(100 * rows) / list.length}%;margin-top:${(100 * first) / list.length}%`}></div></div>` : null}
       </div>
       <div class="pm-l-arrow">${scrolls && first + rows < list.length ? html`<${Icon} name="down" />` : null}</div>
-      ${editing === "help" ? html`<div class="pm-l-text">${helpEdit()}</div>`
-        : html`<div class=${cx("pm-l-text", canHelp && "sm-editable")} title=${canHelp ? "Click to write its help line" : ""}
-            onClick=${() => canHelp && setEditing("help")}>${(cur && cur.help) || (canHelp ? html`<span class="pm-l-none">Click to add a help line</span>` : "")}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
+      ${/* Simon (2026-12-18): the picked row's help lines, one under the other (change them with its Help text box) */""}
+      <div class="pm-l-text" title="The picked row's help lines. Change them with the row's Help text on the map.">${
+        lineEls(cur)}</div>
       ${zoneEdit === "lhelp" ? html`<div class="pm-l-help">${html`<${EditBox} text=${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""} max=${wordMost["help_" + kindOf(cur)] || 60}
           onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
         : html`<div class="pm-l-help sm-editable" title=${`The help for this kind of row${fHere ? ", in this folder and the folders inside it" : ""}. Click to change it. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.`}
@@ -376,9 +378,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${shot || inList ? html`<div class="pm-s-group"></div>` : editing === "name" ? html`<div class="pm-s-group pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
             onClick=${() => { if (canName) setEditing("name"); }}>${topShown}${canName ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
-      ${shot || inList ? html`<div class="pm-s-entry"></div>` : editing === "help" ? html`<div class="pm-s-entry pm-s-editing">${helpEdit()}</div>`
-        : html`<div class=${cx("pm-s-entry", canHelp && "sm-editable")} title=${canHelp ? "Click to write its help line" : ""}
-            onClick=${() => { if (canHelp) setEditing("help"); }}>${second}${canHelp ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
+      <div class="pm-s-entry">${shot || inList ? "" : second}</div>
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
@@ -636,6 +636,9 @@ function HelpLine({ sel, max, room = 42, onSave, startOpen }) {
 // name line and the phrases it swaps with on the machine (Step styles; a List row shows the name only)
 // Simon (2026-12-15: "The only timer we need is one for each phrase which tells it how long to display for"): each
 // phrase's own time, with - / +; the line goes blank for half a second between phrases
+// Simon (2026-12-18: "the first option IS the actual name of the item ... The remaining items ARE help text"): the name
+// and up to two help lines (each LINE_MAX, the machine's 39)
+const LINE_MAX = 39;
 function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
   const list = [sel.name, ...(sel.phrases || [])];
   const [vals, setVals] = useState(list);
@@ -651,9 +654,9 @@ function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
     pending.current = null;
     setSecsNow(secsSaved);
   }, [sel, secsSaved.join(",")]);
-  const kept = () => [1, 2].slice(0, most).map((j) => nameOf(vals[j], max));
+  const kept = () => [1, 2].slice(0, most).map((j) => nameOf(vals[j], LINE_MAX));
   const save = (k, v) => {
-    const t = nameOf(v, max);
+    const t = nameOf(v, k ? LINE_MAX : max);
     if (k === 0) { if (t && t !== sel.name) onRename(t); return; }
     const all = kept(); all[k - 1] = t;
     const next = all.filter(Boolean);
@@ -670,21 +673,21 @@ function PhraseBox({ sel, max, most, swaps, gap, onRename, onSave }) {
   };
   const swapping = (sel.phrases || []).length > 0;
   return html`<div class="pm-phrases">
-    <div class="small muted">Name line for <b>${sel.name}</b>: it shows each phrase in turn, for the time beside it,
-      with ${gap / 1000} s of nothing between. Leave phrases 2 and 3 empty and the name stays still. A List row shows the name only.</div>
+    <div class="small muted"><b>${sel.name}</b> and its help. On a Step screen the name takes turns with its help lines,
+      each for the time beside it, with ${gap / 1000} s of nothing between. In a List the help lines fill the help box.</div>
     ${[0, 1, 2].slice(0, most + 1).map((k) => html`<label key=${k} class="pm-phrase-row">
-      <span class="small">Phrase ${k + 1}</span>
-      <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${max} placeholder=${k ? "Optional" : ""}
-        title=${k ? "Shown in turn with the name. Leave it empty to not use it." : "The name."}
+      <span class="small">${k ? `Help line ${k}` : "Name"}</span>
+      <input type="text" class="sm-input" value=${vals[k] || ""} maxLength=${k ? LINE_MAX : max} placeholder=${k ? "Optional" : ""}
+        title=${k ? "A help line. Leave it empty to not use it." : "The name."}
         onInput=${(e) => { const v = [...vals]; v[k] = e.currentTarget.value; setVals(v); }}
         onBlur=${(e) => save(k, e.currentTarget.value)}
         onKeyDown=${(e) => { if (e.key === "Enter") e.currentTarget.blur(); e.stopPropagation(); }} />
-      <span class="sm-count">${(vals[k] || "").length}/${max}</span>
+      <span class="sm-count">${(vals[k] || "").length}/${k ? LINE_MAX : max}</span>
       ${(() => {
         const on = swapping && (k === 0 || (sel.phrases || [])[k - 1]);
         const v = secs[k];
-        return html`<span class="am-step" title=${on ? `How long this phrase stays on screen. ${lo} to ${hi} seconds.`
-            : k === 0 ? "Add a 2nd phrase first. A name on its own stays on screen." : "Type this phrase first."}>
+        return html`<span class="am-step" title=${on ? `How long this stays on a Step screen. ${lo} to ${hi} seconds.`
+            : k === 0 ? "Add a help line first. A name on its own stays on screen." : "Type this line first."}>
           <button type="button" disabled=${!on || v <= lo} onClick=${(e) => { e.preventDefault(); setSecs(k, v - 1); }} aria-label="Shorter">−</button>
           <span class="am-step-v">${on ? v + " s" : "–"}</span>
           <button type="button" disabled=${!on || v >= hi} onClick=${(e) => { e.preventDefault(); setSecs(k, v + 1); }} aria-label="Longer">+</button></span>`;
@@ -950,10 +953,10 @@ export function PracticeMap({ m }) {
   // Simon (2026-12-15: "a draggable "Add Help Text" docked item, when dragged to a folder it becomes a small attached
   // lozenge below the folder which can be clicked in and the text edited ... a similar look and feel with alternate text
   // (but differentiate somehow because both might exist)"): the dock's two text items, dropped on a box
-  const LOZ = { addhelp: "help", addalt: "alt" };
+  const LOZ = { addalt: "alt" };   // Simon (2026-12-18): one help text, the two lines (the old help line folded in)
   const hasLoz = (x, what) => (what === "help" ? !!x.help : (x.phrases || []).length > 0);
   const lozWhy = (to, what) => {
-    const word = what === "help" ? "help text" : "alternative text";
+    const word = "help text";
     if (typeof to === "string") return `Drop it on a folder or an entry to give it ${word}.`;
     if (!(what === "help" ? edits.canHelp(to) : edits.canPhrase(to))) return `${to.name} can't have ${word}.`;
     return "";                                       // one it has already: its editor opens (putLoz)
@@ -1302,7 +1305,7 @@ export function PracticeMap({ m }) {
       const had = to && typeof to === "object" && hasLoz(to, LOZ[drag.kind]);
       return html`<div class="pm-drop-tag inside end" style=${atEnd}>${drag.kind === "addhelp"
         ? (had ? "? Change " + name + "'s help text" : "? Give " + name + " help text")
-        : (had ? "⟳ Change " + name + "'s alternative text" : "⟳ Give " + name + " alternative text")}</div>`;
+        : (had ? "? Change " + name + "'s help text" : "? Give " + name + " help text")}</div>`;
     }
     if (drag.kind === "timer" && !why && (to === "root" || OPENS[to.kind])) {
       return html`<div class="pm-drop-tag inside" style=${at}>⏱ Give the entries in ${name} a timer…</div>`;
@@ -1333,15 +1336,16 @@ export function PracticeMap({ m }) {
   // click one to edit it, × takes it off
   const lozEls = (x, left, top, w) => lozOf(x).map((what, k) => {
     const key = keyOf(x), open = loz && loz.key === key && loz.what === what;
-    const text = what === "alt" ? (cycleOf(x) || [[x.name, 2]]).map(([p, t]) => `${p} ${t}s`).join("  ·  ") : x.help || "";
-    return html`<div key=${"z" + what + key} class=${cx("pm-loz", "pm-loz-" + what, open && "on")}
+    // Simon (2026-12-18): the help text's lines, in the help look (its old "alternative text" orange is gone)
+    const text = what === "alt" ? (x.phrases || []).join("  ·  ") : x.help || "";
+    return html`<div key=${"z" + what + key} class=${cx("pm-loz", "pm-loz-help", open && "on")}
         style=${{ left: left + "px", top: top + k * LOZ_H + "px", width: w + "px" }}
-        title=${(what === "alt" ? "Alternative text. The name line takes turns with these phrases, each for its own time, with half a second blank between.\n"
+        title=${(what === "alt" ? "Help text. On a Step screen the name takes turns with these lines, each for its own time. In a List they fill the help box.\n"
           : "Help text, in small letters on the machine.\n") + text + "\nClick to change it."}
         onClick=${(e) => { e.stopPropagation(); setLoz(open ? null : { key, what }); }}>
-      <span class="pm-loz-i">${what === "alt" ? "⟳" : "?"}</span>
-      <span class="pm-loz-t">${text || (what === "alt" ? "No phrases yet" : "No help text yet")}</span>
-      <button type="button" class="mm-x" title=${what === "alt" ? "Take the alternative text off" : "Take the help text off"}
+      <span class="pm-loz-i">?</span>
+      <span class="pm-loz-t">${text || "No help text yet"}</span>
+      <button type="button" class="mm-x" title="Take the help text off"
         onClick=${(e) => { e.stopPropagation(); setLoz(null); if (what === "alt") edits.phrases(x, [], []); else edits.help(x, null, ""); }}>×</button>
     </div>`;
   });
@@ -1460,7 +1464,6 @@ export function PracticeMap({ m }) {
                 tip="The practice lengths in minutes. The player picks one on the machine."
                 onSave=${(list) => edit2(n, (_t, x) => { if (list.length) x.times = list; else delete x.times; return null; })} />` : null}
               ${Object.keys(n.words || {}).length ? html`<span class="pm-chip pm-chip-help" title=${"This folder has its own button help. The folders inside it use it too, unless they have their own. Open the folder on the machine screen to change it."}>own help</span>` : null}
-              ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               <${BackTag} on=${n.style === "back"} onOff=${() => edit2(n, (_t, x) => { x.style = "step"; return null; })} />
               <${SvcLink} links=${linksOf(n, m)} />
               <${StyleChip} value=${n.style || (m.options || {}).style || "step"} m=${m}
@@ -1486,7 +1489,6 @@ export function PracticeMap({ m }) {
                 ${g.kind === "mode" ? html`<${MapName} tip="Click to rename it." value=${g.name} placeholder=${g.name} max=${39} editing=${edit === keyOf(g)}
                     onEdit=${(on) => setEdit(on ? keyOf(g) : null)} onSave=${(v) => renameGen(g, v)} />`
                   : html`<span class="mm-name">${g.name}</span>`}
-                ${(g.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${[g.name, ...g.phrases].join("\n")}>⟳ ${g.phrases.length + 1}</span>` : null}
                 <${SvcLink} links=${linksOf(t.parent, m)} />
                 <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); toUnused({ kind: "gen", g }); }}
                   title="Move it to Not used. It stays off the card until you put it back.">×</button>
@@ -1502,7 +1504,6 @@ export function PracticeMap({ m }) {
                 onClick=${() => show(n)} ...${grab({ kind: "node", node: n })} ...${target(n)} ...${hoverOn({ node: n })}>
               ${boxIcon(n)}
               ${nameEl(n)}
-              ${(n.phrases || []).length ? html`<span class="pm-chip pm-chip-cyc" title=${"Its name line swaps between:\n" + [n.name, ...n.phrases].join("\n")}>⟳ ${n.phrases.length + 1}</span>` : null}
               ${n.kind === "coop" || n.kind === "hold" ? html`<${PlaysPick} n=${n} scr=${scr} coopOn=${coopOn} onPlays=${(v) => setPlays(n, v)}
                 onStyle=${(v) => edit2(n, (_t, x) => { x.coop_style = v; return null; })} />` : null}
               ${(n.times || []).length ? html`<${TimeChip} times=${n.times} canClear dragOff=${offTimer({ node: n })} open=${timerOpen === keyOf(n)} onOpened=${() => setTimerOpen(null)}
@@ -1534,11 +1535,8 @@ export function PracticeMap({ m }) {
                   title="A BACK step. Drop it on a folder shown as Step, or on the Start menu box. That level then ends with a step that goes back. The × on its BACK tag takes it off again."
                   ...${grab({ kind: "addback" })}>↩ BACK</div>
               <div class=${cx("mm-node mm-new pm-new-alt pm-chipnew", drag && drag.kind === "addalt" && "dragging")} draggable=${true}
-                  title="Alternative text. Drop it on a box. Its name then takes turns with up to 2 more phrases, each shown for 2 to 10 seconds."
-                  ...${grab({ kind: "addalt" })}>⟳ Alt text</div>
-              <div class=${cx("mm-node mm-new pm-new-help pm-chipnew", drag && drag.kind === "addhelp" && "dragging")} draggable=${true}
-                  title="Help text. Drop it on a box. Its help then shows in small letters under it on the machine."
-                  ...${grab({ kind: "addhelp" })}>? Help</div>
+                  title="Help text: up to 2 lines. Drop it on a box. On a Step screen its name takes turns with them. In a List they fill the help box. A folder's show at the top of its list."
+                  ...${grab({ kind: "addalt" })}>? Help text</div>
               ${padFree.map((f) => html`<div key=${f.kind} class="mm-node mm-new pm-chipnew pm-padfree" draggable=${true}
                   title=${`${f.tip} It is not on the map, so PAD puts it at the end of the start menu. Drag it where you want it.`}
                   ...${grab({ kind: "pad", what: f.kind })}><${FolderIcon} /> ${f.name}</div>`)}
@@ -1574,7 +1572,6 @@ export function PracticeMap({ m }) {
         ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" ? 39 : lim.name || 32} most=${scr.phrases_max || 2}
           swaps=${scr.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${scr.phrase_gap_ms || 500}
           onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
-        ${sel && edits.canHelp(sel) ? html`<${HelpLine} sel=${sel} max=${lim.help || 90} room=${(m.screen || {}).hint_room || 42} onSave=${(v) => edits.help(sel, null, v)} />` : null}
         <${FolderWords} m=${m} folders=${nav.folders} group="the start menu"
           style=${(nav.folders.length && nav.folders[nav.folders.length - 1].style) || (m.options || {}).style || "step"}
           onSave=${(f, k, v) => edits.words(f, k, v)} />

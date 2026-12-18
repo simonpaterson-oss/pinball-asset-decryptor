@@ -346,3 +346,12 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-gcols > button { grid-column: 1 / -1; justify-self: end; }
 .pm-gbox .pm-scheme-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; }
 .pm-gbox .pm-scheme-name { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
+
+/* Simon (2026-12-18): help is two lines - in the List's help box one under the other, and the open folder's in a
+   bordered box at the heading's right (pad_mode_runtime.c flist_show), drawn even when empty for now */
+.pm-list .pm-l-text { flex-direction: column; gap: 0; }
+.pm-l-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.pm-l-fhelp { flex: 1 1 0; min-width: 0; align-self: stretch; margin: calc(.5cqw * var(--t, 1)) calc(1cqw * var(--t, 1)) calc(.5cqw * var(--t, 1)) auto;
+  max-width: 52%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+  border: calc(.15cqw * var(--t, 1)) solid var(--c-accent, #ffc828); border-radius: calc(.37cqw * var(--t, 1));
+  color: var(--c-text, #d8dce8); font-size: calc(1.25cqw * var(--t, 1)); line-height: 1.15; overflow: hidden; }

@@ -183,7 +183,7 @@ def test_a_kept_layout_names_the_games_entries_by_themselves(tmp_path):
         {"name": "NORMAL PLAY", "kind": "coop", "game": "own", "caption": "STANDARD"},
         {"name": "ALL RANDOMNESS REMOVED", "kind": "coop", "game": "comp", "caption": "COMPETITION", "help": "mine"}]}
     tree, _u = PMn.takeover_tree(str(tmp_path), old)
-    assert [(n["name"], n.get("help")) for n in tree] == [("STANDARD", "NORMAL PLAY"), ("COMPETITION", "mine")]
+    assert [(n["name"], n.get("phrases")) for n in tree] == [("STANDARD", ["NORMAL PLAY"]), ("COMPETITION", ["MINE"])]
     assert all("caption" not in n for n in tree)
 
 
