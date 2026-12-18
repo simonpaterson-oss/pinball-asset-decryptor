@@ -214,7 +214,8 @@ def test_the_page_offers_competition_and_hides_nothing_beside_the_map():
     assert ["own", "Standard (the game's own)"] in scr["coop_games"]
     js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
-    assert "const tk = !!scr.takeover;" in js and "pm-tk-root" in js
+    # (the page always draws the whole menu now: no switch between that and the game's own entries beside the map)
+    assert "const tk = " not in js and "pm-tk-root" in js and "ownEntries" not in js
     assert 'const GAME_OWN = (k) => k === "own" || k === "comp"' in js     # the game's own games need no co-op
 
 
@@ -301,3 +302,50 @@ def test_colour_schemes_set_every_list_colour():
     got = PM.clean_options({"colors": PM.scheme_colors("greenred")})["colors"]
     assert got == PM.scheme_colors("greenred") and got["pick"] == "#b4231e"
     assert PM.scheme_colors("nope") is None
+
+
+def test_own_colour_schemes_kept_saved_and_loaded(tmp_path, monkeypatch):
+    """Simon (2026-12-18): "Let the player add their own colour schemes with save and load options"."""
+    from pinball_decryptor.plugins.stern import practice_menu as PM
+    monkeypatch.setenv("PAD_START_MENU_SCHEMES", str(tmp_path / "s.json"))
+    assert PM.own_schemes() == []
+    assert PM.save_own_scheme("  Fallout  green ", {"accent": "#11FF22", "pick": "bad"}) == "own:Fallout green"
+    assert PM.save_own_scheme("Gray scale", {}) is None          # PAD's own scheme names stay PAD's
+    (key, name, cols), = PM.own_schemes()
+    assert name == "Fallout green" and cols["accent"] == "#11ff22" and cols["pick"] == "#1c46c8"
+    PM.save_own_scheme("fallout GREEN", {"accent": "#000000"})    # same name: replaced, not added
+    assert [r[1] for r in PM.own_schemes()] == ["fallout GREEN"]
+    assert PM.all_schemes()[-1][3] is True and PM.all_schemes()[0][3] is False
+    name2, cols2 = PM.read_scheme_file(PM.scheme_file("Mine", {"text": "#123456"}))
+    assert name2 == "Mine" and cols2["text"] == "#123456" and set(cols2) == set(PM.COLOR_KEYS)
+    assert PM.read_scheme_file({"kind": "other"}) is None
+    assert PM.remove_own_scheme(PM.own_schemes()[0][0]) and PM.own_schemes() == []
+
+
+def test_a_modes_own_challenge_is_on_the_map_and_placed(monkeypatch):
+    """Simon (2026-12-18: "make sure that any future play types that would need a start menu item - get one"): a mode
+    that adds a challenge of its own shows on the map where the card puts it, and the map's place goes on the card."""
+    from pinball_decryptor.plugins.stern import practice_menu as PM
+    tree = [{"name": "VIDEO MODES", "kind": "folder", "items": [{"name": "A", "kind": "hold", "items": []}]}]
+    monkeypatch.setattr(PM, "load", lambda project: PM.clean(tree))
+    monkeypatch.setattr(PM, "load_unused", lambda project: [])
+    shown = PM.shown_tree("p", [{"name": "Kaiju Rush", "folder": ""}, {"name": "Tank Run", "folder": "video modes"}])
+    assert shown[-1] == {"name": "KAIJU RUSH", "kind": "pmode", "items": []}
+    assert shown[0]["items"][-1]["name"] == "TANK RUN" and shown[0]["items"][-1]["kind"] == "pmode"
+    text = PM.arrange("", PM.clean(shown))
+    assert "place VIDEO MODES|TANK RUN" in text and "place |KAIJU RUSH" in text
+
+
+def test_every_play_type_has_a_start_menu_entry():
+    """Simon (2026-12-18): "make sure that any future play types that would need a start menu item - get one". Every
+    group of games co-op knows (coop_play.GRID_GROUPS) and every co-op style is a choice an entry's box offers; a new
+    group or style added there without one fails here."""
+    from pinball_decryptor.plugins.stern import coop_play as CP
+    from pinball_decryptor.plugins.stern import practice_menu as PM
+    games = {g for g, _l in PM.screen()["coop_games"]}
+    covers = {"standard": {"own"}, "coop": {"coop"}, "teams": {"2v2", "2v1", "3v1"}, "challenge": set()}
+    assert set(CP.GRID_GROUPS) == set(covers), "a new group of games: give it a start menu entry (practice_menu)"
+    for group, need in covers.items():
+        assert need <= games, group
+    assert {st for st, _n, _l in PM.COOP_STYLES} >= {st for st in CP.STYLES_DEFAULT}
+    assert "pmode" in PM.KINDS                                # the modes' own challenges (Modes tab)

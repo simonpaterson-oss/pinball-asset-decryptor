@@ -63,10 +63,11 @@ def test_the_game_s_own_games_are_not_co_op_games(game):
 
 
 def test_the_map_turns_them_into_folders_and_back():
+    # Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): the game's entries are entries of
+    # the tree (practice_menu.takeover_tree), so the map has no "As the game has it" switch nor an ours_pos of its own
     js = open(JS, encoding="utf-8").read()
-    assert "const ownToFolder = (name, style)" in js and "const folderToOwn = (n)" in js
-    assert "As the game has it" in js and "game=${!!n.from}" in js
-    assert '"ours_pos"' in js and "const oursPos = " in js
+    assert "ownToFolder" not in js and "folderToOwn" not in js
+    assert "As the game has it" not in js and "ours_pos" not in js
 
 
 def test_the_runtime_plays_the_game_s_own_games():

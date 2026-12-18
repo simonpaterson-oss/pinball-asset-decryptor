@@ -15846,6 +15846,10 @@ static char challenge_title[N_CHALLENGE][40];   /* round 2: the name the start m
 #define N_OWN_CHALLENGE 96       /* PAD-686: Godzilla's MODE CHALLENGE steps through every mode of a pack (13 and more; PAD-1715: 32, a pack and its video modes; PAD-2004: and MODE SELECT's stock modes, Venom's 56) */
 /* PAD-2004: `stock` 1 + an index of msel_mode - one of the game's own modes MODE SELECT put on the start menu (by 0) */
 static struct { int (*fn)(unsigned slot); const struct pm_mode *by; char name[40]; int launch; char folder[64]; int stock; } own_challenge[N_OWN_CHALLENGE];   /* Simon (2026-12-13): folder a path */
+/* Simon (2026-12-18: "make sure that any future play types that would need a start menu item - get one"): a mode's own
+ * challenge the start menu map placed (modeselect.cfg `place <folder path>|<name>`) - its folder is the map's, not the
+ * one the mode asks for */
+static unsigned char own_placed[N_OWN_CHALLENGE];
 static int msel_shows(void);             /* PAD-2004: MODE SELECT's row is not Off (below) */
 static void msel_picked(int k);          /* PAD-2004: a stock mode picked: the game's own start of it as the ball starts */
 static int prc_on(void);                 /* PAD-2004 round 2: a practice game of PRACTICE MODE's is being played (below) */
@@ -16069,6 +16073,15 @@ int pm_challenge_add(const char *words, int (*on_pick)(unsigned slot))
     char name[40];
     if (!pm_challenge_menu() || !on_pick || !words || !*words) return -1;
     challenge_words(name, words);
+    for (k = 0; k < N_OWN_CHALLENGE; k++)                   /* Simon (2026-12-18): the map's place for it waiting */
+        if (own_placed[k] && own_challenge[k].stock == -10000 /* FRAME_HOLD_STOCK, below */ && str_eq(own_challenge[k].name, name)) {
+            own_challenge[k].fn = on_pick;
+            own_challenge[k].by = current;
+            own_challenge[k].stock = 0;
+            say("challenge %d (%s): added to the start menu where its map puts it (%s)", CHALLENGE_OWN + k, name,
+                own_challenge[k].folder[0] ? own_challenge[k].folder : "the start menu itself");
+            return CHALLENGE_OWN + k;
+        }
     for (k = 0; k < N_OWN_CHALLENGE; k++) {
         if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by == current
             && str_eq(own_challenge[k].name, name)) {
@@ -16098,6 +16111,7 @@ int pm_challenge_folder(unsigned slot, const char *words)
     unsigned k = slot - CHALLENGE_OWN;
     if (slot < CHALLENGE_OWN || k >= N_OWN_CHALLENGE || !own_challenge[k].fn || own_challenge[k].by != current)
         return 0;
+    if (own_placed[k]) return 1;                             /* Simon (2026-12-18): the map placed it */
     w[0] = 0;
     if (words && *words) challenge_words(w, words);
     str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, w, sizeof w);
@@ -40969,6 +40983,37 @@ static void msel_hold(const char *p)
     own_challenge[k].stock = FRAME_HOLD_STOCK;
 }
 
+/* Simon (2026-12-18): `place <folder path>|<name>` - where the map put a mode's own challenge: one a mode already
+ * added moves there; else its place is kept (a placeholder until the mode adds it, pm_challenge_add) */
+static void msel_place(const char *p)
+{
+    char path[FRAME_PATH_MAX], name[40];
+    unsigned i = 0, j = 0;
+    int k;
+    while (*p && *p != '|' && i + 1 < sizeof path) path[i++] = *p++;
+    path[i] = 0;
+    if (*p != '|') return;
+    p++;
+    while (*p && *p != '\r' && *p != '\n' && j + 1 < sizeof name) name[j++] = *p++;
+    name[j] = 0;
+    if (!j) return;
+    for (k = 0; k < N_OWN_CHALLENGE; k++)
+        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_challenge[k].name, name)) {
+            str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
+            own_placed[k] = 1;
+            return;
+        }
+    for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
+    if (k >= N_OWN_CHALLENGE) return;
+    own_challenge[k].fn = msel_take;                         /* (as a placeholder until its mode adds it) */
+    own_challenge[k].by = 0;
+    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, name, sizeof name);
+    own_challenge[k].launch = 0;
+    str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
+    own_challenge[k].stock = FRAME_HOLD_STOCK;
+    own_placed[k] = 1;
+}
+
 /* Simon (2026-12-15): `coopgame <folder path>|<name>|<kind>|<style>` - a co-op entry (FRAME_COOP_STOCK) */
 static void msel_coop(const char *p)
 {
@@ -41129,6 +41174,8 @@ static void msel_arm(void)
                 msel_practice_off = 1;
             } else if (str_starts(p, "fcaption ")) {        /* ... a top folder's own big word */
                 fcaption_line(p + 9);
+            } else if (str_starts(p, "place ")) {           /* Simon (2026-12-18): a mode's own challenge, placed */
+                msel_place(p + 6);
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
                 msel_hold(p + 5);
             } else if (str_starts(p, "left ") || str_starts(p, "right ") || str_starts(p, "action ")) {

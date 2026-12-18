@@ -228,7 +228,7 @@ class PlayOptionsTab(TabService):
         except Exception:                                   # noqa: BLE001 - shown as off
             return {}
 
-    def _practice(self, project):
+    def _practice(self, project, challenges=None):
         """The Practice menu page (Simon, 2026-12-13): the layout (the project's, else the plain menu) for the map, the
         machine's limits, the game's modes and start menu for the mock-up, and whether Practice Mode and Flipper
         Techniques go on the card."""
@@ -239,7 +239,7 @@ class PlayOptionsTab(TabService):
             from ...plugins.stern import flipper_techniques as FT
             from ...plugins.stern import service_menu as SM
             tree = PMn.load(project)
-            shown = PMn.shown_tree(project)             # Simon (2026-12-15): co-op's games as the map's folders
+            shown = PMn.shown_tree(project, challenges)   # Simon (2026-12-18): with the modes' own challenges
             opts = PMn.options(project)
             return {"folders": tree is not None, "tree": shown, "example": tree is not None and [n for n in tree if not PMn.has_coop_games([n])] == PMn.clean(PMn.EXAMPLE),
                     "unused": PMn.load_unused(project),
@@ -248,7 +248,7 @@ class PlayOptionsTab(TabService):
                     "holds": list(PMn.HOLDS), "hold_ms": list(PMn.HOLD_MS), "widths": list(PMn.WIDTHS),
                     "rows_range": [PMn.ROWS_MIN, PMn.rows_fit(opts["text"])], "texts": list(PMn.TEXTS),
                     "colors": [list(c) for c in PMn.COLORS],
-                    "schemes": [[k, label, dict(zip(PMn.COLOR_KEYS, cols))] for k, label, cols in PMn.SCHEMES],
+                    "schemes": PMn.all_schemes(),       # PAD's, then the user's own (Simon, 2026-12-18)
                     "hold_none_why": PMn.why_not(opts, "hold", "none", shown),
                     "step_why": PMn.why_not(opts, "style", "step"),
                     "modes": PMn.game_modes(project),

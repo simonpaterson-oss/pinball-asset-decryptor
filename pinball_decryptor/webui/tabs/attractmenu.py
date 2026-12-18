@@ -42,8 +42,9 @@ class AttractMenuTab(TabService):
         if po is None or not project:
             self.set(project="", practice={}, startmenu={}, game_text={})
             return
-        self.set(project=project, practice=po._practice(project), startmenu=po._start_menu(project),
-                 game_text=self._game_text(project), links=self._links(project))
+        links = self._links(project)
+        self.set(project=project, practice=po._practice(project, links.get("challenges")),
+                 startmenu=po._start_menu(project), game_text=self._game_text(project), links=links)
 
     # ---- Simon (2026-12-16: "The new work we are doing should read from anything existing in the attract area"): what
     # other tabs set that touches this menu - the Attract tab's flipper code and its clips (PAD-1746), its hidden
@@ -120,6 +121,81 @@ class AttractMenuTab(TabService):
         """Simon (2026-12-17): the custom start menus on or off for the card."""
         po = self._po()
         return self._after(bool(po is not None and po.set_start_menus(on)))
+
+    # ---- Simon (2026-12-18: "Let the player add their own colour schemes with save and load options"): the List's
+    # colours kept under a name of the user's (every project offers them), removed, saved to a file, loaded from one
+    def _colors_now(self):
+        from ...plugins.stern import practice_menu as PM
+        project = self._project()
+        cols = PM.options(project)["colors"] if project else {}
+        return {k: cols.get(k, d) for k, d, _w in PM.COLORS}
+
+    @rpc
+    def keep_scheme(self, name):
+        """The List's colours now, kept as the user's own scheme *name*."""
+        from ...plugins.stern import practice_menu as PM
+        if not PM._scheme_name(name):
+            self.toast("Give the colors a name first.", "error")
+            return False
+        key = PM.save_own_scheme(name, self._colors_now())
+        if key is None:
+            self.toast("PAD already has a scheme of that name. Pick another name.", "error")
+            return False
+        self.toast("Kept the colors as %s." % PM._scheme_name(name), "success")
+        self._after(True)
+        return key                                      # (the page shows it picked)
+
+    @rpc
+    def remove_scheme(self, key):
+        from ...plugins.stern import practice_menu as PM
+        return self._after(PM.remove_own_scheme(key))
+
+    @rpc
+    def save_scheme_file(self, name=""):
+        """The List's colours now, to a file to share."""
+        import json
+        from ...plugins.stern import practice_menu as PM
+        name = PM._scheme_name(name) or "My colors"
+        path = self.window.ask_save("startmenu_colors", "Save the start menu colors", initialfile="%s.json" % name,
+                                    defaultextension=".json", filetypes=[("Start menu colors", "*.json"), ("All files", "*.*")])
+        if not path:
+            return False
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(PM.scheme_file(name, self._colors_now()), f, indent=1)
+        except OSError as e:
+            self.toast("Could not save the colors: %s" % e, "error")
+            return False
+        self.toast("Saved %s" % os.path.basename(path), "success")
+        return True
+
+    @rpc
+    def load_scheme_file(self):
+        """Colors saved before: used on this project's menu now, and kept with the user's own schemes."""
+        import json
+        from ...plugins.stern import practice_menu as PM
+        path = self.window.ask_open("startmenu_colors", "Load start menu colors",
+                                    filetypes=[("Start menu colors", "*.json"), ("All files", "*.*")])
+        if not path:
+            return False
+        try:
+            with open(path, encoding="utf-8") as f:
+                got = PM.read_scheme_file(json.load(f))
+        except (OSError, ValueError) as e:
+            self.toast("Could not read the colors: %s" % e, "error")
+            return False
+        if not got:
+            self.toast("That file is not a start menu color scheme.", "error")
+            return False
+        name, cols = got
+        if PM.save_own_scheme(name, cols) is None:      # a name PAD's own scheme has: kept under another
+            PM.save_own_scheme(name + " (loaded)", cols)
+        po = self._po()
+        own = {k: v for (k, d, _w) in PM.COLORS for v in [cols[k]] if v != d}
+        ok = bool(po is not None and po.set_practice_options({"colors": own}))
+        if ok:
+            self.toast("Loaded the colors %s." % name, "success")
+        return self._after(ok)
 
     # ---- the PRACTICE folders (practice_menu.py)
     @rpc

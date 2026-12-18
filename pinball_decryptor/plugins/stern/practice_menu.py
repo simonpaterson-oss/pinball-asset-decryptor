@@ -48,7 +48,10 @@ NAME_MAX = 32
 HELP_MAX = 90
 #: the start menu's own entries the runtime can hold (N_OWN_CHALLENGE)
 ENTRIES_MAX = 96
-KINDS = ("folder", "hold", "flipper", "modes", "coop")
+KINDS = ("folder", "hold", "flipper", "modes", "coop", "pmode")
+#: Simon (2026-12-18: "make sure that any future play types that would need a start menu item - get one"): ``pmode``
+#: is a mode of the project that adds a challenge of its own to the start menu (Modes tab, PAD-615 / PAD-1715) - the
+#: card adds it itself; the map shows it and places it (card line ``place <folder path>|<name>``)
 #: Simon (2026-12-15: "expose "coop play" fully for editing - please check that we can duplicate its current functions
 #: and then edit them as needed"): a co-op entry plays one of co-op's games at a style - the runtime's kind numbers
 #: (pad_mode_runtime.c team_kind_name) and styles (0: the chooser asks at ball 1)
@@ -150,7 +153,7 @@ COLOR_KEYS = tuple(k for k, _d, _w in COLORS)
 #: backpick, hold, helpbox). Picking one sets every colour; each can still be changed after.
 SCHEMES = (
     ("blue", "Blue and yellow (PAD's own)", tuple(d for _k, d, _w in COLORS)),
-    ("grey", "Grey scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e")),
+    ("grey", "Gray scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e")),
     ("red", "Red", ("#1a0c0c", "#2e1414", "#ff5a4a", "#f0dcdc", "#b4231e", "#ffb03c", "#8c5a14", "#806464", "#261212")),
     ("orange", "Orange", ("#1a1008", "#2e1c0e", "#ffa03c", "#f0e4d8", "#c8601c", "#ffd23c", "#8c3c14", "#80705e", "#261808")),
     ("yellow", "Yellow", ("#1a1808", "#2e2a10", "#ffd83c", "#f0ecd8", "#a08414", "#ff9a3c", "#b4321e", "#7a7660", "#262210")),
@@ -160,6 +163,107 @@ SCHEMES = (
     ("teal", "Teal", ("#08181a", "#0e2a2e", "#3cdcd2", "#d8eef0", "#1c8c8c", "#ff9a3c", "#b4321e", "#5e7a7c", "#0e2226")),
     ("purple", "Purple", ("#140c1e", "#241634", "#c08cff", "#e6dcf0", "#6a2ec8", "#ff9a3c", "#b4321e", "#746a84", "#1e1430")),
 )
+
+
+import json  # noqa: E402 - the own schemes' store (below)
+import os  # noqa: E402
+import re  # noqa: E402
+
+#: Simon (2026-12-18: "Let the player add their own colour schemes with save and load options"): schemes the user named
+#: and kept, beside PAD's settings so every project offers them (PAD_START_MENU_SCHEMES for the tests), and the kind
+#: of a scheme saved to a file to share
+SCHEME_FILE_KIND = "pad-start-menu-colors"
+SCHEME_NAME_MAX = 30
+OWN_SCHEME = "own:"
+
+
+def schemes_path():
+    forced = os.environ.get("PAD_START_MENU_SCHEMES")
+    if forced:
+        return forced
+    from ...core import config
+    return os.path.join(os.path.dirname(config.SETTINGS_FILE), "start_menu_schemes.json")
+
+
+def _scheme_name(name):
+    return " ".join(str(name or "").split())[:SCHEME_NAME_MAX]
+
+
+def _full_colors(colors):
+    """Every List colour of *colors* (PAD's own where it has none, or a bad value), or None if it is not a dict."""
+    if not isinstance(colors, dict):
+        return None
+    out = {}
+    for k, d, _w in COLORS:
+        v = str(colors.get(k, "")).lower()
+        out[k] = v if re.fullmatch(r"#[0-9a-f]{6}", v) else d
+    return out
+
+
+def own_schemes():
+    """The user's own schemes: [[key, name, {colour: value}]] (key "own:<name>"), in the order they were made."""
+    try:
+        with open(schemes_path(), encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out, seen = [], set()
+    for x in raw if isinstance(raw, list) else []:
+        name = _scheme_name(x.get("name")) if isinstance(x, dict) else ""
+        cols = _full_colors(x.get("colors")) if isinstance(x, dict) else None
+        if name and cols and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append([OWN_SCHEME + name, name, cols])
+    return out
+
+
+def _write_own(rows):
+    path = schemes_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump([{"name": n, "colors": c} for _k, n, c in rows], f, indent=1)
+    os.replace(tmp, path)
+
+
+def save_own_scheme(name, colors):
+    """Keep *colors* as the user's scheme *name* (one of that name already: replaced). Returns its key, or None."""
+    name, cols = _scheme_name(name), _full_colors(colors)
+    if not name or cols is None or name.lower() in {label.lower() for _k, label, _c in SCHEMES}:
+        return None
+    rows = [r for r in own_schemes() if r[1].lower() != name.lower()] + [[OWN_SCHEME + name, name, cols]]
+    _write_own(rows)
+    return OWN_SCHEME + name
+
+
+def remove_own_scheme(key):
+    rows = own_schemes()
+    keep = [r for r in rows if r[0] != key]
+    if len(keep) == len(rows):
+        return False
+    _write_own(keep)
+    return True
+
+
+def scheme_file(name, colors):
+    """A scheme as saved to a file."""
+    return {"kind": SCHEME_FILE_KIND, "version": 1, "name": _scheme_name(name) or "My colors",
+            "colors": _full_colors(colors or {})}
+
+
+def read_scheme_file(data):
+    """(name, colors) from a scheme file's contents, or None when it is not one."""
+    if not isinstance(data, dict) or data.get("kind") != SCHEME_FILE_KIND:
+        return None
+    cols = _full_colors(data.get("colors"))
+    name = _scheme_name(data.get("name")) or "My colors"
+    return (name, cols) if cols else None
+
+
+def all_schemes():
+    """PAD's schemes then the user's own, as the page lists them: [[key, name, {colour: value}, own]]."""
+    return ([[k, label, dict(zip(COLOR_KEYS, cols)), False] for k, label, cols in SCHEMES]
+            + [[k, n, c, True] for k, n, c in own_schemes()])
 
 
 def scheme_colors(key):
@@ -348,9 +452,30 @@ def load(project):
     return takeover_tree(project, _raw(project))[0]
 
 
-def shown_tree(project):
-    """The layout the map shows: the start menu as :func:`load` reads it."""
-    return load(project) or []
+def shown_tree(project, challenges=None):
+    """The layout the map shows: the start menu as :func:`load` reads it, with each of the project's modes that add a
+    challenge of their own (*challenges*, ``[{name, folder}]`` as the Modes tab finds them) that the map has not placed
+    yet where the card puts it: in the top-level folder of its folder's name, else at the end of the start menu."""
+    tree = load(project) or []
+    placed = set()
+    unused = load_unused(project) if project else []
+
+    def walk(lst):
+        for n in lst:
+            if n.get("kind") == "pmode":
+                placed.add(n["name"])
+            walk(n.get("items") or [])
+    walk(tree)
+    walk(unused)
+    for c in challenges or []:
+        name = name_of(c.get("name"))
+        if not name or name in placed:
+            continue
+        placed.add(name)
+        node = {"name": name, "kind": "pmode", "items": []}
+        home = [n for n in tree if n.get("kind") == "folder" and n["name"] == name_of(c.get("folder"))]
+        (home[0]["items"] if c.get("folder") and home else tree).append(node)
+    return tree
 
 
 def _raw(project):
@@ -800,6 +925,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         if kind == "coop":                              # Simon (2026-12-15): a co-op entry (2026-12-17: the top too)
             out.append("coopgame %s|%s|%d|%d" % (path, node["name"], game_kind_no(node["game"]),
                                                   dict((st, n) for st, n, _l in COOP_STYLES)[node["coop_style"]]))
+            entries += 1
+        elif kind == "pmode":                           # Simon (2026-12-18): a mode's own challenge, where the map put it
+            out.append("place %s|%s" % (path, node["name"]))
             entries += 1
         elif kind == "hold":
             if node.get("times"):                       # Simon (2026-12-14): a timed free practice

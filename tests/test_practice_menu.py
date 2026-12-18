@@ -133,8 +133,9 @@ def test_the_map_steps_the_screen_as_the_runtime_does():
     js = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
     # Simon (2026-12-14): every level goes round at either end; BACK (both held, or a BACK step) climbs one level
-    assert "if (nav.folders.length) return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });" in js
-    assert 'setSaid("The flipper buttons move between the start menu\'s entries again.");' in js
+    # (Simon, 2026-12-17: the top level is a level like any other - it goes round too, and BACK there closes the menu)
+    assert "return setNav({ folders: nav.folders, i: (i + d + list.length) % list.length });" in js
+    assert 'setSaid("The start menu closes and the game goes back to attract.");' in js
     assert "const outer = nav.folders.slice(0, -1);" in js
     assert 'call("attractmenu.set_practice_tree", next, u);' in js
     assert '"hidden"' not in js                       # app.css hides .hidden: the map's own class is pm-unlisted

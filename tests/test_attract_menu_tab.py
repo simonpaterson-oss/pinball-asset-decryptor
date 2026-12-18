@@ -158,9 +158,10 @@ def test_practice_is_a_box_of_its_own_on_the_map():
     draws PRACTICE as a box between the start menu and the folders, named by the owner's word, and each of the game's
     own entries with the line under it"""
     js = _js("practice_map.js")
-    assert "pm-prac" in js and 'words: { ...words, group: v }' in js
+    # Simon (2026-12-17: "create this lot from scratch and replace the Stern system"): PAD draws the whole start menu -
+    # no PRACTICE box and no game entries beside the map; the tree hangs from the Start menu box
+    assert "pm-prac" not in js and "pm-own-sub" not in js and "pm-tk-root" in js
     assert "PRACTICE</span>" not in js                          # no longer a word in front of each folder
-    assert "pm-own-sub" in js
 
 
 def test_each_folder_has_its_own_style():
@@ -415,7 +416,8 @@ def test_the_runtime_puts_help_on_a_step_screens_hint_line():
 
 def test_the_page_shows_help_on_the_step_hint_line():
     pm = _js("practice_map.js")
-    assert "ownHelp" in pm and "coopHints" in pm and "room=${(m.screen || {}).hint_room || 42}" in pm
+    # Simon (2026-12-17: one rule): the small line under an item's name is its help, cut at a whole word
+    assert "hintCut(cur.help, room)" in pm and "room=${(m.screen || {}).hint_room || 42}" in pm
 
 
 # Simon (2026-12-15: "Now do stage 2, the machine menus"): the game's own start menu entries moved and hidden
@@ -456,6 +458,7 @@ def test_the_map_moves_and_hides_the_games_own_entries():
     import inspect
     from pinball_decryptor.plugins.stern import engine as E
     pm = _js("practice_map.js")
-    assert 'grab({ kind: "gown", name: q.own })' in pm and "ownPut" in pm and 'kind: "gownoff", name' in pm
-    assert "One of the game's own entries must stay on the menu." in pm
+    # Simon (2026-12-17): the game's own entries are entries of the tree - moved and put in Not used as any box is
+    assert "gown" not in pm and "ownPut" not in pm
+    assert 'grab({ kind: "node", node: n })' in pm and 'target("unused")' in pm
     assert "_own_menu_changed(assets_dir)" in inspect.getsource(E)
