@@ -380,4 +380,4 @@ def test_the_screens_lines_move_and_their_offsets_go_on_the_card(tmp_path, monke
     assert callable(SS.parts) and callable(SS.move_part)
     pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
-    assert "function MoveLayer(" in pm and "Snap to grid" in pm and "Align to other lines" in pm
+    assert "function MoveLayer(" in pm and "GRID ${grid" in pm and "ALIGN ${align" in pm and "function MoveBar(" in pm
