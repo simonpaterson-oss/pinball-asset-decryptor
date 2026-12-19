@@ -430,7 +430,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-help">${shot || inList ? "" : helpLine.split("\n").join("  |  ")}</div>
       ${/* Simon (2026-12-19: "make it visible and moveable in the preview window"): the hold's bar, part filled */""}
       ${inList || lopt.holdbar === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
-        title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Move it with ENABLE MOVEABLE TEXT."><i></i></div>`}
+        title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Move it with ENABLE MOVEABLE ASSETS."><i></i></div>`}
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
@@ -449,13 +449,13 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class=${cx("pm-movebtn", moving && "on")} role="button" tabindex="0"
         title=${moving ? "Stops moving the lines. They stay where you put them." : "Drag the lines on the screen above to move them. The machine shows them where you put them."}
         onClick=${() => setMoving((v) => !v)} onKeyDown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setMoving((v) => !v); } }}>
-        <span class="pm-movebtn-word">${moving ? "DISABLE MOVEABLE TEXT" : "ENABLE MOVEABLE TEXT"}</span>
+        <span class="pm-movebtn-word">${moving ? "DISABLE MOVEABLE ASSETS" : "ENABLE MOVEABLE ASSETS"}</span>
         <span class="pm-movebtn-sw">
           <button type="button" class=${cx("pm-mini", grid && "on")} disabled=${!moving}
-            title=${moving ? "Lines jump to a grid while you drag them." : "Enable moveable text first."}
+            title=${moving ? "Lines jump to a grid while you drag them." : "Enable moveable assets first."}
             onClick=${(e) => { e.stopPropagation(); setGrid(!grid); }}>GRID ${grid ? "ON" : "OFF"}</button>
           <button type="button" class=${cx("pm-mini", align && "on")} disabled=${!moving}
-            title=${moving ? "Lines line up with the other lines' edges and middles, and the screen's middle, while you drag them." : "Enable moveable text first."}
+            title=${moving ? "Lines line up with the other lines' edges and middles, and the screen's middle, while you drag them." : "Enable moveable assets first."}
             onClick=${(e) => { e.stopPropagation(); setAlign(!align); }}>ALIGN ${align ? "ON" : "OFF"}</button>
         </span>
       </div>
@@ -712,7 +712,7 @@ function moveBoxes(parts, { inList, helpOn, width, barOn, barW }) {
 
 function MoveBar({ mv, on, boxes }) {
   const off = !on;
-  return html`<div class=${cx("pm-move-bar", off && "off")} title=${off ? "Enable moveable text to use these." : undefined}>
+  return html`<div class=${cx("pm-move-bar", off && "off")} title=${off ? "Enable moveable assets to use these." : undefined}>
     <span>Grid</span>
     <select class="pm-sel" value=${String(mv.gridPx)} disabled=${off} title="The grid's size on the machine's screen."
       onChange=${(e) => mv.setGridPx(Number(e.currentTarget.value))}>${[5, 10, 20, 40].map((g) => html`<option value=${String(g)}>${g} px</option>`)}</select>

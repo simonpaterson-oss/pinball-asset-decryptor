@@ -18600,6 +18600,11 @@ static int fmenu_secs = -1, fremind = 1;
 /* Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off. Also make it visible and
  * moveable in the preview window"): `holdbar off` no bar; `barpos <dx> <dy>` the Step screens' bar moved */
 static int fholdbar = 1, fbar_dx, fbar_dy;
+/* Simon (2026-12-19: "the progress bar doesn't appear in attract mode"): when both flippers went down together in
+ * attract (the game opens its start menu once they have been held FATT_MS), and whether that bar is drawn */
+static unsigned long fatt_ms;
+static int fatt_up;
+#define FATT_MS 1000ul
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
 static int flist_on, flist_up, flist_back, flist_root;
@@ -19553,6 +19558,11 @@ static void challenge_menu_frame(pm_reg *r)
     /* Simon (2026-12-17, emulator): the game opens every start menu on the same stack, and taken over the cursor never
      * leaves our entry - so a menu whose frame stopped a second ago (a game, a time-out) is a new one: its top */
     if (frame_ms && pm_ms() - (frame_ms & ~1ul) > 1000ul) frame_sp = 0;
+    if (fatt_ms && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 1000ul)) {   /* Simon (2026-12-19): opened by the */
+        say("challenge menu: the start menu opened %lu ms after both flippers went down", pm_ms() - (fatt_ms & ~1ul));
+        fatt_ms = 0;                                        /* hold in attract - its bar full and green for 2 s */
+        fback_ms = pm_ms() | 1ul;
+    }
     frame_ms = pm_ms() | 1ul;
     /* PAD-1715: the folders - only where Start on one can be held back (the game's start wrapped; a `moved` menu has
      * none): elsewhere each mode is a step of its own as before */
@@ -26040,6 +26050,14 @@ static void sty_home_tick(void)
 static int challenge_frame_edge(unsigned id, int press)
 {
     static unsigned long fms[2];                          /* each flipper's last press */
+    if (id && (id == flist_l || id == flist_r) && msel_takeover) {   /* Simon (2026-12-19): the hold in attract */
+        int menu_up = frame_ms && pm_ms() - (frame_ms & ~1ul) <= 500ul;
+        if (!press) fatt_ms = 0;
+        else if (!menu_up && !pm_in_game() && switch_held(id == flist_r ? flist_l : flist_r)) {
+            fatt_ms = pm_ms() | 1ul;
+            say("challenge menu: both flippers down in attract - the bar fills while they are held");
+        }
+    }
     if (id && (id == flist_l || id == flist_r)) {          /* Simon (2026-12-14): every style backs out on both */
         unsigned long now = pm_ms();
         int me = id == flist_r;
@@ -42401,8 +42419,46 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
 
 /* each tick: both flippers held FLIST_BACK_MS is BACK; the start menu's frame gone (a game began, the menu timed out
  * to attract) takes the list off the glass */
+/* Simon (2026-12-19): the hold in attract - the bar filling where the Step screens draw it, until the menu opens or
+ * the flippers are let go; off the glass after that */
+static void fatt_tick(void)
+{
+    static int was = -1;
+    const struct pm_mode *was_m = current;
+    int k = 0, menu_up = frame_ms && pm_ms() - (frame_ms & ~1ul) <= 500ul;
+    if (fatt_ms && fholdbar && !menu_up && !flist_up && !shelp_up) {
+        unsigned long d = pm_ms() - (fatt_ms & ~1ul);
+        if (d > FATT_MS * 4ul) fatt_ms = 0;                 /* (held long with no menu: not the start menu's hold) */
+        else {
+            k = (int)(d * 20ul / FATT_MS);
+            k = k < 1 ? 1 : k > 20 ? 20 : k;
+        }
+    }
+    if (!k) {
+        if (fatt_up && !flist_up && !shelp_up) {
+            current = &drawn_owner;
+            pm_gfx_clear();
+            current = was_m;
+        }
+        fatt_up = 0;
+        was = -1;
+        return;
+    }
+    if (k == was || !flist_font()) return;
+    current = &drawn_owner;
+    if (pm_gfx_begin()) {
+        float bw = FLIST_W - (120.0f * flist_t);
+        fhold_bar(680.0f + (float)fbar_dx - bw / 2.0f, 516.0f + (float)fbar_dy, bw, 6.0f * flist_t, k, 0);
+        pm_gfx_end();
+        fatt_up = 1;
+        was = k;
+    }
+    current = was_m;
+}
+
 static void flist_stale(void)
 {
+    fatt_tick();
     if (flist_both_ms && pm_ms() - (flist_both_ms & ~1ul) >= fhold_need) {
         flist_both_ms = 0;
         flist_back = 1;
