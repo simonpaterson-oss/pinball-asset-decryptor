@@ -119,7 +119,10 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-movebtn.on .pm-mini { border-color: var(--bg); }
 .pm-movebtn.on .pm-mini.on { background: var(--bg); color: var(--info); }
 .pm-mini:disabled { opacity: .45; cursor: default; }
-.pm-said { min-height: 1.4em; color: #e8862a; text-align: center; font-size: 13.5px; }
+.pm-said { min-height: 1.4em; color: #e8862a; font-size: 13.5px; }
+/* Simon (2026-12-19): the grid tools centred under the move button, the controls' message to their right */
+.pm-movebar-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; }
+.pm-movebar-row .pm-said { min-height: 0; line-height: 1.3; }
 /* Simon (2026-12-13): the Practice menu's style and the List drawn on the screen */
 .pm-style { display: grid; gap: 6px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line, #333); }
 .pm-style-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

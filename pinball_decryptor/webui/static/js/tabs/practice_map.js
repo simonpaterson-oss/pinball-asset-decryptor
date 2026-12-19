@@ -412,7 +412,6 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
-    <div class="pm-said">${said || " "}</div>
     <div class="pm-pad">
       <${Button} size="sm" cls="pm-padbtn" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
       <${Button} size="sm" cls="pm-padbtn" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
@@ -439,7 +438,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         </span>
       </div>
     </div>
-    <div class="pm-pad pm-pad-mid"><${MoveBar} mv=${mv} on=${moving} boxes=${mvBoxes} /></div>
+    <div class="pm-movebar-row"><span></span><${MoveBar} mv=${mv} on=${moving} boxes=${mvBoxes} /><div class="pm-said">${said || " "}</div></div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;
