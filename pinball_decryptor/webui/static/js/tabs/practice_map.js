@@ -288,12 +288,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const [align, setAlign] = useState(true);
   const mv = useMoveParts(() => setMoveRev((r) => r + 1));
   useEffect(() => { if (moving) mv.load(); }, [moving]);   // (read again when the lines are about to be moved)
-  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false, barW });
   const lopt = m.options || {};                          // Simon (2026-12-19): the List's look - as dark behind,
   const scrCols = (m.screen || {}).colors || {};
   const vars0 = Object.keys(scrCols).map((k) => `--c-${k}:${scrCols[k]}`).join(";");
   const barW = 1360 * ((m.screen || {}).width || 75) / 100 - 120 * (((m.screen || {}).text || 100) / 100);   // as flist_w - 120 t
   const barAt = ((lopt.pos || {}).bar) || [0, 0];
+  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false, barW });
   const dimPct = lopt.dim == null ? 60 : lopt.dim, seePct = lopt.see == null ? 100 : lopt.see;   // as solid, a timer
   const shot = useShot(inList ? { dim: true, dim_pct: dimPct, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
@@ -580,9 +580,16 @@ export function StyleBar({ m }) {
           ${schemeNow === "" ? html`<option value="">Colors not kept yet</option>` : null}
         </select>
         <${SchemeTools} off=${off} now=${(m.schemes || []).find((x) => x[0] === schemeNow)} onKept=${setPickedScheme} /></div>
-      <div class="pm-gcols">${(m.colors || []).map(([k, d, words]) => html`<label key=${k} class="pm-gcol" title=${words}>
-        <input type="color" disabled=${off} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
-        <span class="small">${words}</span></label>`)}
+      <div class="pm-gcols">${(m.colors || []).map(([k, d, words]) => {
+        // Simon (2026-12-19: "BOTh need to be adjustable"): the hold bar shows on Step screens too, so its two colors
+        // are never grayed for want of a List - only when the bar is switched off
+        const isBar = k === "bar" || k === "bardone";
+        const dis = isBar ? opts.holdbar === false || opts.hold === "none" : off;
+        const tip = isBar ? (dis ? "The hold bar is switched off in Buttons." : `${words}. Used on step screens and lists.`) : words;
+        return html`<label key=${k} class=${cx("pm-gcol", isBar && "pm-gcol-on")} title=${tip}>
+        <input type="color" disabled=${dis} value=${cols[k] || d} onChange=${(e) => setColour(k, e.currentTarget.value)} />
+        <span class="small">${words}</span></label>`;
+      })}
         <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
           title="Use PAD's own colors again.">Reset colors<//></div>
     </div>
