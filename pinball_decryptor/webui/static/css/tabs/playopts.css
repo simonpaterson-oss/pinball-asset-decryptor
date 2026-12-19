@@ -413,8 +413,8 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-move-guide { position: absolute; pointer-events: none; background: #ff4fd8; }
 .pm-move-guide.v { top: 0; bottom: 0; width: 1px; }
 .pm-move-guide.h { left: 0; right: 0; height: 1px; }
-.pm-move-bar { position: absolute; left: 0; right: 0; top: calc(100% + 6px); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 6px 10px;
-  border-radius: 6px; background: rgba(10, 12, 16, .85); color: #ddd; font-size: 12px; }
+.pm-move-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; padding: 5px 12px;
+  border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--ink-2); font-size: 12.5px; }
+.pm-move-bar.off { opacity: .5; }
 .pm-move-bar label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
 .pm-move-none { position: absolute; left: 12px; top: 12px; color: #fff; }
-.pm-screen:has(.pm-move-layer) { overflow: visible; margin-bottom: 48px; }   /* (room for the move tools under it) */

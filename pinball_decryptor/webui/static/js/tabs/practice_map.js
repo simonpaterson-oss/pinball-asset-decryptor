@@ -286,6 +286,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const [moveRev, setMoveRev] = useState(0);             // (the picture drawn again after a move)
   const [grid, setGrid] = useState(true);                // Simon (2026-12-19): Grid and Align switched on the move button
   const [align, setAlign] = useState(true);
+  const mv = useMoveParts(() => setMoveRev((r) => r + 1));
+  useEffect(() => { if (moving) mv.load(); }, [moving]);   // (read again when the lines are about to be moved)
+  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75 });
   const shot = useShot(inList ? { dim: true, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
@@ -399,7 +402,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   return html`<div class="pm-screen-wrap">
     <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here to use the keyboard. Left and Right: the flipper buttons. Up: Action. Enter: Start. Down: hold the flippers.">
       ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
-      ${moving ? html`<${MoveLayer} inList=${inList} helpOn=${!!helpLine} width=${scr.width || 75} grid=${grid} align=${align} onMoved=${() => setMoveRev((r) => r + 1)} />` : zoneEls}
+      ${moving ? html`<${MoveLayer} mv=${mv} boxes=${mvBoxes} grid=${grid} align=${align} />` : zoneEls}
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
       ${shot || inList ? html`<div class="pm-s-group"></div>` : editing === "name" ? html`<div class="pm-s-group pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
@@ -409,6 +412,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
+    <div class="pm-said">${said || " "}</div>
     <div class="pm-pad">
       <${Button} size="sm" cls="pm-padbtn" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
       <${Button} size="sm" cls="pm-padbtn" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
@@ -435,7 +439,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         </span>
       </div>
     </div>
-    <div class="pm-said">${said || " "}</div>
+    <div class="pm-pad pm-pad-mid"><${MoveBar} mv=${mv} on=${moving} boxes=${mvBoxes} /></div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;
@@ -603,15 +607,26 @@ function HintWords({ m, words, onSave }) {
 // moves are); PAD's own - the help line and a List's panel - keep their offsets in the menu's options (card helppos /
 // listpos). On the 1360 x 768 screen; snapped to a grid and to the other lines' edges and middles while dragging
 const STAGE_W = 1360, STAGE_H = 768, ALIGN_PX = 8;
-function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
+// Simon (2026-12-19: "keep that area with grid info always visible just greyed out when the button is off"): the lines,
+// the grid's size and the Undo list kept by the preview itself, so the tools under the move button show while it is off
+function useMoveParts(onMoved) {
   const [parts, setParts] = useState(null);
   const [gridPx, setGridPx] = useState(10);
-  const [drag, setDrag] = useState(null);                 // {key, base: [x0,y0,x1,y1], off0: [dx,dy], dx, dy, guides}
   const [undo, setUndo] = useState([]);
-  const layer = useRef(null);
   const load = () => call("attractmenu.screen_parts").then((p) => setParts(p || null), () => setParts(null));
   useEffect(() => { load(); }, []);
-  if (!parts) return html`<div class="pm-move-layer"><div class="pm-move-none small">Reading the screen's lines…</div></div>`;
+  const save = (b, dx, dy, push = true) => {
+    if (push) setUndo((u) => [...u.slice(-49), { node: b.node, off: b.off }]);
+    return call("attractmenu.move_part", b.node, dx, dy).then(() => { load(); onMoved(); });
+  };
+  const back = () => { const u = undo[undo.length - 1]; if (!u) return; setUndo(undo.slice(0, -1)); call("attractmenu.move_part", u.node, u.off[0], u.off[1]).then(() => { load(); onMoved(); }); };
+  const allBack = (boxes) => { const moved = boxes.filter((b) => b.off[0] || b.off[1]); setUndo((u) => [...u, ...moved.map((b) => ({ node: b.node, off: b.off }))]);
+    Promise.all(moved.map((b) => call("attractmenu.move_part", b.node, 0, 0))).then(() => { load(); onMoved(); }); };
+  return { parts, load, gridPx, setGridPx, undo, save, back, allBack };
+}
+
+function moveBoxes(parts, { inList, helpOn, width }) {
+  if (!parts) return [];
   const pad = parts.pad || {};
   const boxes = [];
   for (const p of parts.parts || []) {
@@ -626,6 +641,25 @@ function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
     const o = pad.list || [0, 0], w = STAGE_W * width / 100;
     boxes.push({ key: "list", node: "list", name: "List panel (drawn by PAD)", rect: [(STAGE_W - w) / 2, 110, (STAGE_W + w) / 2, 658], off: o, pad: true });
   }
+  return boxes;
+}
+
+function MoveBar({ mv, on, boxes }) {
+  const off = !on;
+  return html`<div class=${cx("pm-move-bar", off && "off")} title=${off ? "Enable moveable text to use these." : undefined}>
+    <span>Grid</span>
+    <select class="pm-sel" value=${String(mv.gridPx)} disabled=${off} title="The grid's size on the machine's screen."
+      onChange=${(e) => mv.setGridPx(Number(e.currentTarget.value))}>${[5, 10, 20, 40].map((g) => html`<option value=${String(g)}>${g} px</option>`)}</select>
+    <${Button} size="sm" disabled=${off || !mv.undo.length} onClick=${mv.back} title="Takes back the last move.">Undo<//>
+    <${Button} size="sm" disabled=${off || !boxes.some((b) => b.off[0] || b.off[1])} onClick=${() => mv.allBack(boxes)} title="Puts every line back where the game has it.">Put all back<//>
+  </div>`;
+}
+
+function MoveLayer({ mv, boxes, grid, align }) {
+  const [drag, setDrag] = useState(null);                 // {key, base: [x0,y0,x1,y1], off0: [dx,dy], dx, dy, guides}
+  const layer = useRef(null);
+  const { gridPx, save } = mv;
+  if (!mv.parts) return html`<div class="pm-move-layer"><div class="pm-move-none small">Reading the screen's lines…</div></div>`;
   const at = (b, dx, dy) => [b.rect[0] + dx, b.rect[1] + dy, b.rect[2] + dx, b.rect[3] + dy];
   // the drag's offset snapped: to the other lines' edges and middles first, else to the grid
   const snap = (b, dx, dy) => {
@@ -650,10 +684,6 @@ function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
     if (grid && !sy) dy = Math.round((b.rect[1] + dy) / gridPx) * gridPx - b.rect[1];
     return { dx: Math.round(dx), dy: Math.round(dy), guides };
   };
-  const save = (b, dx, dy, push = true) => {
-    if (push) setUndo((u) => [...u.slice(-49), { node: b.node, off: b.off }]);
-    return call("attractmenu.move_part", b.node, dx, dy).then(() => { load(); onMoved(); });
-  };
   const down = (e, b) => {
     if (e.button !== 0 || e.target.closest("button")) return;
     e.preventDefault(); e.stopPropagation();
@@ -673,9 +703,6 @@ function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   };
   const pct = (v, of) => (100 * v / of) + "%";
-  const back = () => { const u = undo[undo.length - 1]; if (!u) return; setUndo(undo.slice(0, -1)); call("attractmenu.move_part", u.node, u.off[0], u.off[1]).then(() => { load(); onMoved(); }); };
-  const allBack = () => { const moved = boxes.filter((b) => b.off[0] || b.off[1]); setUndo((u) => [...u, ...moved.map((b) => ({ node: b.node, off: b.off }))]);
-    Promise.all(moved.map((b) => call("attractmenu.move_part", b.node, 0, 0))).then(() => { load(); onMoved(); }); };
   return html`<div class="pm-move-layer" ref=${layer}>
     ${grid ? html`<div class="pm-move-grid" style=${{ backgroundSize: `${pct(gridPx, STAGE_W)} ${pct(gridPx, STAGE_H)}` }}></div>` : null}
     ${boxes.map((b) => {
@@ -692,13 +719,6 @@ function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
     })}
     ${(drag ? drag.guides : []).map((g, k) => html`<div key=${"g" + k} class=${cx("pm-move-guide", g.v ? "v" : "h")}
       style=${g.v ? { left: pct(g.at, STAGE_W) } : { top: pct(g.at, STAGE_H) }}></div>`)}
-    <div class="pm-move-bar" onPointerDown=${(e) => e.stopPropagation()}>
-      <span title="The grid's size on the machine's screen.">Grid</span>
-      <select class="pm-sel" value=${String(gridPx)} disabled=${!grid} title="The grid's size on the machine's screen."
-        onChange=${(e) => setGridPx(Number(e.currentTarget.value))}>${[5, 10, 20, 40].map((g) => html`<option value=${String(g)}>${g} px</option>`)}</select>
-      <${Button} size="sm" disabled=${!undo.length} onClick=${back} title="Takes back the last move.">Undo<//>
-      <${Button} size="sm" disabled=${!boxes.some((b) => b.off[0] || b.off[1])} onClick=${allBack} title="Puts every line back where the game has it.">Put all back<//>
-    </div>
   </div>`;
 }
 
