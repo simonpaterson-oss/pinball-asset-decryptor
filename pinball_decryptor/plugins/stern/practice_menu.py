@@ -161,18 +161,20 @@ COLORS = (("panel", "#10141e", "Panel"), ("strip", "#1c2233", "Heading and foote
 COLOR_KEYS = tuple(k for k, _d, _w in COLORS)
 #: Simon (2026-12-18: "Allow the user to select from a pallete of colours for the whole menu - grey, red, green, yellow
 #: and so on"): ready-made sets of the List's colours, in COLORS' order (panel, strip, accent, text, pick, back,
-#: backpick, hold, helpbox, bar, bardone). Picking one sets every colour; each can still be changed after.
+#: backpick, hold, helpbox, bar, bardone). Picking one sets every colour; each can still be changed after. Simon
+#: (2026-12-19: "the progress bar by default ... should be as you did it - yellow, the confirmation is a green flash"):
+#: every scheme keeps the bar yellow and its gone back green.
 SCHEMES = (
     ("blue", "Blue and yellow (PAD's own)", tuple(d for _k, d, _w in COLORS)),
-    ("grey", "Gray scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e", "#d0d0d0", "#3cd250")),
-    ("red", "Red", ("#1a0c0c", "#2e1414", "#ff5a4a", "#f0dcdc", "#b4231e", "#ffb03c", "#8c5a14", "#806464", "#261212", "#ff5a4a", "#3cd250")),
-    ("orange", "Orange", ("#1a1008", "#2e1c0e", "#ffa03c", "#f0e4d8", "#c8601c", "#ffd23c", "#8c3c14", "#80705e", "#261808", "#ffa03c", "#3cd250")),
-    ("yellow", "Yellow", ("#1a1808", "#2e2a10", "#ffd83c", "#f0ecd8", "#a08414", "#ff9a3c", "#b4321e", "#7a7660", "#262210", "#ffd83c", "#3cd250")),
-    ("green", "Green", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#1e8c3c", "#ff9a3c", "#b4321e", "#647a6a", "#12261a", "#5ae67a", "#3cd250")),
+    ("grey", "Gray scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e", "#ffc828", "#3cd250")),
+    ("red", "Red", ("#1a0c0c", "#2e1414", "#ff5a4a", "#f0dcdc", "#b4231e", "#ffb03c", "#8c5a14", "#806464", "#261212", "#ffc828", "#3cd250")),
+    ("orange", "Orange", ("#1a1008", "#2e1c0e", "#ffa03c", "#f0e4d8", "#c8601c", "#ffd23c", "#8c3c14", "#80705e", "#261808", "#ffc828", "#3cd250")),
+    ("yellow", "Yellow", ("#1a1808", "#2e2a10", "#ffd83c", "#f0ecd8", "#a08414", "#ff9a3c", "#b4321e", "#7a7660", "#262210", "#ffc828", "#3cd250")),
+    ("green", "Green", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#1e8c3c", "#ff9a3c", "#b4321e", "#647a6a", "#12261a", "#ffc828", "#3cd250")),
     # Simon (2026-12-18): "Godzilla would probably be Green red or Grey scale for the 70th edition"
-    ("greenred", "Green and red", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#b4231e", "#ff5a4a", "#8c1414", "#647a6a", "#12261a", "#5ae67a", "#3cd250")),
-    ("teal", "Teal", ("#08181a", "#0e2a2e", "#3cdcd2", "#d8eef0", "#1c8c8c", "#ff9a3c", "#b4321e", "#5e7a7c", "#0e2226", "#3cdcd2", "#3cd250")),
-    ("purple", "Purple", ("#140c1e", "#241634", "#c08cff", "#e6dcf0", "#6a2ec8", "#ff9a3c", "#b4321e", "#746a84", "#1e1430", "#c08cff", "#3cd250")),
+    ("greenred", "Green and red", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#b4231e", "#ff5a4a", "#8c1414", "#647a6a", "#12261a", "#ffc828", "#3cd250")),
+    ("teal", "Teal", ("#08181a", "#0e2a2e", "#3cdcd2", "#d8eef0", "#1c8c8c", "#ff9a3c", "#b4321e", "#5e7a7c", "#0e2226", "#ffc828", "#3cd250")),
+    ("purple", "Purple", ("#140c1e", "#241634", "#c08cff", "#e6dcf0", "#6a2ec8", "#ff9a3c", "#b4321e", "#746a84", "#1e1430", "#ffc828", "#3cd250")),
 )
 
 
