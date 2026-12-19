@@ -19440,6 +19440,19 @@ static const char *frame_open_word(void)
     return par;
 }
 
+/* Simon (2026-12-18: "we should not show the sub folders help text until we are within that folder. Outside it should
+ * show the parent folders help text"): the help of the open folder (frame_path), 0 at the top */
+static const char *frame_open_help(void)
+{
+    char par[FRAME_PATH_MAX];
+    unsigned e = 0, last = 0;
+    if (!frame_path[0]) return 0;
+    while (frame_path[e]) { if (frame_path[e] == '/') last = e + 1; e++; }
+    str_copy(par, sizeof par, frame_path, last ? last : 1);
+    par[last ? last - 1 : 0] = 0;
+    return flist_box_of(par, frame_path + last);
+}
+
 static const char *frame_small_line(const char *help)
 {
     static char cut[2][FRAME_HELP_HINT + 1];
@@ -19701,6 +19714,7 @@ static void challenge_menu_frame(pm_reg *r)
         if (msel_takeover)                                   /* Simon (2026-12-18): the picked item's help, smaller,
                                                               * on a line of its own above the button hint */
             shelp_show(leaving || listing || back_row ? 0
+                       : item < 0 && frame_path[0] ? frame_open_help()     /* a folder not yet opened: the open one's */
                        : flist_box_of(item >= 0 ? own_challenge[own[item]].folder : frame_path, name));
         if (msg > 0 && leaving) ;
         else if (msg > 0 && flist_up) ;

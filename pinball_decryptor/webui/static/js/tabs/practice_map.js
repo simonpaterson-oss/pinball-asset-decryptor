@@ -277,7 +277,11 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // under its name (pad_mode_runtime.c frame_first_in)
   const firstOf = (f) => { const k = kidsOf(f, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)); return k.length ? k[0].name : ""; };
   const smallLine = inside ? topShown : opens ? firstOf(cur) : second;
-  const helpLine = cur && !inList && cur.kind !== "back" ? (cur.phrases || []).join("\n") : "";
+  // Simon (2026-12-18: "we should not show the sub folders help text until we are within that folder. Outside it should
+  // show the parent folders help text"): a folder not yet opened shows the open folder's help (pad_mode_runtime.c
+  // frame_open_help); an entry, or a folder at the top, its own
+  const helpOf = !cur || inList || cur.kind === "back" ? null : opens && inside ? openF : cur;
+  const helpLine = helpOf ? (helpOf.phrases || []).join("\n") : "";
   const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
@@ -396,7 +400,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
             onClick=${() => { if (canName && !inside) setEditing("name"); }}>${bigLine}${canName && !inside ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
       <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
-      <div class="pm-s-help">${shot || inList ? "" : (cur && cur.phrases || []).join("  |  ")}</div>
+      <div class="pm-s-help">${shot || inList ? "" : helpLine.split("\n").join("  |  ")}</div>
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
@@ -525,6 +529,9 @@ const MAP = { rootW: 190, sW: 210, tW: 240, tileH: 30, row: 38, groupGap: 30, pa
 const COL_GAP = 75;
 const ROOT_COLOUR = "#f0f0f0";
 const LOZ_H = 22;                                     // a help / alternative text lozenge under a map box
+// Simon (2026-12-18: "the help text is slightly inside the lozenge"): a folder's box is drawn 40 px tall (svcmenu.css
+// .mm-node), more than the map's row for it, so its help box goes under its real bottom, clear of the picked outline
+const NODE_H = 40, LOZ_GAP = 4;
 const OFF_COLOUR = "#7a7f88";
 const FOLDER_CHROME = 200, TILE_CHROME = 170;     // a folder box: icon, count, ×, and its style chip
 const HOVER_IN_MS = 350, HOVER_OUT_MS = 250;
@@ -1149,7 +1156,7 @@ export function PracticeMap({ m }) {
         if (y === top) y += MAP.row;
         const at = top + (y - top - (MAP.row - MAP.tileH)) / 2 - MAP.pageH / 2;
         const under = lozOf(n).length * LOZ_H;           // room for the folder's own lozenges before the next box
-        if (under && y < at + MAP.pageH + under + 6) y = at + MAP.pageH + under + 6;
+        if (under && y < at + NODE_H + LOZ_GAP + under + 6) y = at + NODE_H + LOZ_GAP + under + 6;
         nodes.push({ node: n, y: at, parent, c, top, bottom: y });
         if (!parent) y += MAP.groupGap / 2;
       } else { tiles.push({ id: fullOf(n), node: n, y, parent, c: colour }); y += MAP.row + lozOf(n).length * LOZ_H; }
@@ -1418,8 +1425,8 @@ export function PracticeMap({ m }) {
   const lozPop = () => {
     if (!loz) return null;
     let x = null, left = 0, top = 0;
-    for (const q of nodes) if (keyOf(q.node) === loz.key) { x = q.node; left = colX[colOf(q.node)] + 14; top = q.y + MAP.pageH + 2; }
-    for (const t of tiles) if (keyOf(t.gen || t.node) === loz.key) { x = t.gen || t.node; left = tileX + 14; top = t.y + MAP.tileH + 2; }
+    for (const q of nodes) if (keyOf(q.node) === loz.key) { x = q.node; left = colX[colOf(q.node)] + 14; top = q.y + NODE_H + LOZ_GAP; }
+    for (const t of tiles) if (keyOf(t.gen || t.node) === loz.key) { x = t.gen || t.node; left = tileX + 14; top = t.y + MAP.tileH + LOZ_GAP; }
     if (!x) return null;
     top += (lozOf(x).indexOf(loz.what) + 1) * LOZ_H + 2;
     return html`<div class="pm-loz-pop" style=${{ left: Math.max(0, Math.min(left * fit, W * fit - 460)) + "px", top: top * fit + "px" }}
@@ -1578,8 +1585,8 @@ export function PracticeMap({ m }) {
               <button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); remove(n); }} title="Move it to Not used. It stays off the card until you put it back.">×</button>
             </div>`;
           })}
-          ${nodes.map((q) => lozEls(q.node, colX[colOf(q.node)] + 14, q.y + MAP.pageH + 2, colW[colOf(q.node)] - 14))}
-          ${tiles.map((t) => lozEls(t.gen || t.node, tileX + 14, t.y + MAP.tileH + 2, tW - 14))}
+          ${nodes.map((q) => lozEls(q.node, colX[colOf(q.node)] + 14, q.y + NODE_H + LOZ_GAP, colW[colOf(q.node)] - 14))}
+          ${tiles.map((t) => lozEls(t.gen || t.node, tileX + 14, t.y + MAP.tileH + LOZ_GAP, tW - 14))}
         </div>${lozPop()}</div></div>
         <div class="mm-side pm-dock">
           ${/* Simon (2026-12-15: "Lets reduce the panels (within reason) remove any text that can be"): one Add box, each
