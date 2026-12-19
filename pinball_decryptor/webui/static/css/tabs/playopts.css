@@ -382,3 +382,21 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-hint-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pm-hint-col { display: flex; flex-direction: column; gap: 6px; }
 .pm-hints .sm-input { width: 100%; box-sizing: border-box; text-transform: uppercase; }
+
+/* Simon (2026-12-18): the preview's lines moved by dragging - a box over each, a grid, guide lines, the tools on top */
+.pm-move-layer { position: absolute; inset: 0; z-index: 5; }
+.pm-move-grid { position: absolute; inset: 0; pointer-events: none; opacity: .35;
+  background-image: linear-gradient(rgba(255,255,255,.25) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.25) 1px, transparent 1px); }
+.pm-move-box { position: absolute; box-sizing: border-box; border: 1px dashed rgba(255, 200, 40, .9); background: rgba(255, 200, 40, .08); cursor: move; border-radius: 3px; touch-action: none; }
+.pm-move-box:hover, .pm-move-box.on { border-style: solid; background: rgba(255, 200, 40, .18); }
+.pm-move-box.moved { border-color: #4ad37a; }
+.pm-move-box.pm-move-pad { border-color: rgba(120, 190, 255, .95); background: rgba(120, 190, 255, .08); }
+.pm-move-back { position: absolute; right: -2px; top: -2px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: #4ad37a; color: #000; font-size: 12px; cursor: pointer; }
+.pm-move-guide { position: absolute; pointer-events: none; background: #ff4fd8; }
+.pm-move-guide.v { top: 0; bottom: 0; width: 1px; }
+.pm-move-guide.h { left: 0; right: 0; height: 1px; }
+.pm-move-bar { position: absolute; left: 0; right: 0; top: calc(100% + 6px); display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 6px 10px;
+  border-radius: 6px; background: rgba(10, 12, 16, .85); color: #ddd; font-size: 12px; }
+.pm-move-bar label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.pm-move-none { position: absolute; left: 12px; top: 12px; color: #fff; }
+.pm-screen:has(.pm-move-layer) { overflow: visible; margin-bottom: 48px; }   /* (room for the move tools under it) */

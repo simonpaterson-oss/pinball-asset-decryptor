@@ -673,7 +673,7 @@ def clean_options(raw):
            if isinstance(raw.get("style_order"), dict) else {},
            "shape_order": list(raw.get("shape_order")) if isinstance(raw.get("shape_order"), (list, tuple))
            and sorted(raw.get("shape_order")) == sorted(ORDER_SHAPES) else [],
-           "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}, "own_text": {}, "step_text": {}}
+           "colors": {}, "words": {}, "coop_names": {}, "coop_hints": {}, "own_text": {}, "step_text": {}, "pos": {}}
     # Simon (2026-12-15: "All timers wherever possible should be editable"): co-op's own start menu words - its entries'
     # name lines, TEAMS' team games and each style's step - the owner's name, phrases (each its own seconds) and help
     stt = raw.get("step_text") if isinstance(raw.get("step_text"), dict) else {}
@@ -720,6 +720,13 @@ def clean_options(raw):
         if w and w != pad:
             out["words"][k] = w
     out["rows"] = min(out["rows"], rows_fit(out["text"]))  # larger text: fewer rows fit
+    pos = raw.get("pos") if isinstance(raw.get("pos"), dict) else {}
+    for k in POS_KEYS:                                  # Simon (2026-12-18): PAD's own lines, where the owner put them
+        v = pos.get(k)
+        if isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v):
+            dx, dy = (max(-POS_MAX, min(POS_MAX, int(round(x)))) for x in v)
+            if dx or dy:
+                out["pos"][k] = [dx, dy]
     cols = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
     for k, default, _w in COLORS:
         v = str(cols.get(k, "")).lower()
@@ -825,7 +832,12 @@ def save_options(project, **changes):
 
 
 #: the options :func:`save_options` takes
-OPTION_KEYS = ("style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
+#: Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen"): PAD's own lines - a
+#: Step screen's help line and a List's panel - moved by (dx, dy) on the 1360 x 768 screen (card ``helppos`` /
+#: ``listpos``); the game's own lines move as scene parts (start_screen.move_part)
+POS_KEYS = ("help", "list")
+POS_MAX = 700
+OPTION_KEYS = ("pos", "style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
                "coop_names", "coop_hints", "step_text", "style_order", "shape_order")
 
 
@@ -865,7 +877,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ", "list_text ", "phrase ", "fword ", "swap_ms ", "coopgame ",
+                  "list_width ", "list_rows ", "list_text ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
                   "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
@@ -905,6 +917,9 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
+    for k in POS_KEYS:                                  # Simon (2026-12-18): PAD's own lines moved on the preview
+        if k in opts.get("pos", {}):
+            out.append("%spos %d %d" % (k, opts["pos"][k][0], opts["pos"][k][1]))
     for k in WORD_KEYS:                                 # Simon (2026-12-14): the owner's words for the menu
         if k in opts["words"]:
             out.append("word %s|%s" % (k, opts["words"][k]))

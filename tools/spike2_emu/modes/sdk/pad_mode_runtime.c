@@ -19051,6 +19051,10 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                        const char **helps);
 static void flist_hide(void);
 static void shelp_show(const char *text);          /* Simon (2026-12-18): a Step screen's help line, below */
+/* Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen"): PAD's own lines moved by
+ * the owner - modeselect.cfg `helppos <dx> <dy>` (the Step help line) and `listpos <dx> <dy>` (a List's panel), on the
+ * 1360 x 768 screen */
+static int shelp_dx, shelp_dy, flist_dx, flist_dy;
 static int shelp_up;                               /* ... drawn now */
 static int switch_held(unsigned id);               /* the co-op section below */
 static unsigned frame_act_id(void) { return coop_action ? coop_action : frame_msel_action; }
@@ -41252,6 +41256,18 @@ static void msel_arm(void)
                 msel_practice_off = 1;
             } else if (str_starts(p, "fcaption ")) {        /* ... a top folder's own big word */
                 fcaption_line(p + 9);
+            } else if (str_starts(p, "helppos ") || str_starts(p, "listpos ")) {   /* Simon (2026-12-18): moved */
+                int *to[2], k2, v, neg;
+                const char *q = p + 8;
+                to[0] = p[0] == 'h' ? &shelp_dx : &flist_dx;
+                to[1] = p[0] == 'h' ? &shelp_dy : &flist_dy;
+                for (k2 = 0; k2 < 2; k2++) {
+                    while (*q == ' ') q++;
+                    neg = *q == '-';
+                    if (neg) q++;
+                    for (v = 0; *q >= '0' && *q <= '9' && v < 10000; q++) v = v * 10 + (*q - '0');
+                    *to[k2] = neg ? -v : v;
+                }
             } else if (str_starts(p, "place ")) {           /* Simon (2026-12-18): a mode's own challenge, placed */
                 msel_place(p + 6);
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
@@ -41947,7 +41963,7 @@ static const char *flist_help(int kind)
  * left and right) ... enable the modder to be able to choose colours ... fit 10 items in the list": the panel spans
  * the glass with 60 px each side, its height from its rows (centred), and its colours are modeselect.cfg `color` lines */
 #define FLIST_W flist_w                                  /* the panel, on the 1360 x 768 stage: as tall as its rows */
-#define FLIST_X ((1360.0f - flist_w) / 2.0f)
+#define FLIST_X ((1360.0f - flist_w) / 2.0f + (float)flist_dx)
 #define FLIST_ROW_H (44.0f * flist_t)                    /* Simon (2026-12-14): all of it times the text size */
 #define FLIST_HEAD_H (60.0f * flist_t)
 #define FLIST_FOOT_H (50.0f * flist_t)
@@ -42160,7 +42176,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     {
         float ph = FLIST_HEAD_H + (28.0f * flist_t) + FLIST_ROW_H * (float)rows + (26.0f * flist_t) + (any_help ? FLIST_HELP_H + (8.0f * flist_t) : 0.0f)
                    + FLIST_FOOT_H;                         /* its height, its top (centred), its first row */
-        float py = 384.0f - ph / 2.0f, ptop = py + FLIST_HEAD_H + (28.0f * flist_t), cw = 0.0f;
+        float py = 384.0f - ph / 2.0f + (float)flist_dy, ptop = py + FLIST_HEAD_H + (28.0f * flist_t), cw = 0.0f;
     if (pm_gfx_begin()) {
         pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
         flist_rbox(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f, 10.0f * flist_t, 3);   /* the panel */
@@ -42328,7 +42344,7 @@ static void shelp_show(const char *text)
     const struct pm_mode *was = current;
     char h1[84], h2[84];
     unsigned e;
-    float sz = 30.0f, w1, w2, gapd, x0, y = 476.0f, room = 1160.0f;
+    float sz = 30.0f, w1, w2, gapd, x0, y = 476.0f + (float)shelp_dy, room = 1160.0f;
     if (!text || !text[0] || flist_up) {
         if (shelp_up && !flist_up) {
             current = &drawn_owner;
@@ -42353,7 +42369,7 @@ static void shelp_show(const char *text)
         float k = room / (w1 + gapd + w2);
         sz *= k; w1 *= k; w2 *= k; gapd *= k;
     }
-    x0 = 680.0f - (w1 + gapd + w2) / 2.0f;
+    x0 = 680.0f + (float)shelp_dx - (w1 + gapd + w2) / 2.0f;
     current = &drawn_owner;
     if (pm_gfx_begin()) {
         pm_gfx_text(prc_gfx_fnt, h1, x0 + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);   /* a shadow */

@@ -347,10 +347,45 @@ class AttractMenuTab(TabService):
         if not project or not isinstance(words, dict):
             return None
         from ...plugins.stern import start_screen as SS
+        from ...plugins.stern import practice_menu as PM
+        at = PM.options(project).get("pos", {}).get("help") or (0, 0)
         return SS.picture(project, entry=str(words.get("entry") or ""), sub=str(words.get("sub") or ""),
                           hint=str(words.get("hint") or ""), count=str(words.get("count") or ""),
                           dim=bool(words.get("dim")), title=str(words.get("title") or ""),
-                          help_text=str(words.get("help") or ""))
+                          help_text=str(words.get("help") or ""), help_at=tuple(at))
+
+    # ---- Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen and have that
+    # reflected in the actual game"): where each line of the start menu is, and moving one
+    @rpc
+    def screen_parts(self):
+        """The game's own lines (start_screen.parts) and PAD's own (the help line, the List panel) with their offsets."""
+        project = self._project()
+        if not project:
+            return None
+        from ...plugins.stern import start_screen as SS
+        from ...plugins.stern import practice_menu as PM
+        got = SS.parts(project)
+        if got is None:
+            return None
+        got["pad"] = PM.options(project).get("pos", {})
+        return got
+
+    @rpc
+    def move_part(self, node, dx, dy):
+        """A game line *node* (a number), or PAD's "help" / "list", moved to (dx, dy) from where it starts."""
+        project = self._project()
+        if not project:
+            return False
+        dx, dy = float(dx), float(dy)
+        if node in ("help", "list"):
+            from ...plugins.stern import practice_menu as PM
+            pos = dict(PM.options(project).get("pos", {}))
+            pos[node] = [round(dx), round(dy)]
+            po = self._po()
+            return self._after(bool(po is not None and po.set_practice_options({"pos": pos})))
+        from ...plugins.stern import start_screen as SS
+        ok = SS.move_part(project, int(node), dx, dy)
+        return self._after(ok)
 
     # ---- Simon (2026-12-14: "we MUST be as consistent as possible across as many areas as possible"): the Service menu
     # tab's Save layout / Load layout / Clear, for this menu

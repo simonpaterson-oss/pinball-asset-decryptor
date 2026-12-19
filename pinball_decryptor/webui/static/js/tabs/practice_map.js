@@ -282,7 +282,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   // frame_open_help); an entry, or a folder at the top, its own
   const helpOf = !cur || inList || cur.kind === "back" ? null : opens && inside ? openF : cur;
   const helpLine = helpOf ? (helpOf.phrases || []).join("\n") : "";
-  const shot = useShot(inList ? { dim: true, count, title } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine });
+  const [moving, setMoving] = useState(false);          // Simon (2026-12-18): the preview's lines moved by dragging
+  const [moveRev, setMoveRev] = useState(0);             // (the picture drawn again after a move)
+  const shot = useShot(inList ? { dim: true, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
     for (const p of phr) call("attractmenu.screen_picture", inside ? { entry: bigLine, sub: p, hint, count, title }
@@ -354,7 +356,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const countOf = (n) => (opensAt(n) ? kidsOf(n, m).filter((x) => !x.kind || x.kind === "time" || x.kind === "mode" || listed(x, m)).length : 0);
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
-    listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100}`}>
+    const lp = ((m.options || {}).pos || {}).list || [0, 0];   // (Simon, 2026-12-18: where the owner moved the panel)
+    listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100};transform:translate(${lp[0] * 100 / 1360}cqw,${lp[1] * 56.25 / 768}cqw)`}>
       <div class="pm-l-head"><span class="pm-l-path" title="The open folders. The first screen reads START MENU.">${heads.length ? heads.join(" / ") : "START MENU"}</span>
         ${/* Simon (2026-12-18: "a help border to the right of the title and fit the text in there"): the open folder's
            help lines, drawn even when empty for now */""}
@@ -394,7 +397,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   return html`<div class="pm-screen-wrap">
     <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here to use the keyboard. Left and Right: the flipper buttons. Up: Action. Enter: Start. Down: hold the flippers.">
       ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
-      ${zoneEls}
+      ${moving ? html`<${MoveLayer} inList=${inList} helpOn=${!!helpLine} width=${scr.width || 75} onMoved=${() => setMoveRev((r) => r + 1)} />` : zoneEls}
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
       ${shot || inList ? html`<div class="pm-s-group"></div>` : editing === "name" ? html`<div class="pm-s-group pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
@@ -415,6 +418,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       title=${nav.folders.length ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
+    <div class="pm-pad"><${Button} size="sm" kind=${moving ? "primary" : "ghost"} onClick=${() => setMoving((v) => !v)}
+      title="Drag the lines on the screen above to move them. The machine shows them where you put them.">${moving ? "Done moving lines" : "Move lines"}<//></div>
     <div class="pm-said small">${said || " "}</div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
@@ -573,6 +578,114 @@ function HintWords({ m, words, onSave }) {
     <div class="pm-hint-cols">
       <div class="pm-hint-col"><span class="small muted">Step screens: the line at the bottom</span>${HINT_ROWS.step.map(([k, l]) => box(k, l))}</div>
       <div class="pm-hint-col"><span class="small muted">Lists: the line along the bottom</span>${HINT_ROWS.list.map(([k, l]) => box(k, l))}</div>
+    </div>
+  </div>`;
+}
+
+// Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen and have that reflected in
+// the actual game"; "Snap to grid control, Align to object control"): every line of the start menu, dragged on the
+// preview. The game's own lines are parts of its scene (start_screen.move_part, written by the Write as the Scenes tab's
+// moves are); PAD's own - the help line and a List's panel - keep their offsets in the menu's options (card helppos /
+// listpos). On the 1360 x 768 screen; snapped to a grid and to the other lines' edges and middles while dragging
+const STAGE_W = 1360, STAGE_H = 768, ALIGN_PX = 8;
+function MoveLayer({ inList, helpOn, width, onMoved }) {
+  const [parts, setParts] = useState(null);
+  const [grid, setGrid] = useState(true);
+  const [gridPx, setGridPx] = useState(10);
+  const [align, setAlign] = useState(true);
+  const [drag, setDrag] = useState(null);                 // {key, base: [x0,y0,x1,y1], off0: [dx,dy], dx, dy, guides}
+  const [undo, setUndo] = useState([]);
+  const layer = useRef(null);
+  const load = () => call("attractmenu.screen_parts").then((p) => setParts(p || null), () => setParts(null));
+  useEffect(() => { load(); }, []);
+  if (!parts) return html`<div class="pm-move-layer"><div class="pm-move-none small">Reading the screen's lines…</div></div>`;
+  const pad = parts.pad || {};
+  const boxes = [];
+  for (const p of parts.parts || []) {
+    const [x0, y0, x1, y1] = p.rect;
+    boxes.push({ key: String(p.node), node: p.node, name: p.name, rect: [x0 - p.dx, y0 - p.dy, x1 - p.dx, y1 - p.dy], off: [p.dx, p.dy] });
+  }
+  if (helpOn && !inList) {
+    const o = pad.help || [0, 0];
+    boxes.push({ key: "help", node: "help", name: "Help line (drawn by PAD)", rect: [380, 474, 980, 508], off: o, pad: true });
+  }
+  if (inList) {
+    const o = pad.list || [0, 0], w = STAGE_W * width / 100;
+    boxes.push({ key: "list", node: "list", name: "List panel (drawn by PAD)", rect: [(STAGE_W - w) / 2, 110, (STAGE_W + w) / 2, 658], off: o, pad: true });
+  }
+  const at = (b, dx, dy) => [b.rect[0] + dx, b.rect[1] + dy, b.rect[2] + dx, b.rect[3] + dy];
+  // the drag's offset snapped: to the other lines' edges and middles first, else to the grid
+  const snap = (b, dx, dy) => {
+    let [x0, y0, x1, y1] = at(b, dx, dy);
+    const guides = [];
+    let sx = null, sy = null;
+    if (align) {
+      const mine = { x: [x0, (x0 + x1) / 2, x1], y: [y0, (y0 + y1) / 2, y1] };
+      let bx = ALIGN_PX + 1, by = ALIGN_PX + 1;
+      for (const o of boxes) {
+        if (o.key === b.key) continue;
+        const r = at(o, o.off[0], o.off[1]);
+        const theirs = { x: [r[0], (r[0] + r[2]) / 2, r[2]], y: [r[1], (r[1] + r[3]) / 2, r[3]] };
+        for (const a of mine.x) for (const t of theirs.x) if (Math.abs(a - t) < bx) { bx = Math.abs(a - t); sx = { d: t - a, at: t }; }
+        for (const a of mine.y) for (const t of theirs.y) if (Math.abs(a - t) < by) { by = Math.abs(a - t); sy = { d: t - a, at: t }; }
+      }
+      if (Math.abs((x0 + x1) / 2 - STAGE_W / 2) < bx) sx = { d: STAGE_W / 2 - (x0 + x1) / 2, at: STAGE_W / 2 };   // the screen's middle
+      if (sx) { dx += sx.d; guides.push({ v: true, at: sx.at }); }
+      if (sy) { dy += sy.d; guides.push({ v: false, at: sy.at }); }
+    }
+    if (grid && !sx) dx = Math.round((b.rect[0] + dx) / gridPx) * gridPx - b.rect[0];
+    if (grid && !sy) dy = Math.round((b.rect[1] + dy) / gridPx) * gridPx - b.rect[1];
+    return { dx: Math.round(dx), dy: Math.round(dy), guides };
+  };
+  const save = (b, dx, dy, push = true) => {
+    if (push) setUndo((u) => [...u.slice(-49), { node: b.node, off: b.off }]);
+    return call("attractmenu.move_part", b.node, dx, dy).then(() => { load(); onMoved(); });
+  };
+  const down = (e, b) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = layer.current;
+    const k = STAGE_W / el.getBoundingClientRect().width;
+    const sx0 = e.clientX, sy0 = e.clientY;
+    let last = { dx: b.off[0], dy: b.off[1], guides: [] };
+    const mv = (ev) => {
+      last = snap(b, b.off[0] + (ev.clientX - sx0) * k, b.off[1] + (ev.clientY - sy0) * k);
+      setDrag({ key: b.key, ...last });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up);
+      setDrag(null);
+      if (last.dx !== b.off[0] || last.dy !== b.off[1]) save(b, last.dx, last.dy);
+    };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+  };
+  const pct = (v, of) => (100 * v / of) + "%";
+  const back = () => { const u = undo[undo.length - 1]; if (!u) return; setUndo(undo.slice(0, -1)); call("attractmenu.move_part", u.node, u.off[0], u.off[1]).then(() => { load(); onMoved(); }); };
+  const allBack = () => { const moved = boxes.filter((b) => b.off[0] || b.off[1]); setUndo((u) => [...u, ...moved.map((b) => ({ node: b.node, off: b.off }))]);
+    Promise.all(moved.map((b) => call("attractmenu.move_part", b.node, 0, 0))).then(() => { load(); onMoved(); }); };
+  return html`<div class="pm-move-layer" ref=${layer}>
+    ${grid ? html`<div class="pm-move-grid" style=${{ backgroundSize: `${pct(gridPx, STAGE_W)} ${pct(gridPx, STAGE_H)}` }}></div>` : null}
+    ${boxes.map((b) => {
+      const d = drag && drag.key === b.key ? drag : null;
+      const r = at(b, d ? d.dx : b.off[0], d ? d.dy : b.off[1]);
+      const moved = b.off[0] || b.off[1];
+      return html`<div key=${b.key} class=${cx("pm-move-box", b.pad && "pm-move-pad", d && "on", moved && "moved")}
+          style=${{ left: pct(r[0], STAGE_W), top: pct(r[1], STAGE_H), width: pct(r[2] - r[0], STAGE_W), height: pct(r[3] - r[1], STAGE_H) }}
+          title=${`${b.name}. Drag it to move it.${moved ? ` Moved ${b.off[0]}, ${b.off[1]}.` : ""}`}
+          onPointerDown=${(e) => down(e, b)}>
+        ${moved ? html`<button type="button" class="pm-move-back" title=${`Put ${b.name} back where the game has it.`}
+          onClick=${(e) => { e.stopPropagation(); save(b, 0, 0); }}>↺</button>` : null}
+      </div>`;
+    })}
+    ${(drag ? drag.guides : []).map((g, k) => html`<div key=${"g" + k} class=${cx("pm-move-guide", g.v ? "v" : "h")}
+      style=${g.v ? { left: pct(g.at, STAGE_W) } : { top: pct(g.at, STAGE_H) }}></div>`)}
+    <div class="pm-move-bar" onPointerDown=${(e) => e.stopPropagation()}>
+      <label title="Lines jump to a grid while you drag them."><input type="checkbox" checked=${grid} onChange=${(e) => setGrid(e.currentTarget.checked)} /> Snap to grid</label>
+      <select class="pm-sel" value=${String(gridPx)} disabled=${!grid} title="The grid's size on the machine's screen."
+        onChange=${(e) => setGridPx(Number(e.currentTarget.value))}>${[5, 10, 20, 40].map((g) => html`<option value=${String(g)}>${g} px</option>`)}</select>
+      <label title="Lines line up with the other lines' edges and middles, and the screen's middle, while you drag them."><input type="checkbox" checked=${align} onChange=${(e) => setAlign(e.currentTarget.checked)} /> Align to other lines</label>
+      <${Button} size="sm" disabled=${!undo.length} onClick=${back} title="Takes back the last move.">Undo<//>
+      <${Button} size="sm" disabled=${!boxes.some((b) => b.off[0] || b.off[1])} onClick=${allBack} title="Puts every line back where the game has it.">Put all back<//>
     </div>
   </div>`;
 }

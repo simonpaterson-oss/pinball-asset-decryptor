@@ -361,3 +361,23 @@ def test_inside_a_folder_the_step_screen_keeps_the_folders_name_above():
     pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
     assert "const bigLine = inside ? openF.name : topShown;" in pm
+
+
+def test_the_screens_lines_move_and_their_offsets_go_on_the_card(tmp_path, monkeypatch):
+    """Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen and have that
+    reflected in the actual game"): PAD's own lines keep offsets in the options (card helppos / listpos); the game's
+    are scene parts moved as the Scenes tab moves them; the runtime reads the offsets."""
+    o = PMn.clean_options({"pos": {"help": [12.6, -40], "list": [0, 0], "nope": [1, 1], "big": [9999, 0]}})
+    assert o["pos"] == {"help": [13, -40]}
+    out = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o)
+    assert "helppos 13 -40" in out.splitlines() and "listpos" not in out
+    assert PMn.arrange(out, PMn.clean(PMn.EXAMPLE), opts=o).count("helppos") == 1
+    src = _rt()
+    assert "static int shelp_dx, shelp_dy, flist_dx, flist_dy;" in src
+    assert '#define FLIST_X ((1360.0f - flist_w) / 2.0f + (float)flist_dx)' in src
+    assert 'str_starts(p, "helppos ") || str_starts(p, "listpos ")' in src
+    from pinball_decryptor.plugins.stern import start_screen as SS
+    assert callable(SS.parts) and callable(SS.move_part)
+    pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert "function MoveLayer(" in pm and "Snap to grid" in pm and "Align to other lines" in pm

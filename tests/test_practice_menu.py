@@ -443,7 +443,7 @@ def test_the_runtime_reads_the_own_entries_lines():
 def test_the_page_may_save_the_own_entries_text():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "pinball_decryptor/webui/tabs/playopts.py").read_text(encoding="utf-8")
-    assert '"chal_hide", "style_order", "shape_order", "ours_pos")' in src   # set_practice_options lets them through
+    assert '"chal_hide", "style_order", "shape_order", "ours_pos", "pos")' in src   # set_practice_options lets them through
 
 
 def test_co_ops_own_words_change_only_when_the_owner_changes_them():
