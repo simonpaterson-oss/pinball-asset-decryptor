@@ -544,7 +544,7 @@ export function StyleBar({ m }) {
         <span>Tell players how to go back</span></label>
       ${/* Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off") */""}
       <label class="pm-gbox pm-gtick" title=${opts.hold === "none" ? "There is no hold to go back."
-          : "A bar fills while the player holds to go back, then shows full for 2 seconds once it has gone back. Its colors are in List colors."}>
+          : "A bar fills while the player holds to go back, then flashes green for half a second once it has gone back. Its colors are in List colors."}>
         <input type="checkbox" checked=${opts.holdbar !== false} disabled=${opts.hold === "none"}
           onChange=${(e) => set("holdbar", e.currentTarget.checked)} />
         <span>Show a bar while holding</span></label>

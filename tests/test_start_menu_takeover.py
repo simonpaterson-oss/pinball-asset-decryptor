@@ -424,7 +424,7 @@ def test_the_hold_bar_is_on_by_default_moves_and_has_its_own_colours():
     assert all(len(cols) == len(PMn.COLORS) for _k, _n, cols in PMn.SCHEMES)
     src = _rt()
     for bit in ('str_eq(p, "holdbar off")', 'str_starts(p, "barpos ")', '"bar", "bardone", "bartrack" };',
-                "#define FBACK_FLASH_MS 2000ul", "flist_col[FC_BARDONE]"):
+                "#define FBACK_FLASH_MS 500ul", "flist_col[FC_BARDONE]"):
         assert bit in src
     assert 'pw_word(PW_BACK, "BACK"), 680.0f' not in src                    # (no BACK word flashed any more)
 
