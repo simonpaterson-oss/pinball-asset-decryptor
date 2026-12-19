@@ -18600,6 +18600,9 @@ static int fmenu_secs = -1, fremind = 1;
 /* Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off. Also make it visible and
  * moveable in the preview window"): `holdbar off` no bar; `barpos <dx> <dy>` the Step screens' bar moved */
 static int fholdbar = 1, fbar_dx, fbar_dy;
+/* Simon (2026-12-19: "change the hold bar progress back from nothing to any colour and transparency level"):
+ * `bar_track <percent>` how solid the bar's background is (0: none) - its colour is `color bartrack` */
+static int fbar_track = 100;
 /* Simon (2026-12-19: "the progress bar doesn't appear in attract mode"): when both flippers went down together in
  * attract (the game opens its start menu once they have been held FATT_MS), and whether that bar is drawn */
 static unsigned long fatt_ms;
@@ -41297,6 +41300,11 @@ static void msel_arm(void)
                 fremind = 0;
             } else if (str_eq(p, "holdbar off")) {
                 fholdbar = 0;
+            } else if (str_starts(p, "bar_track ")) {        /* Simon (2026-12-19): the hold bar's background */
+                long v;
+                p += 10;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 0 && v <= 100) fbar_track = (int)v;
             } else if (str_starts(p, "color ")) {             /* Simon (2026-12-14): the List's colours */
                 flist_color_line(p + 6);
             } else if (str_starts(p, "fstyle ")) {           /* Simon (2026-12-14): a folder's own style */
@@ -42072,11 +42080,11 @@ static const char *flist_help(int kind)
 /* the colours (modeselect.cfg `color <name> RRGGBB`, practice_menu.COLORS: the same names and defaults) */
 /* Simon (2026-12-19: "allow the user to change colours"): the hold's bar filling, and full once it went back */
 enum { FC_PANEL, FC_STRIP, FC_ACCENT, FC_TEXT, FC_PICK, FC_BACK, FC_BACKPICK, FC_HOLD, FC_HELPBOX, FC_BAR, FC_BARDONE,
-       FC_N };
+       FC_BARTRACK, FC_N };
 static const char *const flist_color_names[FC_N] = { "panel", "strip", "accent", "text", "pick", "back", "backpick",
-                                                       "hold", "helpbox", "bar", "bardone" };
+                                                       "hold", "helpbox", "bar", "bardone", "bartrack" };
 static unsigned flist_col[FC_N] = { 0x10141eu, 0x1c2233u, 0xffc828u, 0xd8dce8u, 0x1c46c8u, 0xff9a3cu, 0xb4321eu,
-                                    0x6c7284u, 0x182030u, 0xffc828u, 0x3cd250u };
+                                    0x6c7284u, 0x182030u, 0xffc828u, 0x3cd250u, 0x444a5bu };
 static int flist_icon[6];                                /* folder, play, hold, back, up, down (0: none) */
 
 /* a `color` line's word after `color `: "<name> RRGGBB" (tests lift it verbatim) */
@@ -42264,7 +42272,7 @@ static void flist_help_box(const char *text, float x, float y, float room)
 static void fhold_bar(float x, float y, float w, float h, int k, int done)
 {
     if (!fholdbar) return;
-    pm_gfx_box(x, y, w, h, flist_shade(flist_col[FC_STRIP], 40), 1.0f, 0);
+    if (fbar_track > 0) pm_gfx_box(x, y, w, h, flist_col[FC_BARTRACK], (float)fbar_track / 100.0f, 0);
     if (done) pm_gfx_box(x, y, w, h, flist_col[FC_BARDONE], 1.0f, 0);
     else if (k) pm_gfx_box(x, y, w * (float)k / 20.0f, h, flist_col[FC_BAR], 1.0f, 0);
 }
@@ -42502,6 +42510,8 @@ static void flist_stale(void)
     if (fone_ms && pm_ms() - (fone_ms & ~1ul) >= fhold_need) {   /* Simon (2026-12-14): one flipper held */
         fone_ms = 0;
         fact_held = 0;                                        /* (Action's hold: no press when it is let go) */
+        if (flist_snap_ms && fhold_side == FHOLD_ACTION) flist_snap_ms = 0;   /* (2026-12-19, emulator: a flipper's old
+                                                              * step is not the hold's to undo - it took the menu to its top) */
         if (flist_snap_ms) {                                  /* the step its press made, undone */
             str_copy(frame_path, sizeof frame_path, flist_snap_path, sizeof flist_snap_path);
             frame_sub = flist_snap_sub;

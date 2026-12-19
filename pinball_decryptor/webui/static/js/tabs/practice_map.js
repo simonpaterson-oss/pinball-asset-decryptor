@@ -36,6 +36,21 @@ const linksOf = (n, m) => {
   for (const t of tagsOf(n, m)) for (const [k, name] of rows[t] || []) if (!seen[k]) { seen[k] = 1; out.push([k, name]); }
   return out;
 };
+// Simon (2026-12-19: "With unused items in the dock make it so that if they are clicked it will shortcut to the place
+// that makes them work"): a Not used item's click shows the service menu settings that switch it on, as its SvcLink
+// - co-op's games to the Co-op & Teams page while co-op is off, Flipper Techniques to its page, else the service menu
+// settings that change it
+const placeOf = (n, m) => {
+  const scr = (m && m.screen) || {}, tags = tagsOf(n, m);
+  const has = (k) => (function walk(x, d) { return x && (x.kind === k || (d < 8 && (x.items || []).some((y) => walk(y, d + 1)))); })(n, 0);
+  if (tags.includes("coop") && !scr.coop_on) return { go: { tab: "playopts", sub: "coop", sel: ".card", ms: 3000 }, words: "Co-op & Teams in Play options (co-op is off)" };
+  if (has("flipper")) return { go: { tab: "playopts", sub: "flipper", sel: ".card", ms: 3000 }, words: "Flipper Techniques in Play options" };
+  const links = linksOf(n, m);
+  return links.length ? { go: { tab: "svcmenu", sel: links.map((l) => ".sm-key-" + l[0]).join(", "), ms: 5000 },
+    words: links.map((l) => l[1]).join(", ") + " on the Service menu tab" } : null;
+};
+const showPlace = (n, m) => { const p = placeOf(n, m); if (p) goTo(p.go); };
+const placeTip = (n, m) => { const p = placeOf(n, m); return p ? `\nClick to go to what switches it on: ${p.words}.` : ""; };
 function SvcLink({ links }) {
   if (!links || !links.length) return null;
   const names = links.map((l) => l[1]);
@@ -293,6 +308,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const vars0 = Object.keys(scrCols).map((k) => `--c-${k}:${scrCols[k]}`).join(";");
   const barW = 1360 * ((m.screen || {}).width || 75) / 100 - 120 * (((m.screen || {}).text || 100) / 100);   // as flist_w - 120 t
   const barAt = ((lopt.pos || {}).bar) || [0, 0];
+  const trackPct = lopt.track == null ? 100 : lopt.track;   // (2026-12-19: the bar's background, how solid)
   const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false, barW });
   const dimPct = lopt.dim == null ? 60 : lopt.dim, seePct = lopt.see == null ? 100 : lopt.see;   // as solid, a timer
   const shot = useShot(inList ? { dim: true, dim_pct: dimPct, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
@@ -415,7 +431,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
           onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
         : html`<div class="pm-l-help sm-editable" title=${`The help for this kind of row${fHere ? ", in this folder and the folders inside it" : ""}. Click to change it. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.`}
             onClick=${() => setZoneEdit("lhelp")}>${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
-      ${lopt.holdbar === false ? null : html`<div class="pm-l-holdbar" title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Switch it off in Buttons."><i></i></div>`}
+      ${lopt.holdbar === false ? null : html`<div class="pm-l-holdbar" style=${`--track:${trackPct}%`} title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Switch it off in Buttons."><i></i></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
@@ -429,7 +445,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
       <div class="pm-s-help">${shot || inList ? "" : helpLine.split("\n").join("  |  ")}</div>
       ${/* Simon (2026-12-19: "make it visible and moveable in the preview window"): the hold's bar, part filled */""}
-      ${inList || lopt.holdbar === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
+      ${inList || lopt.holdbar === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};--track:${trackPct}%;left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
         title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Move it with ENABLE MOVEABLE ASSETS."><i></i></div>`}
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
@@ -585,7 +601,7 @@ export function StyleBar({ m }) {
       <div class="pm-gcols">${(m.colors || []).map(([k, d, words]) => {
         // Simon (2026-12-19: "BOTh need to be adjustable"): the hold bar shows on Step screens too, so its two colors
         // are never grayed for want of a List - only when the bar is switched off
-        const isBar = k === "bar" || k === "bardone";
+        const isBar = k === "bar" || k === "bardone" || k === "bartrack";
         const dis = isBar ? opts.holdbar === false || opts.hold === "none" : off;
         const tip = isBar ? (dis ? "The hold bar is switched off in Buttons." : `${words}. Used on step screens and lists.`) : words;
         return html`<label key=${k} class=${cx("pm-gcol", isBar && "pm-gcol-on")} title=${tip}>
@@ -594,6 +610,11 @@ export function StyleBar({ m }) {
       })}
         <${Button} size="sm" disabled=${off || !Object.keys(cols).length} onClick=${() => set("colors", {})}
           title="Use PAD's own colors again.">Reset colors<//></div>
+      ${/* Simon (2026-12-19: "change the hold bar progress back from nothing to any colour and transparency level") */""}
+      <${LookSlider} label="Hold bar background" value=${opts.track == null ? 100 : opts.track} min=${0} max=${100}
+        off=${opts.holdbar === false || opts.hold === "none"}
+        tip=${opts.holdbar === false ? "The hold bar is switched off in Buttons." : "How solid the hold bar's background is. 0% shows none."}
+        onSet=${(v) => set("track", v)} />
     </div>
   </div>`;
 }
@@ -1830,10 +1851,11 @@ export function PracticeMap({ m }) {
           <div class=${cx("mm-pool mm-off", ring("unused"))} ...${target("unused")}
               title="Drop anything here to leave it off the card. Drag it back onto the map to use it again.">
             <div class="mm-pool-hd"><b>Not used</b> <span class="small muted">${unused.length + offGen.length}</span></div>
-            ${unused.map((u, k) => html`<div key=${"u" + k} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${u.kind === "folder" ? "A folder, with what is in it. Drag it onto the map to use it again."
+            ${unused.map((u, k) => html`<div key=${"u" + k} class=${cx("mm-tile in-off", placeOf(u, m) && "pm-off-link")} draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${(u.kind === "folder" ? "A folder, with what is in it. Drag it onto the map to use it again."
                   : FILLED[u.kind] ? "A folder PAD fills. Drag it onto the map to use it again."
-                  : "An entry. Drag it onto the map to use it again."}
+                  : "An entry. Drag it onto the map to use it again.") + placeTip(u, m)}
+                onClick=${() => showPlace(u, m)}
                 ...${grab({ kind: "unused", node: u })}>
               ${boxIcon(u)}
               <span class="mm-name">${u.name}</span>
@@ -1841,8 +1863,9 @@ export function PracticeMap({ m }) {
               ${FILLED[u.kind] ? null : html`<button type="button" class="mm-x" onClick=${(e) => { e.stopPropagation(); forget(u); }}
                 title="Delete it, and all it holds. Undo puts it back.">×</button>`}
             </div>`)}
-            ${offGen.map((g) => html`<div key=${"g" + g.of.name + g.orig} class="mm-tile in-off" draggable=${true} style=${{ "--pc": OFF_COLOUR }}
-                title=${"Left out of the folder PAD fills. Drag it onto the map to put it back."}
+            ${offGen.map((g) => html`<div key=${"g" + g.of.name + g.orig} class=${cx("mm-tile in-off", placeOf(g.of, m) && "pm-off-link")} draggable=${true} style=${{ "--pc": OFF_COLOUR }}
+                title=${"Left out of the folder PAD fills. Drag it onto the map to put it back." + placeTip(g.of, m)}
+                onClick=${() => showPlace(g.of, m)}
                 ...${grab({ kind: "genoff", of: g.of, orig: g.orig })}>
               ${boxIcon(g)}<span class="mm-name">${g.name}</span>
             </div>`)}

@@ -423,7 +423,7 @@ def test_the_hold_bar_is_on_by_default_moves_and_has_its_own_colours():
         assert ln in lines
     assert all(len(cols) == len(PMn.COLORS) for _k, _n, cols in PMn.SCHEMES)
     src = _rt()
-    for bit in ('str_eq(p, "holdbar off")', 'str_starts(p, "barpos ")', '"bar", "bardone" };',
+    for bit in ('str_eq(p, "holdbar off")', 'str_starts(p, "barpos ")', '"bar", "bardone", "bartrack" };',
                 "#define FBACK_FLASH_MS 2000ul", "flist_col[FC_BARDONE]"):
         assert bit in src
     assert 'pw_word(PW_BACK, "BACK"), 680.0f' not in src                    # (no BACK word flashed any more)
@@ -441,3 +441,16 @@ def test_action_held_goes_back():
     for bit in ("#define FHOLD_ACTION 4", 'str_eq(p + 10, "action") ? FHOLD_ACTION', '"   HOLD ACTION: BACK"',
                 '"HOLD ACTION TO GO BACK"', "took = challenge_frame_edge(id, 1);"):
         assert bit in src
+
+
+def test_the_hold_bars_background_has_a_colour_and_how_solid():
+    """Simon (2026-12-19: "change the hold bar progress back from nothing to any colour and transparency level"):
+    `color bartrack` and `bar_track <percent>` (0: none)."""
+    o = PMn.clean_options({})
+    assert o["track"] == 100
+    o = PMn.clean_options({"track": 0, "colors": {"bartrack": "#ff0000"}})
+    lines = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o).splitlines()
+    assert "bar_track 0" in lines and "color bartrack ff0000" in lines
+    assert all(len(cols) == len(PMn.COLORS) for _k, _n, cols in PMn.SCHEMES)
+    src = _rt()
+    assert 'str_starts(p, "bar_track ")' in src and "flist_col[FC_BARTRACK], (float)fbar_track / 100.0f" in src
