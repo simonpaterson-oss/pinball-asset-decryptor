@@ -18567,6 +18567,7 @@ static const char *frame_hint_was;          /* Simon (2026-12-15): the words it 
 static const char *frame_help_now;
 #define FRAME_HELP_HINT 42
 static const char *challenge_frame_hint_text(int kind);   /* below */
+static const char *frame_remind_now(void);                 /* Simon (2026-12-19), below */
 /* Simon (2026-12-13): "a list mode where it can scroll vertically" - the Practice menu page's Menu style List
  * (modeselect.cfg `style list`): an open PRACTICE folder is drawn as a list of 5 rows over the dimmed start menu, with
  * PAD's own lettering (the practice menu's font set, `gfx`); the game's caption, name and hint lines blank under it.
@@ -18586,7 +18587,16 @@ static int flist_rows = FLIST_ROWS;
 /* Simon (2026-12-14): `list_text <percent>` (80-130): the List's lettering, rows and strips that much larger; the rows
  * shown are cut to what fits the glass's height (flist_rows_fit) */
 static float flist_t = 1.0f;
+/* Simon (2026-12-19: "The list menu is fab but it dims the background too much so we can't see the timers anymore"):
+ * `list_dim <percent>` how dark the start menu goes behind the List (0-100), `list_see <percent>` how solid its panel
+ * is (30-100), `list_timer off` no countdown in its heading */
+static int flist_dim = 60, flist_see = 100, flist_timer = 1;
 #endif
+/* Simon (2026-12-19: "there is no visual sign the player has done this"; "We don't tell people ... that they can back
+ * out"): when the last hold went back (its BACK flash), the start menu's seconds left as this tick read them, and
+ * `remind off` no turns on the hint line inside a folder */
+static unsigned long fback_ms;
+static int fmenu_secs = -1, fremind = 1;
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
 static int flist_on, flist_up, flist_back, flist_root;
@@ -19489,6 +19499,7 @@ static void challenge_menu_frame(pm_reg *r)
     /* Simon (2026-12-17): where the menu keeps its countdown's seconds (the input object on its stack, its word at +164
      * on Godzilla LE 1.16: start_menu_count's object) - BACK at the top of a menu PAD draws runs it out (-1: none) */
     long secs_at = pm_port_value("start_menu_secs_at", -1);
+    fmenu_secs = secs_at > 0 ? *(int *)(sp + secs_at) : -1;   /* Simon (2026-12-19): shown on the List */
     unsigned moved = pm_port_value("challenge_menu_frame_moved", 0) ? 1u : 0u;
     unsigned creg = (unsigned)pm_port_value("challenge_menu_frame_cursor_reg", 6);
     unsigned breg = (unsigned)pm_port_value("challenge_menu_frame_buttons_reg", 0);
@@ -19852,6 +19863,25 @@ static void challenge_menu_frame(pm_reg *r)
         frame_hint_was = challenge_frame_hint_text(frame_hinted);
         sty_menu_hint(0);
     }
+    {                                                    /* Simon (2026-12-19): the hint line's turn saying how to */
+        static const char *remind_was;                   /* go back starts or ends */
+        const char *rn = frame_remind_now();
+        if (rn != remind_was) { remind_was = rn; sty_menu_hint(0); }
+    }
+}
+
+/* Simon (2026-12-19: "We don't tell people in the mid sized text that they can back out with both flippers"): inside a
+ * folder of a Step screen the hint line takes turns, 3 s each, with how to go back - the words, or 0 when it is the
+ * hint's own turn (no hold to go back, `remind off`, the List up, the top level) */
+#define FREMIND_MS 3000ul
+static const char *frame_remind_now(void)
+{
+    if (!fremind || !msel_takeover || !frame_path[0] || flist_up || fhold_side == FHOLD_NONE || frame_released)
+        return 0;
+    if (!(frame_on && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 1000ul)) return 0;
+    if ((pm_ms() / FREMIND_MS) % 2ul == 0ul) return 0;
+    return fhold_side == FHOLD_LEFT ? "HOLD LEFT FLIPPER TO GO BACK"
+         : fhold_side == FHOLD_RIGHT ? "HOLD RIGHT FLIPPER TO GO BACK" : "HOLD BOTH FLIPPERS TO GO BACK";
 }
 
 /* the hint line under the menu on a folder (tests lift it verbatim) */
@@ -26178,6 +26208,10 @@ static void sty_menu_hint(int chooser)
 {
     if (sty_hint_idx == -2) sty_hint_idx = sty_hint_find();
     if (sty_hint_idx < 0) return;
+    if (!chooser && !smn.open && !smn.taken && frame_remind_now()) {   /* Simon (2026-12-19): how to go back */
+        if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, frame_remind_now())) sty_hint_on = 1;
+        return;
+    }
     if (own_help_shown(smn.open || smn.taken)) {             /* Simon (2026-12-15): an own entry's help */
         if (message_borrow(STY_HINT_ID, (unsigned)sty_hint_idx, own_help_shown(smn.open || smn.taken))) sty_hint_on = 1;
         return;
@@ -41197,6 +41231,20 @@ static void msel_arm(void)
                 p += 10;
                 v = (long)number(&p, &ok);
                 if (ok && v >= 3 && v <= FLIST_ROWS_MAX) flist_rows = (int)v;
+            } else if (str_starts(p, "list_dim ")) {          /* Simon (2026-12-19): behind the List, its panel */
+                long v;
+                p += 9;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 0 && v <= 100) flist_dim = (int)v;
+            } else if (str_starts(p, "list_see ")) {
+                long v;
+                p += 9;
+                v = (long)number(&p, &ok);
+                if (ok && v >= 30 && v <= 100) flist_see = (int)v;
+            } else if (str_eq(p, "list_timer off")) {
+                flist_timer = 0;
+            } else if (str_eq(p, "remind off")) {
+                fremind = 0;
             } else if (str_starts(p, "color ")) {             /* Simon (2026-12-14): the List's colours */
                 flist_color_line(p + 6);
             } else if (str_starts(p, "fstyle ")) {           /* Simon (2026-12-14): a folder's own style */
@@ -42152,18 +42200,38 @@ static void flist_help_box(const char *text, float x, float y, float room)
     flist_text_box(text, x, y, room, FLIST_HELP_H, 26.0f * flist_t);
 }
 
+/* Simon (2026-12-19: "there is no visual sign the player has done this"): how far the hold to go back has got, 1-20
+ * (0: none held), and whether its BACK flash is up (0.7 s after it went back) */
+#define FBACK_FLASH_MS 700ul
+static int fhold_steps(void)
+{
+    unsigned long t = flist_both_ms ? flist_both_ms : fone_ms, d;
+    int k;
+    if (!t || !fhold_need) return 0;
+    d = pm_ms() - (t & ~1ul);
+    k = (int)(d * 20ul / fhold_need);
+    return k < 1 ? 1 : k > 20 ? 20 : k;
+}
+
+static int fback_flash(void)
+{
+    return fback_ms && pm_ms() - (fback_ms & ~1ul) < FBACK_FLASH_MS;
+}
+
 /* `m` entries in names[0..m-1], the BACK row names[m] (when the style has one); kinds as flist_help's, counts a
  * folder's, helps each row's help line */
-static char flist_key[96];
+static char flist_key[160];
 static void flist_show(const char *path, int m, int sub, const char **names, const int *kinds, const int *counts,
                        const char **helps)
 {
     const struct pm_mode *was = current;
-    char key[96], w[160];
+    char key[160], w[160];
     int k, rows, first, n = m + 1, any_help = 0;
     unsigned at = 0, x;
     float track, thumb, top;
-    pm_snprintf(key, sizeof key, "%s#%d#%d", path, sub, m);
+    int hk = fhold_steps(), fl = fback_flash(), secs = flist_timer ? fmenu_secs : -1;
+    float see = (float)flist_see / 100.0f;                  /* Simon (2026-12-19): how solid the panel is */
+    pm_snprintf(key, sizeof key, "%s#%d#%d#%d#%d#%d", path, sub, m, hk, fl, secs);
     if (flist_up && str_eq(key, flist_key)) return;
     if (!flist_font()) return;
     current = &drawn_owner;
@@ -42178,14 +42246,29 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
                    + FLIST_FOOT_H;                         /* its height, its top (centred), its first row */
         float py = 384.0f - ph / 2.0f + (float)flist_dy, ptop = py + FLIST_HEAD_H + (28.0f * flist_t), cw = 0.0f;
     if (pm_gfx_begin()) {
-        pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f, 0);          /* the start menu dimmed */
-        flist_rbox(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f, 10.0f * flist_t, 3);   /* the panel */
-        flist_rbox(FLIST_X, py, FLIST_W, FLIST_HEAD_H, flist_col[FC_STRIP], 1.0f, 10.0f * flist_t, 1);   /* its heading */
+        if (flist_dim > 0)                                   /* the start menu dimmed (Simon, 2026-12-19: as much */
+            pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 0.93f * (float)flist_dim / 100.0f, 0);   /* as the owner says) */
+        flist_rbox(FLIST_X, py, FLIST_W, ph, flist_col[FC_PANEL], 0.97f * see, 10.0f * flist_t, 3);   /* the panel */
+        flist_rbox(FLIST_X, py, FLIST_W, FLIST_HEAD_H, flist_col[FC_STRIP], see, 10.0f * flist_t, 1);   /* its heading */
         pm_gfx_box(FLIST_X, py + FLIST_HEAD_H, FLIST_W, (3.0f * flist_t), flist_col[FC_ACCENT], 1.0f, 0);
+        if (secs >= 0) {                                     /* Simon (2026-12-19): the start menu's seconds left, in */
+            float tsz = 30.0f * flist_t, tw, tx, tb = 2.0f * flist_t;   /* a box at the heading's right */
+            pm_snprintf(w, sizeof w, "%d", secs);
+            tw = pm_gfx_text_width(prc_gfx_fnt, w, tsz) + (28.0f * flist_t);
+            if (tw < 58.0f * flist_t) tw = 58.0f * flist_t;
+            tx = FLIST_X + FLIST_W - (20.0f * flist_t) - tw;
+            flist_rbox(tx, py + (11.0f * flist_t), tw, 38.0f * flist_t, flist_col[FC_ACCENT], 1.0f, 6.0f * flist_t, 3);
+            flist_rbox(tx + tb, py + (11.0f * flist_t) + tb, tw - 2.0f * tb, 38.0f * flist_t - 2.0f * tb, flist_col[FC_STRIP], 1.0f,
+                       6.0f * flist_t - tb, 3);
+            pm_gfx_text(prc_gfx_fnt, w, tx + tw / 2.0f, py + (11.0f * flist_t) + (38.0f * flist_t - tsz) / 2.0f, tsz, PM_ALIGN_CENTER,
+                        0xffffffu, 1.0f, 0);
+            cw = tw + (8.0f * flist_t);                      /* (the count and the help box stand left of it) */
+        }
         if (sub < m) {                                       /* "2 OF 20" at the heading's right */
+            float right = FLIST_X + FLIST_W - (28.0f * flist_t) - cw;
             pm_snprintf(w, sizeof w, "%d OF %d", sub + 1, m);
-            cw = pm_gfx_text_width(prc_gfx_fnt, w, (26.0f * flist_t));
-            flist_line(w, FLIST_X + FLIST_W - (28.0f * flist_t), py + (17.0f * flist_t), (26.0f * flist_t), flist_shade(flist_col[FC_TEXT], -40),
+            cw += pm_gfx_text_width(prc_gfx_fnt, w, (26.0f * flist_t));
+            flist_line(w, right, py + (17.0f * flist_t), (26.0f * flist_t), flist_shade(flist_col[FC_TEXT], -40),
                        PM_ALIGN_RIGHT, (200.0f * flist_t));
         }
         str_copy(w, sizeof w, pw_word(PW_GROUP, "PRACTICE"), sizeof w);   /* the heading: PRACTICE / its folders */
@@ -42227,7 +42310,7 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             flist_line(w, tx, py + (13.0f * flist_t), (34.0f * flist_t), flist_col[FC_ACCENT], PM_ALIGN_LEFT, room_t);
             if (bw > 40.0f * flist_t) {
                 flist_rbox(bx, by, bw, bh, flist_col[FC_ACCENT], 1.0f, 5.0f * flist_t, 3);
-                flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], 1.0f, 5.0f * flist_t - bb, 3);
+                flist_rbox(bx + bb, by + bb, bw - 2.0f * bb, bh - 2.0f * bb, flist_col[FC_STRIP], see, 5.0f * flist_t - bb, 3);
             }
             if (fh && fh[0] && bw > 40.0f * flist_t) {        /* Simon (2026-12-18: "put that on one line with a small
                                                               * divider between the two"): both lines on one, a short
@@ -42279,12 +42362,24 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
             float bw = 3.0f * flist_t;                       /* Simon (2026-12-18): "a yellow border around the entire area" */
             flist_rbox(FLIST_X + (14.0f * flist_t), hy, FLIST_W - (28.0f * flist_t), FLIST_HELP_H, flist_col[FC_ACCENT], 1.0f, 6.0f * flist_t, 3);
             flist_rbox(FLIST_X + (14.0f * flist_t) + bw, hy + bw, FLIST_W - (28.0f * flist_t) - 2.0f * bw, FLIST_HELP_H - 2.0f * bw,
-                       flist_col[FC_HELPBOX], 1.0f, 6.0f * flist_t - bw, 3);
+                       flist_col[FC_HELPBOX], see, 6.0f * flist_t - bw, 3);
             if (helps[sub] && helps[sub][0]) flist_help_box(helps[sub], FLIST_X + (34.0f * flist_t), hy, FLIST_W - (68.0f * flist_t));
         }
-        flist_rbox(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_STRIP], 1.0f, 10.0f * flist_t, 2);   /* help strip */
-        flist_line(flist_help(kinds[sub]), 680.0f, py + ph - FLIST_FOOT_H + (14.0f * flist_t), (24.0f * flist_t),
-                   flist_shade(flist_col[FC_TEXT], -30), PM_ALIGN_CENTER, FLIST_W - (40.0f * flist_t));
+        if (fl) {                                            /* Simon (2026-12-19): it went back - the strip flashes */
+            flist_rbox(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_ACCENT], 1.0f, 10.0f * flist_t, 2);
+            flist_line(pw_word(PW_BACK, "BACK"), 680.0f, py + ph - FLIST_FOOT_H + (11.0f * flist_t), (30.0f * flist_t),
+                       flist_col[FC_STRIP], PM_ALIGN_CENTER, FLIST_W - (40.0f * flist_t));
+        } else {
+            flist_rbox(FLIST_X, py + ph - FLIST_FOOT_H, FLIST_W, FLIST_FOOT_H, flist_col[FC_STRIP], see, 10.0f * flist_t, 2);   /* help strip */
+            flist_line(flist_help(kinds[sub]), 680.0f, py + ph - FLIST_FOOT_H + (11.0f * flist_t), (24.0f * flist_t),
+                       flist_shade(flist_col[FC_TEXT], -30), PM_ALIGN_CENTER, FLIST_W - (40.0f * flist_t));
+            if (hk) {                                        /* ... and while held, a bar fills under its words */
+                float bx = FLIST_X + (60.0f * flist_t), bw = FLIST_W - (120.0f * flist_t);
+                float by = py + ph - (12.0f * flist_t), bh = 6.0f * flist_t;
+                pm_gfx_box(bx, by, bw, bh, flist_shade(flist_col[FC_STRIP], 40), 1.0f, 0);
+                pm_gfx_box(bx, by, bw * (float)hk / 20.0f, bh, flist_col[FC_ACCENT], 1.0f, 0);
+            }
+        }
         pm_gfx_end();
         if (!flist_up) say("challenge menu: the folder %s is drawn as a list over the start menu", path);
         flist_up = 1;
@@ -42303,6 +42398,7 @@ static void flist_stale(void)
     if (flist_both_ms && pm_ms() - (flist_both_ms & ~1ul) >= fhold_need) {
         flist_both_ms = 0;
         flist_back = 1;
+        fback_ms = pm_ms() | 1ul;                             /* Simon (2026-12-19): its BACK flash */
         say("challenge menu: both flippers held %lu ms - BACK", fhold_need);
     }
     if (fone_ms && pm_ms() - (fone_ms & ~1ul) >= fhold_need) {   /* Simon (2026-12-14): one flipper held */
@@ -42314,13 +42410,17 @@ static void flist_stale(void)
             flist_snap_ms = 0;
         }
         flist_back = 1;
+        fback_ms = pm_ms() | 1ul;
         say("challenge menu: the %s flipper held %lu ms - BACK", fhold_side == FHOLD_LEFT ? "left" : "right", fhold_need);
     }
     if (flist_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) {
         say("challenge menu: the start menu's frame stopped - the practice list goes");
         flist_hide();
     }
-    if (shelp_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) shelp_show(0);   /* (2026-12-18) */
+    if (shelp_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) {   /* (2026-12-18) */
+        fback_ms = 0;                                         /* (2026-12-19: no BACK flash left over the game) */
+        shelp_show(0);
+    }
 }
 
 static void flist_hide(void)
@@ -42338,14 +42438,17 @@ static void flist_hide(void)
  * sub folder line but above the "USE flippers to change""): on a Step screen the picked item's help, drawn by PAD in
  * the practice lettering - both its lines on one, a short bar between - and taken down when it has none, a List goes
  * up or the start menu goes (flist_stale) */
-static char shelp_key[96];
+static char shelp_key[160];
 static void shelp_show(const char *text)
 {
     const struct pm_mode *was = current;
-    char h1[84], h2[84];
+    char h1[84], h2[84], key[160];
     unsigned e;
-    float sz = 30.0f, w1, w2, gapd, x0, y = 476.0f + (float)shelp_dy, room = 1160.0f;
-    if (!text || !text[0] || flist_up) {
+    float sz = 30.0f, w1 = 0.0f, w2 = 0.0f, gapd = 0.0f, x0, y = 476.0f + (float)shelp_dy, room = 1160.0f;
+    /* Simon (2026-12-19: "there is no visual sign the player has done this"): while a hold to go back is down, a bar
+     * fills under the help line; when it has gone back, BACK flashes where the help line is */
+    int hk = fhold_steps(), fl = fback_flash(), words = text && text[0];
+    if ((!words && !hk && !fl) || flist_up) {
         if (shelp_up && !flist_up) {
             current = &drawn_owner;
             pm_gfx_clear();
@@ -42355,14 +42458,19 @@ static void shelp_show(const char *text)
         shelp_key[0] = 0;
         return;
     }
-    if (shelp_up && str_eq(shelp_key, text)) return;
+    pm_snprintf(key, sizeof key, "%s#%d#%d", words ? text : "", hk, fl);
+    if (shelp_up && str_eq(shelp_key, key)) return;
     if (!flist_font()) return;
-    for (e = 0; text[e] && text[e] != '\n'; e++) ;
-    str_copy(h1, sizeof h1, text, e + 1 < sizeof h1 ? e + 1 : sizeof h1);
-    h1[e < sizeof h1 ? e : sizeof h1 - 1] = 0;
-    h2[0] = 0;
-    if (text[e] == '\n') str_copy(h2, sizeof h2, text + e + 1, sizeof h2);
-    w1 = pm_gfx_text_width(prc_gfx_fnt, h1, sz);
+    h1[0] = h2[0] = 0;
+    if (fl) str_copy(h1, sizeof h1, pw_word(PW_BACK, "BACK"), sizeof h1);
+    else if (words) {
+        for (e = 0; text[e] && text[e] != '\n'; e++) ;
+        str_copy(h1, sizeof h1, text, e + 1 < sizeof h1 ? e + 1 : sizeof h1);
+        h1[e < sizeof h1 ? e : sizeof h1 - 1] = 0;
+        if (text[e] == '\n') str_copy(h2, sizeof h2, text + e + 1, sizeof h2);
+    }
+    if (fl) sz = 36.0f;
+    if (h1[0]) w1 = pm_gfx_text_width(prc_gfx_fnt, h1, sz);
     w2 = h2[0] ? pm_gfx_text_width(prc_gfx_fnt, h2, sz) : 0.0f;
     gapd = h2[0] ? 36.0f : 0.0f;
     if (w1 + gapd + w2 > room) {
@@ -42372,16 +42480,24 @@ static void shelp_show(const char *text)
     x0 = 680.0f + (float)shelp_dx - (w1 + gapd + w2) / 2.0f;
     current = &drawn_owner;
     if (pm_gfx_begin()) {
-        pm_gfx_text(prc_gfx_fnt, h1, x0 + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);   /* a shadow */
-        pm_gfx_text(prc_gfx_fnt, h1, x0, y, sz, PM_ALIGN_LEFT, 0xffffffu, 1.0f, 0);
+        unsigned ink = fl ? 0xffc828u : 0xffffffu;
+        if (h1[0]) {
+            pm_gfx_text(prc_gfx_fnt, h1, x0 + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);   /* a shadow */
+            pm_gfx_text(prc_gfx_fnt, h1, x0, y, sz, PM_ALIGN_LEFT, ink, 1.0f, 0);
+        }
         if (h2[0]) {
             pm_gfx_box(x0 + w1 + gapd / 2.0f - 1.0f, y + sz * 0.1f, 3.0f, sz * 0.85f, 0xffc828u, 1.0f, 0);
             pm_gfx_text(prc_gfx_fnt, h2, x0 + w1 + gapd + 2.0f, y + 2.0f, sz, PM_ALIGN_LEFT, 0x000001u, 0.85f, 0);
             pm_gfx_text(prc_gfx_fnt, h2, x0 + w1 + gapd, y, sz, PM_ALIGN_LEFT, 0xffffffu, 1.0f, 0);
         }
+        if (hk && !fl) {                                     /* the hold's bar, under the help line */
+            float bw = 420.0f, bx = 680.0f + (float)shelp_dx - bw / 2.0f, by = y + 40.0f;
+            pm_gfx_box(bx - 2.0f, by - 2.0f, bw + 4.0f, 12.0f, 0x000001u, 0.7f, 0);
+            pm_gfx_box(bx, by, bw * (float)hk / 20.0f, 8.0f, 0xffc828u, 1.0f, 0);
+        }
         pm_gfx_end();
         shelp_up = 1;
-        str_copy(shelp_key, sizeof shelp_key, text, sizeof shelp_key);
+        str_copy(shelp_key, sizeof shelp_key, key, sizeof shelp_key);
     }
     current = was;
 }

@@ -352,6 +352,7 @@ class AttractMenuTab(TabService):
         return SS.picture(project, entry=str(words.get("entry") or ""), sub=str(words.get("sub") or ""),
                           hint=str(words.get("hint") or ""), count=str(words.get("count") or ""),
                           dim=bool(words.get("dim")), title=str(words.get("title") or ""),
+                          dim_pct=PM.options(project).get("dim", PM.DIM_DEFAULT),
                           help_text=str(words.get("help") or ""), help_at=tuple(at))
 
     # ---- Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen and have that

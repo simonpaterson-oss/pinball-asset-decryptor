@@ -381,3 +381,31 @@ def test_the_screens_lines_move_and_their_offsets_go_on_the_card(tmp_path, monke
     pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
     assert "function MoveLayer(" in pm and "GRID ${grid" in pm and "ALIGN ${align" in pm and "function MoveBar(" in pm
+
+
+def test_the_lists_look_and_the_way_back_are_settings_on_the_card():
+    """Simon (2026-12-19: "it dims the background too much so we can't see the timers anymore ... Potentially we could
+    allow all three with a check box and sliders"; "there is no visual sign the player has done this"; "We don't tell
+    people ... that they can back out with both flippers"): how dark behind the List, how solid its panel, its
+    countdown, and the hint line's turn saying how to go back - on the card only when changed, read by the runtime,
+    which also draws a bar while the hold is down and flashes BACK when it went back."""
+    o = PMn.clean_options({})
+    assert (o["dim"], o["see"], o["timer"], o["remind"]) == (60, 100, True, True)
+    assert PMn.clean_options({"dim": 55, "see": 10, "timer": "x"})["dim"] == 60
+    assert PMn.clean_options({"dim": 55, "see": 10})["see"] == 100
+    out = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o).splitlines()
+    assert not [ln for ln in out if ln.startswith(("list_dim", "list_see", "list_timer", "remind"))]
+    o = PMn.clean_options({"dim": 0, "see": 70, "timer": False, "remind": False})
+    out = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o)
+    lines = out.splitlines()
+    for ln in ("list_dim 0", "list_see 70", "list_timer off", "remind off"):
+        assert ln in lines
+    assert PMn.arrange(out, PMn.clean(PMn.EXAMPLE), opts=o).count("list_dim") == 1   # (written again, not twice)
+    src = _rt()
+    for bit in ('str_starts(p, "list_dim ")', 'str_starts(p, "list_see ")', 'str_eq(p, "list_timer off")',
+                'str_eq(p, "remind off")', "static const char *frame_remind_now(void)", "static int fhold_steps(void)",
+                "fback_ms = pm_ms() | 1ul;", "0.93f * (float)flist_dim / 100.0f"):
+        assert bit in src
+    pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
+                           "practice_map.js"), encoding="utf-8").read()
+    assert "List look" in pm and "Tell players how to go back" in pm and "pm-l-timer" in pm

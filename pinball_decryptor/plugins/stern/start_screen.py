@@ -91,7 +91,7 @@ def _backdrop(project, key, size):
     return img
 
 
-def picture(project, entry="", sub="", hint="", count="", dim=False, title="", help_text="", help_at=(0, 0)):
+def picture(project, entry="", sub="", hint="", count="", dim=False, title="", help_text="", help_at=(0, 0), dim_pct=60):
     """The start menu as the game draws it with these words, a JPEG data URL; None when PAD can't draw this game's.
     *dim*: the List style's screen, its own words blank and the picture dimmed behind the panel. *help_text*: Simon
     (2026-12-18) the picked item's help on a smaller line of its own above the hint, as PAD draws it on the machine
@@ -103,7 +103,7 @@ def picture(project, entry="", sub="", hint="", count="", dim=False, title="", h
         return None
     man, frame, key = found
     ops = _moves(project, key)                          # Simon (2026-12-18): the lines as the owner moved them
-    words = (entry, sub, hint, count, bool(dim), title, help_text, repr(ops), tuple(help_at))
+    words = (entry, sub, hint, count, bool(dim), int(dim_pct), title, help_text, repr(ops), tuple(help_at))
     with _lock:
         if (project, words) in _shots:
             return _shots[(project, words)]
@@ -149,8 +149,9 @@ def picture(project, entry="", sub="", hint="", count="", dim=False, title="", h
         out = Image.alpha_composite(back.copy(), layer.convert("RGBA")).convert("RGB")
         if help_text and not dim:
             _help_line(out, help_text, w, help_at)
-        if dim:
-            out = ImageEnhance.Brightness(out).enhance(0.45)
+        if dim:                                         # Simon (2026-12-19): as dark as the List's setting
+            pct = max(0, min(100, int(dim_pct)))
+            out = ImageEnhance.Brightness(out).enhance(1.0 - 0.93 * pct / 100.0)
         out = out.resize(SHOWN, Image.LANCZOS)
         buf = io.BytesIO()
         out.save(buf, "JPEG", quality=85)

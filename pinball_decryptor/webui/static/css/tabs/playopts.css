@@ -133,11 +133,11 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* placed as pad_mode_runtime.c flist_show draws on the 1360 x 768 glass (cqw: 1360ths of the screen's width x 100) */
 .pm-screen { position: relative; container-type: inline-size; }
 /* Simon (2026-12-14): the machine's panel (flist_show: 760 of the 1360 glass wide, rows 56 tall) */
-.pm-list { position: absolute; inset: 0; border-radius: 8px; background: rgba(0, 0, 0, .93); display: flex; align-items: center; justify-content: center; font-family: "Segoe UI", sans-serif; letter-spacing: .02em; font-weight: 700; }
-.pm-panel { width: 75cqw; background: var(--c-panel, #10141e); display: flex; flex-direction: column; text-align: left;
+.pm-list { position: absolute; inset: 0; border-radius: 8px; background: rgba(0, 0, 0, calc(.93 * var(--dim, .6))); display: flex; align-items: center; justify-content: center; font-family: "Segoe UI", sans-serif; letter-spacing: .02em; font-weight: 700; }
+.pm-panel { width: 75cqw; background: color-mix(in srgb, var(--c-panel, #10141e) calc(var(--see, 100%) * .97), transparent); display: flex; flex-direction: column; text-align: left;
   border-radius: calc(.75cqw * var(--t, 1)); overflow: hidden; }   /* Simon (2026-12-18): "small radius corners" */
 /* (the badge, bar, count and footer colours follow the scheme, as the runtime's flist_shade makes them) */
-.pm-l-head { display: flex; align-items: center; gap: calc(1cqw * var(--t, 1)); height: calc(4.4cqw * var(--t, 1)); padding: 0 calc(2cqw * var(--t, 1)); background: var(--c-strip, #1c2233); border-bottom: calc(.22cqw * var(--t, 1)) solid var(--c-accent, #ffc828); }
+.pm-l-head { display: flex; align-items: center; gap: calc(1cqw * var(--t, 1)); height: calc(4.4cqw * var(--t, 1)); padding: 0 calc(2cqw * var(--t, 1)); background: color-mix(in srgb, var(--c-strip, #1c2233) var(--see, 100%), transparent); border-bottom: calc(.22cqw * var(--t, 1)) solid var(--c-accent, #ffc828); }
 .pm-l-path { flex: 1; min-width: 0; color: var(--c-accent, #ffc828); font-size: calc(2.5cqw * var(--t, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pm-l-count { color: color-mix(in srgb, var(--c-text, #d8dce8) 84%, black); font-size: calc(1.9cqw * var(--t, 1)); white-space: nowrap; }
 .pm-l-arrow { height: calc(2cqw * var(--t, 1)); display: flex; justify-content: center; align-items: center; color: var(--c-accent, #ffc828); font-size: calc(1.9cqw * var(--t, 1)); }
@@ -157,7 +157,7 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-l-row.pm-l-back.on { background: var(--c-backpick, #b4321e); }
 .pm-l-bar { width: calc(.6cqw * var(--t, 1)); background: color-mix(in srgb, var(--c-panel, #10141e) 88%, white); }
 .pm-l-bar > div { background: color-mix(in srgb, var(--c-text, #d8dce8) 76%, black); }
-.pm-l-help { padding: calc(1cqw * var(--t, 1)) calc(1.5cqw * var(--t, 1)); background: var(--c-strip, #1c2233); color: color-mix(in srgb, var(--c-text, #d8dce8) 88%, black); font-size: calc(1.4cqw * var(--t, 1)); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-l-help { padding: calc(1cqw * var(--t, 1)) calc(1.5cqw * var(--t, 1)); background: color-mix(in srgb, var(--c-strip, #1c2233) var(--see, 100%), transparent); color: color-mix(in srgb, var(--c-text, #d8dce8) 88%, black); font-size: calc(1.4cqw * var(--t, 1)); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Simon (2026-12-14): a folder's or entry's help line - typed on the map, shown under the List's rows */
 .pm-help-edit { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
@@ -167,7 +167,7 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
    If only one line is entered center that single line vertically"): as pad_mode_runtime.c flist_help_box draws it */
 .pm-list .pm-l-text { box-sizing: border-box; margin: calc(1cqw * var(--t, 1)); height: calc(5.6cqw * var(--t, 1)); padding: 0 calc(1.5cqw * var(--t, 1));
   display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden;
-  background: var(--c-helpbox, #182030); color: var(--c-text, #d8dce8); border: calc(.22cqw * var(--t, 1)) solid var(--c-accent, #ffc828);
+  background: color-mix(in srgb, var(--c-helpbox, #182030) var(--see, 100%), transparent); color: var(--c-text, #d8dce8); border: calc(.22cqw * var(--t, 1)) solid var(--c-accent, #ffc828);
   border-radius: calc(.45cqw * var(--t, 1)); font-size: calc(1.9cqw * var(--t, 1)); line-height: 1.23; white-space: normal; }
 
 /* Simon (2026-12-14): the List's colours and the controls */
@@ -423,3 +423,13 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-move-bar.off { opacity: .5; }
 .pm-move-bar label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
 .pm-move-none { position: absolute; left: 12px; top: 12px; color: #fff; }
+
+/* Simon (2026-12-19): the List's countdown, as pad_mode_runtime.c flist_show draws it - a box at the heading's right */
+.pm-l-timer { flex: none; min-width: calc(3.2cqw * var(--t, 1)); padding: 0 calc(.8cqw * var(--t, 1)); box-sizing: border-box; text-align: center;
+  color: #fff; font-size: calc(2.2cqw * var(--t, 1)); line-height: calc(2.8cqw * var(--t, 1));
+  border: calc(.15cqw * var(--t, 1)) solid var(--c-accent, #ffc828); border-radius: calc(.45cqw * var(--t, 1)); background: var(--c-strip, #1c2233); }
+.pm-gtick { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.pm-look { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; }
+.pm-look .pm-gk { grid-column: 1 / -1; }
+.pm-look input[type=range] { width: 100%; accent-color: var(--accent); }
+.pm-look-n { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }

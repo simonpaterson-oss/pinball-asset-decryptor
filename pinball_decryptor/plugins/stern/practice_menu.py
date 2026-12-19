@@ -131,6 +131,14 @@ ROWS_MIN, ROWS_MAX = 3, 16
 #: Simon (2026-12-14: "Do you think we should let fonts scale? (within min/max amounts)" - "Yes, add text size"): the
 #: List's text size in percent; its rows grow with it, so fewer fit the screen (:func:`rows_fit`)
 TEXTS = (80, 90, 100, 110, 120, 130)
+#: Simon (2026-12-19: "The list menu is fab but it dims the background too much so we can't see the timers anymore ...
+#: Potentially we could allow all three with a check box and sliders"): how dark the start menu goes behind the List
+#: (percent, 0 = not at all), how solid the List's panel is (percent, 100 = as solid as it was), and the start menu's
+#: countdown shown in the List's heading (pad_mode_runtime.c list_dim / list_see / list_timer)
+DIMS = tuple(range(0, 101, 10))
+DIM_DEFAULT = 60
+SEES = tuple(range(30, 101, 10))
+SEE_DEFAULT = 100
 
 
 def rows_fit(text=100):
@@ -655,6 +663,12 @@ def clean_options(raw):
            "rows": raw.get("rows") if isinstance(raw.get("rows"), int) and ROWS_MIN <= raw["rows"] <= ROWS_MAX
            else LIST_ROWS,
            "text": raw.get("text") if raw.get("text") in TEXTS else 100,
+           "dim": raw.get("dim") if raw.get("dim") in DIMS else DIM_DEFAULT,
+           "see": raw.get("see") if raw.get("see") in SEES else SEE_DEFAULT,
+           "timer": raw.get("timer") is not False,
+           # Simon (2026-12-19: "We don't tell people ... that they can back out with both flippers"): inside a folder
+           # on a Step screen the hint line takes turns with how to go back (pad_mode_runtime.c frame_remind_now)
+           "remind": raw.get("remind") is not False,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
            # Simon (2026-12-16): how many of the game's own entries come before our folders (None: after them all)
            "ours_pos": raw.get("ours_pos") if isinstance(raw.get("ours_pos"), int) and not isinstance(raw.get("ours_pos"), bool)
@@ -838,6 +852,7 @@ def save_options(project, **changes):
 POS_KEYS = ("help", "list")
 POS_MAX = 700
 OPTION_KEYS = ("pos", "style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
+               "dim", "see", "timer", "remind",
                "coop_names", "coop_hints", "step_text", "style_order", "shape_order")
 
 
@@ -877,7 +892,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ", "list_text ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
+                  "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
                   "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
@@ -917,6 +932,14 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("list_rows %d" % opts["rows"])
     if opts["text"] != 100:
         out.append("list_text %d" % opts["text"])
+    if opts["dim"] != DIM_DEFAULT:
+        out.append("list_dim %d" % opts["dim"])
+    if opts["see"] != SEE_DEFAULT:
+        out.append("list_see %d" % opts["see"])
+    if not opts["timer"]:
+        out.append("list_timer off")
+    if not opts["remind"]:
+        out.append("remind off")
     for k in POS_KEYS:                                  # Simon (2026-12-18): PAD's own lines moved on the preview
         if k in opts.get("pos", {}):
             out.append("%spos %d %d" % (k, opts["pos"][k][0], opts["pos"][k][1]))

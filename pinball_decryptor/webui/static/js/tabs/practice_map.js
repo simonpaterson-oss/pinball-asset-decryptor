@@ -289,7 +289,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const mv = useMoveParts(() => setMoveRev((r) => r + 1));
   useEffect(() => { if (moving) mv.load(); }, [moving]);   // (read again when the lines are about to be moved)
   const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75 });
-  const shot = useShot(inList ? { dim: true, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
+  const lopt = m.options || {};                          // Simon (2026-12-19): the List's look - as dark behind,
+  const dimPct = lopt.dim == null ? 60 : lopt.dim, seePct = lopt.see == null ? 100 : lopt.see;   // as solid, a timer
+  const shot = useShot(inList ? { dim: true, dim_pct: dimPct, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
     for (const p of phr) call("attractmenu.screen_picture", inside ? { entry: bigLine, sub: p, hint, count, title }
@@ -373,13 +375,14 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     const cols = scr.colors || {};
     const vars = Object.keys(cols).map((k) => `--c-${k}:${cols[k]}`).join(";");
     const lp = ((m.options || {}).pos || {}).list || [0, 0];   // (Simon, 2026-12-18: where the owner moved the panel)
-    listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${vars}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100};transform:translate(${lp[0] * 100 / 1360}cqw,${lp[1] * 56.25 / 768}cqw)`}>
+    listView = html`<div class=${cx("pm-list", shot && "pm-list-real")} style=${`${vars};--dim:${dimPct / 100}`}><div class="pm-panel" style=${`width:${scr.width || 75}cqw;--t:${(scr.text || 100) / 100};--see:${seePct}%;transform:translate(${lp[0] * 100 / 1360}cqw,${lp[1] * 56.25 / 768}cqw)`}>
       <div class="pm-l-head"><span class="pm-l-path" title="The open folders. The first screen reads START MENU.">${heads.length ? heads.join(" / ") : "START MENU"}</span>
         ${/* Simon (2026-12-18: "a help border to the right of the title and fit the text in there"): the open folder's
            help lines, drawn even when empty for now */""}
         <span class="pm-l-fhelp" title="The open folder's help lines. Change them with the folder's Help text on the map.">${
           lineEls(nav.folders.length ? nav.folders[nav.folders.length - 1] : null)}</span>
-        <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span></div>
+        <span class="pm-l-count">${i < entries ? `${i + 1} OF ${entries}` : ""}</span>
+        ${lopt.timer === false ? null : html`<span class="pm-l-timer" title="The start menu's countdown. Switch it off in List look.">${count}</span>`}</div>
       <div class="pm-l-arrow">${scrolls && first > 0 ? html`<${Icon} name="up" />` : null}</div>
       <div class="pm-l-body">
         <div class="pm-l-rows">${list.slice(first, first + rows).map((n, k) => {
@@ -507,6 +510,12 @@ export function StyleBar({ m }) {
           onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
           ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
         </select></div>
+      ${/* Simon (2026-12-19: "We don't tell people in the mid sized text that they can back out with both flippers") */""}
+      <label class="pm-gbox pm-gtick" title=${opts.hold === "none" ? "There is no hold to go back."
+          : "Inside a folder on a step screen, the button hint takes turns with how to go back, 3 seconds each."}>
+        <input type="checkbox" checked=${opts.remind !== false} disabled=${opts.hold === "none"}
+          onChange=${(e) => set("remind", e.currentTarget.checked)} />
+        <span>Tell players how to go back</span></label>
     </div>
     <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
       <p class="eyebrow">List size</p>
@@ -531,6 +540,18 @@ export function StyleBar({ m }) {
           </select></div>
       </div>
     </div>
+    ${/* Simon (2026-12-19: "it dims the background too much so we can't see the timers anymore ... Potentially we could
+       allow all three with a check box and sliders"): how dark behind the List, how solid its panel, its countdown */""}
+    <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
+      <p class="eyebrow">List look</p>
+      <${LookSlider} label="Darken behind" value=${opts.dim == null ? 60 : opts.dim} min=${0} max=${100} off=${off}
+        tip=${offTip("How dark the start menu goes behind the list. 0% leaves it as it is.")} onSet=${(v) => set("dim", v)} />
+      <${LookSlider} label="Panel solid" value=${opts.see == null ? 100 : opts.see} min=${30} max=${100} off=${off}
+        tip=${offTip("How solid the list's panel is. Lower lets the start menu show through it.")} onSet=${(v) => set("see", v)} />
+      <label class="pm-gbox pm-gtick" title=${offTip("Shows the start menu's seconds left at the top right of the list.")}>
+        <input type="checkbox" checked=${opts.timer !== false} disabled=${off} onChange=${(e) => set("timer", e.currentTarget.checked)} />
+        <span>Countdown on the list</span></label>
+    </div>
     ${/* Simon (2026-12-18: "we do need some method in the general UI to change the flipper text"): the button hint
        lines, here as well as on the preview; empty = PAD's own (or, on an entry, the game's) */""}
     <${HintWords} m=${m} words=${opts.words || {}} onSave=${(k, v) => set("words", { ...(opts.words || {}), [k]: v })} />
@@ -552,6 +573,16 @@ export function StyleBar({ m }) {
           title="Use PAD's own colors again.">Reset colors<//></div>
     </div>
   </div>`;
+}
+
+// a percent slider in 10s: the number beside it follows while dragging, saved when let go
+function LookSlider({ label, value, min, max, off, tip, onSet }) {
+  const [v, setV] = useState(value);
+  useEffect(() => { setV(value); }, [value]);
+  return html`<label class="pm-gbox pm-look" title=${tip}><span class="pm-gk">${label}</span>
+    <input type="range" min=${min} max=${max} step="10" value=${v} disabled=${off}
+      onInput=${(e) => setV(Number(e.currentTarget.value))} onChange=${(e) => onSet(Number(e.currentTarget.value))} />
+    <span class="pm-look-n">${v}%</span></label>`;
 }
 
 // ------------------------------------------------------------------ the map
