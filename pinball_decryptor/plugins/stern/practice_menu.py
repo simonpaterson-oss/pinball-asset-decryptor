@@ -154,22 +154,25 @@ ACTION_ENTRY = ("play", "none")
 COLORS = (("panel", "#10141e", "Panel"), ("strip", "#1c2233", "Heading and footer"),
           ("accent", "#ffc828", "Heading, folders and arrows"), ("text", "#d8dce8", "Row text"),
           ("pick", "#1c46c8", "Picked row"), ("back", "#ff9a3c", "BACK row"), ("backpick", "#b4321e", "BACK row picked"),
-          ("hold", "#6c7284", "Not set up yet"), ("helpbox", "#182030", "Help box"))
+          ("hold", "#6c7284", "Not set up yet"), ("helpbox", "#182030", "Help box"),
+          # Simon (2026-12-19: "allow the user to change colours - as it stands it is perfect for Godzilla but may not
+          # be for other games"): the bar while the hold to go back is down, and once it went back
+          ("bar", "#ffc828", "Hold bar"), ("bardone", "#3cd250", "Hold bar, gone back"))
 COLOR_KEYS = tuple(k for k, _d, _w in COLORS)
 #: Simon (2026-12-18: "Allow the user to select from a pallete of colours for the whole menu - grey, red, green, yellow
 #: and so on"): ready-made sets of the List's colours, in COLORS' order (panel, strip, accent, text, pick, back,
-#: backpick, hold, helpbox). Picking one sets every colour; each can still be changed after.
+#: backpick, hold, helpbox, bar, bardone). Picking one sets every colour; each can still be changed after.
 SCHEMES = (
     ("blue", "Blue and yellow (PAD's own)", tuple(d for _k, d, _w in COLORS)),
-    ("grey", "Gray scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e")),
-    ("red", "Red", ("#1a0c0c", "#2e1414", "#ff5a4a", "#f0dcdc", "#b4231e", "#ffb03c", "#8c5a14", "#806464", "#261212")),
-    ("orange", "Orange", ("#1a1008", "#2e1c0e", "#ffa03c", "#f0e4d8", "#c8601c", "#ffd23c", "#8c3c14", "#80705e", "#261808")),
-    ("yellow", "Yellow", ("#1a1808", "#2e2a10", "#ffd83c", "#f0ecd8", "#a08414", "#ff9a3c", "#b4321e", "#7a7660", "#262210")),
-    ("green", "Green", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#1e8c3c", "#ff9a3c", "#b4321e", "#647a6a", "#12261a")),
+    ("grey", "Gray scale", ("#141414", "#262626", "#d0d0d0", "#e0e0e0", "#5a5a5a", "#ffffff", "#404040", "#707070", "#1e1e1e", "#d0d0d0", "#3cd250")),
+    ("red", "Red", ("#1a0c0c", "#2e1414", "#ff5a4a", "#f0dcdc", "#b4231e", "#ffb03c", "#8c5a14", "#806464", "#261212", "#ff5a4a", "#3cd250")),
+    ("orange", "Orange", ("#1a1008", "#2e1c0e", "#ffa03c", "#f0e4d8", "#c8601c", "#ffd23c", "#8c3c14", "#80705e", "#261808", "#ffa03c", "#3cd250")),
+    ("yellow", "Yellow", ("#1a1808", "#2e2a10", "#ffd83c", "#f0ecd8", "#a08414", "#ff9a3c", "#b4321e", "#7a7660", "#262210", "#ffd83c", "#3cd250")),
+    ("green", "Green", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#1e8c3c", "#ff9a3c", "#b4321e", "#647a6a", "#12261a", "#5ae67a", "#3cd250")),
     # Simon (2026-12-18): "Godzilla would probably be Green red or Grey scale for the 70th edition"
-    ("greenred", "Green and red", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#b4231e", "#ff5a4a", "#8c1414", "#647a6a", "#12261a")),
-    ("teal", "Teal", ("#08181a", "#0e2a2e", "#3cdcd2", "#d8eef0", "#1c8c8c", "#ff9a3c", "#b4321e", "#5e7a7c", "#0e2226")),
-    ("purple", "Purple", ("#140c1e", "#241634", "#c08cff", "#e6dcf0", "#6a2ec8", "#ff9a3c", "#b4321e", "#746a84", "#1e1430")),
+    ("greenred", "Green and red", ("#0c1a10", "#142e1c", "#5ae67a", "#dcf0e0", "#b4231e", "#ff5a4a", "#8c1414", "#647a6a", "#12261a", "#5ae67a", "#3cd250")),
+    ("teal", "Teal", ("#08181a", "#0e2a2e", "#3cdcd2", "#d8eef0", "#1c8c8c", "#ff9a3c", "#b4321e", "#5e7a7c", "#0e2226", "#3cdcd2", "#3cd250")),
+    ("purple", "Purple", ("#140c1e", "#241634", "#c08cff", "#e6dcf0", "#6a2ec8", "#ff9a3c", "#b4321e", "#746a84", "#1e1430", "#c08cff", "#3cd250")),
 )
 
 
@@ -669,6 +672,8 @@ def clean_options(raw):
            # Simon (2026-12-19: "We don't tell people ... that they can back out with both flippers"): inside a folder
            # on a Step screen the hint line takes turns with how to go back (pad_mode_runtime.c frame_remind_now)
            "remind": raw.get("remind") is not False,
+           # Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off")
+           "holdbar": raw.get("holdbar") is not False,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
            # Simon (2026-12-16): how many of the game's own entries come before our folders (None: after them all)
            "ours_pos": raw.get("ours_pos") if isinstance(raw.get("ours_pos"), int) and not isinstance(raw.get("ours_pos"), bool)
@@ -849,10 +854,10 @@ def save_options(project, **changes):
 #: Simon (2026-12-18: "allow the user to move and reposition all items on the preview screen"): PAD's own lines - a
 #: Step screen's help line and a List's panel - moved by (dx, dy) on the 1360 x 768 screen (card ``helppos`` /
 #: ``listpos``); the game's own lines move as scene parts (start_screen.move_part)
-POS_KEYS = ("help", "list")
+POS_KEYS = ("help", "list", "bar")   # (2026-12-19: the Step screens' hold bar too)
 POS_MAX = 700
 OPTION_KEYS = ("pos", "style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
-               "dim", "see", "timer", "remind",
+               "dim", "see", "timer", "remind", "holdbar",
                "coop_names", "coop_hints", "step_text", "style_order", "shape_order")
 
 
@@ -892,7 +897,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
+                  "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "holdbar ", "barpos ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
                   "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
@@ -940,6 +945,8 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("list_timer off")
     if not opts["remind"]:
         out.append("remind off")
+    if not opts["holdbar"]:
+        out.append("holdbar off")
     for k in POS_KEYS:                                  # Simon (2026-12-18): PAD's own lines moved on the preview
         if k in opts.get("pos", {}):
             out.append("%spos %d %d" % (k, opts["pos"][k][0], opts["pos"][k][1]))

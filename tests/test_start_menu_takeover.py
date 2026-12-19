@@ -409,3 +409,21 @@ def test_the_lists_look_and_the_way_back_are_settings_on_the_card():
     pm = open(os.path.join(os.path.dirname(__file__), "..", "pinball_decryptor", "webui", "static", "js", "tabs",
                            "practice_map.js"), encoding="utf-8").read()
     assert "List look" in pm and "Tell players how to go back" in pm and "pm-l-timer" in pm
+
+
+def test_the_hold_bar_is_on_by_default_moves_and_has_its_own_colours():
+    """Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off. Also make it visible and
+    moveable in the preview window ... allow the user to change colours"; "Remove the "BACK" - replace with the progress
+    bar going full green for 2 seconds"): `holdbar off` only when switched off, `barpos` where the owner moved it,
+    `color bar` / `color bardone` its colours - every scheme has them."""
+    assert PMn.clean_options({})["holdbar"] is True
+    o = PMn.clean_options({"holdbar": False, "pos": {"bar": [10, -20]}, "colors": {"bar": "#123456", "bardone": "#00ff00"}})
+    lines = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o).splitlines()
+    for ln in ("holdbar off", "barpos 10 -20", "color bar 123456", "color bardone 00ff00"):
+        assert ln in lines
+    assert all(len(cols) == len(PMn.COLORS) for _k, _n, cols in PMn.SCHEMES)
+    src = _rt()
+    for bit in ('str_eq(p, "holdbar off")', 'str_starts(p, "barpos ")', '"bar", "bardone" };',
+                "#define FBACK_FLASH_MS 2000ul", "flist_col[FC_BARDONE]"):
+        assert bit in src
+    assert 'pw_word(PW_BACK, "BACK"), 680.0f' not in src                    # (no BACK word flashed any more)

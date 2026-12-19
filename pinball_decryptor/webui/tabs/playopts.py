@@ -280,7 +280,7 @@ class PlayOptionsTab(TabService):
             return False
         changes = {k: changes[k] for k in ("style", "top_style", "top", "hold", "hold_ms", "action", "colors", "width", "rows",
                                                 "text", "words", "coop_names", "coop_own", "coop_hints", "own_order", "own_hide", "own_text", "step_text", "chal_hide", "style_order", "shape_order", "ours_pos", "pos",
-                                                "dim", "see", "timer", "remind")
+                                                "dim", "see", "timer", "remind", "holdbar")
                    if k in changes}
         if any(PMn.why_not(PMn.options(project), k, v, PMn.load(project)) for k, v in changes.items() if k in ("style", "top_style", "hold")):
             self.publish()

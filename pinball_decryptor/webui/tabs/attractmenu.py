@@ -378,7 +378,7 @@ class AttractMenuTab(TabService):
         if not project:
             return False
         dx, dy = float(dx), float(dy)
-        if node in ("help", "list"):
+        if node in ("help", "list", "bar"):
             from ...plugins.stern import practice_menu as PM
             pos = dict(PM.options(project).get("pos", {}))
             pos[node] = [round(dx), round(dy)]

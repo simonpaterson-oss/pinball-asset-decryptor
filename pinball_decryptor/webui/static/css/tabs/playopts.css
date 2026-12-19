@@ -433,3 +433,8 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .pm-look .pm-gk { grid-column: 1 / -1; }
 .pm-look input[type=range] { width: 100%; accent-color: var(--accent); }
 .pm-look-n { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+/* Simon (2026-12-19): the hold's bar, as pad_mode_runtime.c fhold_bar draws it - a track, part filled in its color */
+.pm-s-holdbar, .pm-l-holdbar { background: color-mix(in srgb, var(--c-strip, #1c2233) 84%, white); pointer-events: auto; }
+.pm-s-holdbar i, .pm-l-holdbar i { display: block; width: 60%; height: 100%; background: var(--c-bar, #ffc828); }
+.pm-s-holdbar { position: absolute; height: .8%; min-height: 3px; z-index: 2; }
+.pm-l-holdbar { height: calc(.45cqw * var(--t, 1)); margin: 0 calc(4.4cqw * var(--t, 1)) calc(.6cqw * var(--t, 1)); }

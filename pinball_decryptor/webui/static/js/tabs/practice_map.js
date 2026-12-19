@@ -288,8 +288,12 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const [align, setAlign] = useState(true);
   const mv = useMoveParts(() => setMoveRev((r) => r + 1));
   useEffect(() => { if (moving) mv.load(); }, [moving]);   // (read again when the lines are about to be moved)
-  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75 });
+  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false, barW });
   const lopt = m.options || {};                          // Simon (2026-12-19): the List's look - as dark behind,
+  const scrCols = (m.screen || {}).colors || {};
+  const vars0 = Object.keys(scrCols).map((k) => `--c-${k}:${scrCols[k]}`).join(";");
+  const barW = 1360 * ((m.screen || {}).width || 75) / 100 - 120 * (((m.screen || {}).text || 100) / 100);   // as flist_w - 120 t
+  const barAt = ((lopt.pos || {}).bar) || [0, 0];
   const dimPct = lopt.dim == null ? 60 : lopt.dim, seePct = lopt.see == null ? 100 : lopt.see;   // as solid, a timer
   const shot = useShot(inList ? { dim: true, dim_pct: dimPct, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
@@ -411,6 +415,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
           onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
         : html`<div class="pm-l-help sm-editable" title=${`The help for this kind of row${fHere ? ", in this folder and the folders inside it" : ""}. Click to change it. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.`}
             onClick=${() => setZoneEdit("lhelp")}>${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
+      ${lopt.holdbar === false ? null : html`<div class="pm-l-holdbar" title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Switch it off in Buttons."><i></i></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
@@ -423,6 +428,9 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
             onClick=${() => { if (canName && !inside) setEditing("name"); }}>${bigLine}${canName && !inside ? html`<span class="sm-pencil">✎</span>` : null}</div>`}
       <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
       <div class="pm-s-help">${shot || inList ? "" : helpLine.split("\n").join("  |  ")}</div>
+      ${/* Simon (2026-12-19: "make it visible and moveable in the preview window"): the hold's bar, part filled */""}
+      ${inList || lopt.holdbar === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
+        title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Move it with ENABLE MOVEABLE TEXT."><i></i></div>`}
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
     </div>
@@ -516,6 +524,12 @@ export function StyleBar({ m }) {
         <input type="checkbox" checked=${opts.remind !== false} disabled=${opts.hold === "none"}
           onChange=${(e) => set("remind", e.currentTarget.checked)} />
         <span>Tell players how to go back</span></label>
+      ${/* Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off") */""}
+      <label class="pm-gbox pm-gtick" title=${opts.hold === "none" ? "There is no hold to go back."
+          : "A bar fills while the player holds to go back, then shows full for 2 seconds once it has gone back. Its colors are in List colors."}>
+        <input type="checkbox" checked=${opts.holdbar !== false} disabled=${opts.hold === "none"}
+          onChange=${(e) => set("holdbar", e.currentTarget.checked)} />
+        <span>Show a bar while holding</span></label>
     </div>
     <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
       <p class="eyebrow">List size</p>
@@ -666,7 +680,7 @@ function useMoveParts(onMoved) {
   return { parts, load, gridPx, setGridPx, undo, save, back, allBack };
 }
 
-function moveBoxes(parts, { inList, helpOn, width }) {
+function moveBoxes(parts, { inList, helpOn, width, barOn, barW }) {
   if (!parts) return [];
   const pad = parts.pad || {};
   const boxes = [];
@@ -677,6 +691,10 @@ function moveBoxes(parts, { inList, helpOn, width }) {
   if (helpOn && !inList) {
     const o = pad.help || [0, 0];
     boxes.push({ key: "help", node: "help", name: "Help line (drawn by PAD)", rect: [380, 474, 980, 508], off: o, pad: true });
+  }
+  if (barOn && !inList) {                                // Simon (2026-12-19): the hold's bar (pad_mode_runtime.c fbar_dx)
+    const o = pad.bar || [0, 0];
+    boxes.push({ key: "bar", node: "bar", name: "Hold bar (drawn by PAD)", rect: [680 - barW / 2, 510, 680 + barW / 2, 528], off: o, pad: true });
   }
   if (inList) {
     const o = pad.list || [0, 0], w = STAGE_W * width / 100;
