@@ -284,6 +284,8 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const helpLine = helpOf ? (helpOf.phrases || []).join("\n") : "";
   const [moving, setMoving] = useState(false);          // Simon (2026-12-18): the preview's lines moved by dragging
   const [moveRev, setMoveRev] = useState(0);             // (the picture drawn again after a move)
+  const [grid, setGrid] = useState(true);                // Simon (2026-12-19): Grid and Align switched on the move button
+  const [align, setAlign] = useState(true);
   const shot = useShot(inList ? { dim: true, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
     if (phr.length < 2 || inList) return;
@@ -397,7 +399,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   return html`<div class="pm-screen-wrap">
     <div class=${cx("pm-screen", shot && "pm-real")} tabindex="0" onKeyDown=${key} title="Click here to use the keyboard. Left and Right: the flipper buttons. Up: Action. Enter: Start. Down: hold the flippers.">
       ${shot ? html`<img class="pm-s-shot" src=${shot} alt="" draggable=${false} />` : null}
-      ${moving ? html`<${MoveLayer} inList=${inList} helpOn=${!!helpLine} width=${scr.width || 75} onMoved=${() => setMoveRev((r) => r + 1)} />` : zoneEls}
+      ${moving ? html`<${MoveLayer} inList=${inList} helpOn=${!!helpLine} width=${scr.width || 75} grid=${grid} align=${align} onMoved=${() => setMoveRev((r) => r + 1)} />` : zoneEls}
       <div class="pm-s-title">${shot ? "" : scr.title}</div>
       ${shot || inList ? html`<div class="pm-s-group"></div>` : editing === "name" ? html`<div class="pm-s-group pm-s-editing">${nameEdit()}</div>`
         : html`<div class=${cx("pm-s-group", canName && "sm-editable")} title=${tipName}
@@ -408,18 +410,31 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${listView}
     </div>
     <div class="pm-pad">
-      <${Button} size="sm" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
-      <${Button} size="sm" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
+      <${Button} size="sm" cls="pm-padbtn" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
+      <${Button} size="sm" cls="pm-padbtn" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
         title=${cur && cur.kind === "back" ? "Action: goes back a level." : opens ? "Action: opens it." : "Action opens folders only."}>Action<//>
-      <${Button} size="sm" onClick=${start} title="Start: plays what is shown. On a folder, a back row or an entry not set up yet, it starts a normal game.">Start<//>
-      <${Button} size="sm" iconRight="right" onClick=${() => step(1)} title=${inList ? "Right flipper: the row below." : "Right flipper: the next one."}>Right flipper<//>
+      <${Button} size="sm" cls="pm-padbtn" onClick=${start} title="Start: plays what is shown. On a folder, a back row or an entry not set up yet, it starts a normal game.">Start<//>
+      <${Button} size="sm" cls="pm-padbtn" iconRight="right" onClick=${() => step(1)} title=${inList ? "Right flipper: the row below." : "Right flipper: the next one."}>Right flipper<//>
     </div>
-    ${opts.hold !== "none" ? html`<div class="pm-pad"><${Button} size="sm" onClick=${bothHeld} disabled=${!cur}
+    ${opts.hold !== "none" ? html`<div class="pm-pad pm-pad-mid"><${Button} size="sm" cls="pm-padbtn" onClick=${bothHeld} disabled=${!cur}
       title=${nav.folders.length ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`}>${
         { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
-    <div class="pm-pad"><${Button} size="sm" kind=${moving ? "primary" : "ghost"} onClick=${() => setMoving((v) => !v)}
-      title="Drag the lines on the screen above to move them. The machine shows them where you put them.">${moving ? "Done moving lines" : "Move lines"}<//></div>
+    <div class="pm-pad pm-pad-mid">
+      <div class=${cx("pm-movebtn", moving && "on")} role="button" tabindex="0"
+        title=${moving ? "Stops moving the lines. They stay where you put them." : "Drag the lines on the screen above to move them. The machine shows them where you put them."}
+        onClick=${() => setMoving((v) => !v)} onKeyDown=${(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setMoving((v) => !v); } }}>
+        <span class="pm-movebtn-word">${moving ? "DISABLE MOVEABLE TEXT" : "ENABLE MOVEABLE TEXT"}</span>
+        <span class="pm-movebtn-sw">
+          <button type="button" class=${cx("pm-mini", grid && "on")} disabled=${!moving}
+            title=${moving ? "Lines jump to a grid while you drag them." : "Enable moveable text first."}
+            onClick=${(e) => { e.stopPropagation(); setGrid(!grid); }}>GRID ${grid ? "ON" : "OFF"}</button>
+          <button type="button" class=${cx("pm-mini", align && "on")} disabled=${!moving}
+            title=${moving ? "Lines line up with the other lines' edges and middles, and the screen's middle, while you drag them." : "Enable moveable text first."}
+            onClick=${(e) => { e.stopPropagation(); setAlign(!align); }}>ALIGN ${align ? "ON" : "OFF"}</button>
+        </span>
+      </div>
+    </div>
     <div class="pm-said small">${said || " "}</div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
@@ -588,11 +603,9 @@ function HintWords({ m, words, onSave }) {
 // moves are); PAD's own - the help line and a List's panel - keep their offsets in the menu's options (card helppos /
 // listpos). On the 1360 x 768 screen; snapped to a grid and to the other lines' edges and middles while dragging
 const STAGE_W = 1360, STAGE_H = 768, ALIGN_PX = 8;
-function MoveLayer({ inList, helpOn, width, onMoved }) {
+function MoveLayer({ inList, helpOn, width, grid, align, onMoved }) {
   const [parts, setParts] = useState(null);
-  const [grid, setGrid] = useState(true);
   const [gridPx, setGridPx] = useState(10);
-  const [align, setAlign] = useState(true);
   const [drag, setDrag] = useState(null);                 // {key, base: [x0,y0,x1,y1], off0: [dx,dy], dx, dy, guides}
   const [undo, setUndo] = useState([]);
   const layer = useRef(null);
@@ -680,10 +693,9 @@ function MoveLayer({ inList, helpOn, width, onMoved }) {
     ${(drag ? drag.guides : []).map((g, k) => html`<div key=${"g" + k} class=${cx("pm-move-guide", g.v ? "v" : "h")}
       style=${g.v ? { left: pct(g.at, STAGE_W) } : { top: pct(g.at, STAGE_H) }}></div>`)}
     <div class="pm-move-bar" onPointerDown=${(e) => e.stopPropagation()}>
-      <label title="Lines jump to a grid while you drag them."><input type="checkbox" checked=${grid} onChange=${(e) => setGrid(e.currentTarget.checked)} /> Snap to grid</label>
+      <span title="The grid's size on the machine's screen.">Grid</span>
       <select class="pm-sel" value=${String(gridPx)} disabled=${!grid} title="The grid's size on the machine's screen."
         onChange=${(e) => setGridPx(Number(e.currentTarget.value))}>${[5, 10, 20, 40].map((g) => html`<option value=${String(g)}>${g} px</option>`)}</select>
-      <label title="Lines line up with the other lines' edges and middles, and the screen's middle, while you drag them."><input type="checkbox" checked=${align} onChange=${(e) => setAlign(e.currentTarget.checked)} /> Align to other lines</label>
       <${Button} size="sm" disabled=${!undo.length} onClick=${back} title="Takes back the last move.">Undo<//>
       <${Button} size="sm" disabled=${!boxes.some((b) => b.off[0] || b.off[1])} onClick=${allBack} title="Puts every line back where the game has it.">Put all back<//>
     </div>
