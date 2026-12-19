@@ -441,7 +441,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       ${opts.hold !== "none" ? html`<${Button} size="sm" cls="pm-padbtn" onClick=${bothHeld} disabled=${!cur}
       title=${nav.folders.length ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
         : `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`}>${
-        { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//>` : null}
+        { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper", action: "Hold Action" }[opts.hold || "both"]}<//>` : null}
       <${Button} size="sm" cls="pm-padbtn" onClick=${start} title="Start: plays what is shown. On a folder, a back row or an entry not set up yet, it starts a normal game.">Start<//>
       <${Button} size="sm" cls="pm-padbtn" iconRight="right" onClick=${() => step(1)} title=${inList ? "Right flipper: the row below." : "Right flipper: the next one."}>Right flipper<//>
     </div>
@@ -474,11 +474,12 @@ export function StyleBar({ m }) {
   const anyList = opts.top_style === "list" || (function has(list) { return (list || []).some((n) => n.style === "list" || has(n.items)); })(m.tree);
   const off = !anyList;
   const why = "Only for a folder shown as a List. Pick List on a folder's box on the map first.";
-  const holdWords = { both: "Both flippers", left: "Left flipper", right: "Right flipper", none: "No hold" };
+  const holdWords = { both: "Both flippers", left: "Left flipper", right: "Right flipper", action: "Action", none: "No hold" };
   const holdTips = {
     both: "Hold both flipper buttons to go back a level.",
     left: "Hold the left flipper button to go back a level. Its first step is undone.",
     right: "Hold the right flipper button to go back a level. Its first step is undone.",
+    action: "Hold the Action button to go back a level. A quick press still opens a folder or takes BACK. Only Start plays an entry.",
     none: m.hold_none_why || "No hold: only the BACK step or row goes back.",
   };
   const cols = opts.colors || {};
@@ -505,12 +506,13 @@ export function StyleBar({ m }) {
         <span class="small">Plays the entry. On a folder, BACK or an entry not set up yet, it starts a normal game.</span></div>
       <div class="pm-gbox"><span class="pm-gk">Action on an entry</span>
         <${Seg} value=${opts.action} onChange=${(v) => set("action", v)} options=${[
-          { value: "play", label: "Plays it", title: "Action plays the entry. Start does the same." },
+          { value: "play", label: "Plays it", disabled: opts.hold === "action",
+            title: opts.hold === "action" ? "Action is held to go back, so only Start plays an entry." : "Action plays the entry. Start does the same." },
           { value: "none", label: "Does nothing", title: "Only Start plays an entry. Action opens folders and goes back on BACK." },
         ]} /></div>
       <div class="pm-gbox"><span class="pm-gk">Go back by holding</span>
         <${Seg} value=${opts.hold} onChange=${(v) => set("hold", v)}
-          options=${(m.holds || ["both", "left", "right", "none"]).map((h) => ({ value: h, label: holdWords[h],
+          options=${(m.holds || ["both", "left", "right", "action", "none"]).map((h) => ({ value: h, label: holdWords[h],
             disabled: h === "none" && !!m.hold_none_why, title: holdTips[h] }))} /></div>
       <div class="pm-gbox"><span class="pm-gk">Hold for</span>
         <select class="pm-sel" value=${String(opts.hold_ms)} disabled=${opts.hold === "none"}

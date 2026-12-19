@@ -427,3 +427,17 @@ def test_the_hold_bar_is_on_by_default_moves_and_has_its_own_colours():
                 "#define FBACK_FLASH_MS 2000ul", "flist_col[FC_BARDONE]"):
         assert bit in src
     assert 'pw_word(PW_BACK, "BACK"), 680.0f' not in src                    # (no BACK word flashed any more)
+
+
+def test_action_held_goes_back():
+    """Simon (2026-12-19: "a held action button to go back ... YUP!"): `back_hold action` - held, Action goes back (its
+    bar fills as a flipper hold's); a quick press acts when let go; an entry's Action does nothing, so only Start plays."""
+    o = PMn.clean_options({"hold": "action", "action": "play"})
+    assert (o["hold"], o["action"]) == ("action", "none")
+    lines = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=o).splitlines()
+    assert "back_hold action" in lines and "action_entry none" in lines
+    assert PMn.list_help(o)["folder"].endswith("HOLD ACTION: BACK")
+    src = _rt()
+    for bit in ("#define FHOLD_ACTION 4", 'str_eq(p + 10, "action") ? FHOLD_ACTION', '"   HOLD ACTION: BACK"',
+                '"HOLD ACTION TO GO BACK"', "took = challenge_frame_edge(id, 1);"):
+        assert bit in src

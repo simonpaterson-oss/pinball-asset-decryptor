@@ -121,7 +121,7 @@ TOPS = ("steps", "one")
 #: back (both flippers, one of them, or none), how long, and whether Action on an entry plays it (Start always plays:
 #: the game hears Start in a way PAD can't keep from it - emulator, 2026-12-14). A menu always keeps a way back: Step
 #: through has no BACK step, so it can't drop the hold (:func:`clean_options` puts both flippers back)
-HOLDS = ("both", "left", "right", "none")
+HOLDS = ("both", "left", "right", "action", "none")   # (Action held: Simon, 2026-12-19)
 #: Simon (2026-12-14: "expose this in PAD - max being full width (100%) x and y. Minimum - something appropriate. Also
 #: let user choose list length with mins and max"): the List's width in percent of the screen and its rows (11 rows and
 #: the help box fill the screen's height - pad_mode_runtime.c FLIST_ROWS_MAX)
@@ -757,6 +757,8 @@ def clean_options(raw):
         out["top_style"] = out["style"]
     if out["top_style"] == "step" and out["hold"] == "none":
         out["hold"] = "both"                            # no BACK step and no hold: no way back
+    if out["hold"] == "action":                         # Simon (2026-12-19): Action held goes back, so a quick press
+        out["action"] = "none"                          # can't play an entry - only Start plays then
     return out
 
 
@@ -1515,7 +1517,7 @@ def list_help(opts=None):
     """The List's button help for each kind of row, as pad_mode_runtime.c flist_help writes it for *opts*' hold."""
     o = clean_options(opts)
     hold = {"both": "   HOLD BOTH FLIPPERS: BACK", "left": "   HOLD LEFT FLIPPER: BACK",
-            "right": "   HOLD RIGHT FLIPPER: BACK", "none": ""}[o["hold"]]
+            "right": "   HOLD RIGHT FLIPPER: BACK", "action": "   HOLD ACTION: BACK", "none": ""}[o["hold"]]
     pad = {k: w for k, w, _n in WORDS}
     return {kind: o["words"].get("help_" + kind) or pad["help_" + kind] + hold
             for kind in ("entry", "folder", "hold", "back")}

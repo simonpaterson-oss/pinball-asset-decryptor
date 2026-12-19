@@ -19052,7 +19052,11 @@ static unsigned long flist_both_ms;             /* both flippers down since */
 #define FHOLD_LEFT 1
 #define FHOLD_RIGHT 2
 #define FHOLD_BOTH 3
+/* Simon (2026-12-19: "a held action button to go back ... YUP!"): `back_hold action` - Action held goes back; a
+ * quick press does what Action does (opens a folder, takes BACK) when it is let go; an entry's Action does nothing */
+#define FHOLD_ACTION 4
 static int fhold_side = FHOLD_BOTH;
+static int fact_held;                               /* Action down on the menu, waiting: a press or the hold */
 #if !PM_A64
 static void flist_color_line(const char *p);        /* the List's drawing, below */
 #endif
@@ -19894,7 +19898,8 @@ static const char *frame_remind_now(void)
     if (!(frame_on && frame_ms && pm_ms() - (frame_ms & ~1ul) <= 1000ul)) return 0;
     if ((pm_ms() / FREMIND_MS) % 2ul == 0ul) return 0;
     return fhold_side == FHOLD_LEFT ? "HOLD LEFT FLIPPER TO GO BACK"
-         : fhold_side == FHOLD_RIGHT ? "HOLD RIGHT FLIPPER TO GO BACK" : "HOLD BOTH FLIPPERS TO GO BACK";
+         : fhold_side == FHOLD_RIGHT ? "HOLD RIGHT FLIPPER TO GO BACK"
+         : fhold_side == FHOLD_ACTION ? "HOLD ACTION TO GO BACK" : "HOLD BOTH FLIPPERS TO GO BACK";
 }
 
 /* the hint line under the menu on a folder (tests lift it verbatim) */
@@ -26089,6 +26094,28 @@ static int challenge_frame_edge(unsigned id, int press)
                     say("challenge menu: both flippers down on MODE CHALLENGE - held %lu ms is BACK", fhold_need);
                 return 1;
             }
+        }
+    }
+    if (fhold_side == FHOLD_ACTION && id && id == frame_act_id()) {   /* Simon (2026-12-19): Action is the hold */
+        static int replay;
+        if (!press && fact_held) {                            /* let go before the hold: the press, now */
+            int took;
+            fact_held = 0;
+            fone_ms = 0;
+            frame_eat_id = 0;
+            replay = 1;
+            took = challenge_frame_edge(id, 1);
+            replay = 0;
+            frame_eat_id = 0;                                 /* (its release has been) */
+            return took;
+        }
+        if (press && !replay && frame_on && !frame_released && !sty_menu_up() && frame_ms
+            && pm_ms() - (frame_ms & ~1ul) <= 500ul) {
+            frame_eat_id = id;                                /* kept from the game until it is let go */
+            fact_held = 1;
+            fone_ms = pm_ms() | 1ul;
+            say("challenge menu: Action down - held %lu ms is BACK, let go sooner it acts", fhold_need);
+            return 1;
         }
     }
     if (!press) {
@@ -41230,7 +41257,9 @@ static void msel_arm(void)
                 flist_on = 1;
             } else if (str_starts(p, "back_hold ")) {         /* Simon (2026-12-14): the modder's controls */
                 fhold_side = str_eq(p + 10, "left") ? FHOLD_LEFT : str_eq(p + 10, "right") ? FHOLD_RIGHT
+                           : str_eq(p + 10, "action") ? FHOLD_ACTION
                            : str_eq(p + 10, "none") ? FHOLD_NONE : FHOLD_BOTH;
+                if (fhold_side == FHOLD_ACTION) fact_entry_none = 1;   /* (2026-12-19: only Start plays then) */
             } else if (str_starts(p, "back_ms ")) {
                 p += 8;
                 fhold_need = (unsigned long)number(&p, &ok);
@@ -42014,13 +42043,14 @@ static int flist_font(void)
 static const char *flist_help(int kind)
 {
     static char w[96];
-    static const char *const hold[4] = { "", "   HOLD LEFT FLIPPER: BACK", "   HOLD RIGHT FLIPPER: BACK",
-                                         "   HOLD BOTH FLIPPERS: BACK" };   /* Simon (2026-12-14): the modder's hold */
+    static const char *const hold[5] = { "", "   HOLD LEFT FLIPPER: BACK", "   HOLD RIGHT FLIPPER: BACK",
+                                         "   HOLD BOTH FLIPPERS: BACK", "   HOLD ACTION: BACK" };   /* Simon (2026-12-14):
+                                                                     * the modder's hold (Action's: 2026-12-19) */
     pm_snprintf(w, sizeof w, "%s%s", kind == 1 ? pw_word_at(PW_HELP_FOLDER, "FLIPPERS: UP / DOWN   ACTION: OPEN   START: PLAY")
                 : kind == 2 ? pw_word_at(PW_HELP_HOLD, "FLIPPERS: UP / DOWN   NOT SET UP YET")
                 : kind == 3 ? pw_word_at(PW_HELP_BACK, "FLIPPERS: UP / DOWN   ACTION: BACK")
                 : pw_word_at(PW_HELP_ENTRY, "FLIPPERS: UP / DOWN   START: PLAY"),     /* Simon (2026-12-15): the folder's own */
-                pw_owner(PW_HELP_ENTRY + (kind == 1 ? 1 : kind == 2 ? 2 : kind == 3 ? 3 : 0)) ? "" : hold[fhold_side & 3]);
+                pw_owner(PW_HELP_ENTRY + (kind == 1 ? 1 : kind == 2 ? 2 : kind == 3 ? 3 : 0)) ? "" : hold[fhold_side >= 0 && fhold_side <= 4 ? fhold_side : 0]);
     return w;
 }
 
@@ -42459,6 +42489,10 @@ static void fatt_tick(void)
 static void flist_stale(void)
 {
     fatt_tick();
+    if (fact_held && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) {   /* (2026-12-19: the menu went while */
+        fact_held = 0;                                        /* Action was down - nothing waits on it) */
+        fone_ms = 0;
+    }
     if (flist_both_ms && pm_ms() - (flist_both_ms & ~1ul) >= fhold_need) {
         flist_both_ms = 0;
         flist_back = 1;
@@ -42467,6 +42501,7 @@ static void flist_stale(void)
     }
     if (fone_ms && pm_ms() - (fone_ms & ~1ul) >= fhold_need) {   /* Simon (2026-12-14): one flipper held */
         fone_ms = 0;
+        fact_held = 0;                                        /* (Action's hold: no press when it is let go) */
         if (flist_snap_ms) {                                  /* the step its press made, undone */
             str_copy(frame_path, sizeof frame_path, flist_snap_path, sizeof flist_snap_path);
             frame_sub = flist_snap_sub;
@@ -42475,7 +42510,8 @@ static void flist_stale(void)
         }
         flist_back = 1;
         fback_ms = pm_ms() | 1ul;
-        say("challenge menu: the %s flipper held %lu ms - BACK", fhold_side == FHOLD_LEFT ? "left" : "right", fhold_need);
+        say("challenge menu: the %s held %lu ms - BACK", fhold_side == FHOLD_LEFT ? "left flipper"
+            : fhold_side == FHOLD_ACTION ? "Action button" : "right flipper", fhold_need);
     }
     if (flist_up && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 300ul)) {
         say("challenge menu: the start menu's frame stopped - the practice list goes");
