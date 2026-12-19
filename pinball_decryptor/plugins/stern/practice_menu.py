@@ -681,6 +681,9 @@ def clean_options(raw):
            "remind": raw.get("remind") is not False,
            # Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off")
            "holdbar": raw.get("holdbar") is not False,
+           # Simon (2026-12-19: "disable the progress bar only in attract mode, only in start menu")
+           "bar_attract": raw.get("bar_attract") is not False,
+           "bar_menu": raw.get("bar_menu") is not False,
            "track": raw.get("track") if raw.get("track") in TRACKS else 100,
            "coop_own": raw.get("coop_own") if raw.get("coop_own") in COOP_OWN else COOP_OWN[0],
            # Simon (2026-12-16): how many of the game's own entries come before our folders (None: after them all)
@@ -867,7 +870,7 @@ def save_options(project, **changes):
 POS_KEYS = ("help", "list", "bar")   # (2026-12-19: the Step screens' hold bar too)
 POS_MAX = 700
 OPTION_KEYS = ("pos", "style", "top_style", "hold", "hold_ms", "action", "colors", "width", "rows", "text", "words",
-               "dim", "see", "timer", "remind", "holdbar", "track",
+               "dim", "see", "timer", "remind", "holdbar", "track", "bar_attract", "bar_menu",
                "coop_names", "coop_hints", "step_text", "style_order", "shape_order")
 
 
@@ -907,7 +910,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
     lines = text.splitlines()
     tree_words = ("ftq_time ", "mode ", "mode\t", "start ", "hold ", "modes_folder ", "ftq_folder ", "style ",
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
-                  "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "holdbar ", "barpos ", "bar_track ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
+                  "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "holdbar ", "holdbar_attract ", "holdbar_menu ", "barpos ", "bar_track ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
                   "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
@@ -957,6 +960,10 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("remind off")
     if not opts["holdbar"]:
         out.append("holdbar off")
+    if not opts["bar_attract"]:
+        out.append("holdbar_attract off")
+    if not opts["bar_menu"]:
+        out.append("holdbar_menu off")
     if opts["track"] != 100:
         out.append("bar_track %d" % opts["track"])
     for k in POS_KEYS:                                  # Simon (2026-12-18): PAD's own lines moved on the preview

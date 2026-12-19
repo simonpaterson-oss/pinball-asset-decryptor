@@ -18600,6 +18600,9 @@ static int fmenu_secs = -1, fremind = 1;
 /* Simon (2026-12-19: "Make the progress bar work by default but allow user to turn it off. Also make it visible and
  * moveable in the preview window"): `holdbar off` no bar; `barpos <dx> <dy>` the Step screens' bar moved */
 static int fholdbar = 1, fbar_dx, fbar_dy;
+/* Simon (2026-12-19: "disable the progress bar only in attract mode, only in start menu"): `holdbar_attract off`,
+ * `holdbar_menu off` - the bar left out there only */
+static int fbar_att = 1, fbar_menu = 1;
 /* Simon (2026-12-19: "change the hold bar progress back from nothing to any colour and transparency level"):
  * `bar_track <percent>` how solid the bar's background is (0: none) - its colour is `color bartrack` */
 static int fbar_track = 100;
@@ -19568,7 +19571,7 @@ static void challenge_menu_frame(pm_reg *r)
     if (fatt_ms && (!frame_ms || pm_ms() - (frame_ms & ~1ul) > 1000ul)) {   /* Simon (2026-12-19): opened by the */
         say("challenge menu: the start menu opened %lu ms after both flippers went down", pm_ms() - (fatt_ms & ~1ul));
         fatt_ms = 0;                                        /* hold in attract - its bar full and green for 2 s */
-        fback_ms = pm_ms() | 1ul;
+        if (fbar_att) fback_ms = pm_ms() | 1ul;            /* (the attract bar's own: off with it) */
     }
     frame_ms = pm_ms() | 1ul;
     /* PAD-1715: the folders - only where Start on one can be held back (the game's start wrapped; a `moved` menu has
@@ -41302,6 +41305,10 @@ static void msel_arm(void)
                 fremind = 0;
             } else if (str_eq(p, "holdbar off")) {
                 fholdbar = 0;
+            } else if (str_eq(p, "holdbar_attract off")) {   /* Simon (2026-12-19): only there */
+                fbar_att = 0;
+            } else if (str_eq(p, "holdbar_menu off")) {
+                fbar_menu = 0;
             } else if (str_starts(p, "bar_track ")) {        /* Simon (2026-12-19): the hold bar's background */
                 long v;
                 p += 10;
@@ -42304,7 +42311,8 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
     int k, rows, first, n = m + 1, any_help = 0;
     unsigned at = 0, x;
     float track, thumb, top;
-    int hk = fholdbar ? fhold_steps() : 0, fl = fholdbar ? fback_flash() : 0, secs = flist_timer ? fmenu_secs : -1;
+    int hk = fholdbar && fbar_menu ? fhold_steps() : 0, fl = fholdbar && fbar_menu ? fback_flash() : 0,
+        secs = flist_timer ? fmenu_secs : -1;
     float see = (float)flist_see / 100.0f;                  /* Simon (2026-12-19): how solid the panel is */
     pm_snprintf(key, sizeof key, "%s#%d#%d#%d#%d#%d", path, sub, m, hk, fl, secs);
     if (flist_up && str_eq(key, flist_key)) return;
@@ -42466,7 +42474,7 @@ static void fatt_tick(void)
     static int was = -1;
     const struct pm_mode *was_m = current;
     int k = 0, menu_up = frame_ms && pm_ms() - (frame_ms & ~1ul) <= 500ul;
-    if (fatt_ms && fholdbar && !menu_up && !flist_up && !shelp_up) {
+    if (fatt_ms && fholdbar && fbar_att && !menu_up && !flist_up && !shelp_up) {
         unsigned long d = pm_ms() - (fatt_ms & ~1ul);
         if (d > FATT_MS * 4ul) fatt_ms = 0;                 /* (held long with no menu: not the start menu's hold) */
         else {
@@ -42559,7 +42567,7 @@ static void shelp_show(const char *text)
     float sz = 30.0f, w1 = 0.0f, w2 = 0.0f, gapd = 0.0f, x0, y = 476.0f + (float)shelp_dy, room = 1160.0f;
     /* Simon (2026-12-19: "there is no visual sign the player has done this"): while a hold to go back is down, a bar
      * fills under the help line; when it has gone back, BACK flashes where the help line is */
-    int hk = fholdbar ? fhold_steps() : 0, fl = fholdbar ? fback_flash() : 0, words = text && text[0];
+    int hk = fholdbar && fbar_menu ? fhold_steps() : 0, fl = fholdbar && fbar_menu ? fback_flash() : 0, words = text && text[0];
     if ((!words && !hk && !fl) || flist_up) {
         if (shelp_up && !flist_up) {
             current = &drawn_owner;

@@ -309,7 +309,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const barW = 1360 * ((m.screen || {}).width || 75) / 100 - 120 * (((m.screen || {}).text || 100) / 100);   // as flist_w - 120 t
   const barAt = ((lopt.pos || {}).bar) || [0, 0];
   const trackPct = lopt.track == null ? 100 : lopt.track;   // (2026-12-19: the bar's background, how solid)
-  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false, barW });
+  const mvBoxes = moveBoxes(mv.parts, { inList, helpOn: !!helpLine, width: scr.width || 75, barOn: lopt.holdbar !== false && (lopt.bar_menu !== false || lopt.bar_attract !== false), barW });
   const dimPct = lopt.dim == null ? 60 : lopt.dim, seePct = lopt.see == null ? 100 : lopt.see;   // as solid, a timer
   const shot = useShot(inList ? { dim: true, dim_pct: dimPct, count, title, rev: moveRev } : { entry: bigLine, sub: smallLine, hint, count, title, help: helpLine, rev: moveRev });
   useEffect(() => {                                     // the other phrases' pictures made ahead, so the swap is quick
@@ -431,7 +431,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
           onClose=${() => setZoneEdit(null)} onSave=${(v) => edits.words(fHere, "help_" + kindOf(cur), v)} />`}</div>`
         : html`<div class="pm-l-help sm-editable" title=${`The help for this kind of row${fHere ? ", in this folder and the folders inside it" : ""}. Click to change it. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.`}
             onClick=${() => setZoneEdit("lhelp")}>${wordHere("help_" + kindOf(cur))[0] || help[kindOf(cur)] || ""}<span class="sm-pencil">✎</span></div>`}
-      ${lopt.holdbar === false ? null : html`<div class="pm-l-holdbar" style=${`--track:${trackPct}%`} title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Switch it off in Buttons."><i></i></div>`}
+      ${lopt.holdbar === false || lopt.bar_menu === false ? null : html`<div class="pm-l-holdbar" style=${`--track:${trackPct}%`} title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Switch it off in Buttons."><i></i></div>`}
     </div></div>`;
   }
   return html`<div class="pm-screen-wrap">
@@ -445,7 +445,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <div class="pm-s-entry">${shot || inList ? "" : smallLine}</div>
       <div class="pm-s-help">${shot || inList ? "" : helpLine.split("\n").join("  |  ")}</div>
       ${/* Simon (2026-12-19: "make it visible and moveable in the preview window"): the hold's bar, part filled */""}
-      ${inList || lopt.holdbar === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};--track:${trackPct}%;left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
+      ${inList || lopt.holdbar === false || lopt.bar_menu === false ? null : html`<div class="pm-s-holdbar" style=${`${vars0};--track:${trackPct}%;left:${(680 + barAt[0] - barW / 2) * 100 / 1360}%;top:${(516 + barAt[1]) * 100 / 768}%;width:${barW * 100 / 1360}%`}
         title="The bar that fills while the player holds to go back (shown part filled here). It goes full in its gone back color once it has gone back. Move it with ENABLE MOVEABLE ASSETS."><i></i></div>`}
       <div class="pm-s-hint">${inList || shot ? "" : hint}</div>
       ${listView}
@@ -548,6 +548,15 @@ export function StyleBar({ m }) {
         <input type="checkbox" checked=${opts.holdbar !== false} disabled=${opts.hold === "none"}
           onChange=${(e) => set("holdbar", e.currentTarget.checked)} />
         <span>Show a bar while holding</span></label>
+      ${/* Simon (2026-12-19: "disable the progress bar only in attract mode, only in start menu") */""}
+      <div class="pm-gbox pm-gsub">
+        <label class="pm-gtick" title=${opts.holdbar === false ? "The bar is switched off." : "The bar fills while both flippers are held in attract to open the start menu."}>
+          <input type="checkbox" checked=${opts.bar_attract !== false} disabled=${opts.holdbar === false}
+            onChange=${(e) => set("bar_attract", e.currentTarget.checked)} /><span>In attract</span></label>
+        <label class="pm-gtick" title=${opts.holdbar === false || opts.hold === "none" ? "The bar is switched off." : "The bar fills while the player holds to go back in the start menu."}>
+          <input type="checkbox" checked=${opts.bar_menu !== false} disabled=${opts.holdbar === false || opts.hold === "none"}
+            onChange=${(e) => set("bar_menu", e.currentTarget.checked)} /><span>In the start menu</span></label>
+      </div>
     </div>
     <div class=${cx("tree-panel pm-gp", off && "pm-gp-off")} title=${off ? why : ""}>
       <p class="eyebrow">List size</p>

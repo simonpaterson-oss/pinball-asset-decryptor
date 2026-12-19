@@ -463,3 +463,14 @@ def test_only_the_chosen_flipper_is_a_single_hold():
     src = _rt()
     assert "fhold_side != FHOLD_BOTH && id ==" not in src
     assert "(fhold_side == FHOLD_LEFT || fhold_side == FHOLD_RIGHT)" in src
+
+
+def test_the_hold_bar_can_be_left_out_in_attract_or_the_menu():
+    """Simon (2026-12-19: "disable the progress bar only in attract mode, only in start menu")."""
+    o = PMn.clean_options({})
+    assert o["bar_attract"] is True and o["bar_menu"] is True
+    lines = PMn.arrange("", PMn.clean(PMn.EXAMPLE), opts=PMn.clean_options({"bar_attract": False, "bar_menu": False})).splitlines()
+    assert "holdbar_attract off" in lines and "holdbar_menu off" in lines and "holdbar off" not in lines
+    src = _rt()
+    assert 'str_eq(p, "holdbar_attract off")' in src and 'str_eq(p, "holdbar_menu off")' in src
+    assert "fatt_ms && fholdbar && fbar_att" in src and "fholdbar && fbar_menu ? fhold_steps()" in src

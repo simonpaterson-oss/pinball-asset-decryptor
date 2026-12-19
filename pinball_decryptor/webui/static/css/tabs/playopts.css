@@ -441,3 +441,4 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* Simon (2026-12-19): a Not used item whose click shows what switches it on */
 .pm-dock .mm-tile.pm-off-link { cursor: pointer; }
 .pm-dock .mm-tile.pm-off-link:hover { outline: 1px dashed var(--accent); outline-offset: 1px; }
+.pm-gsub { flex-direction: row; gap: 18px; padding-left: 26px; }   /* (2026-12-19: where the bar shows) */
