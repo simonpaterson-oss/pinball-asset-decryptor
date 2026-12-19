@@ -454,3 +454,12 @@ def test_the_hold_bars_background_has_a_colour_and_how_solid():
     assert all(len(cols) == len(PMn.COLORS) for _k, _n, cols in PMn.SCHEMES)
     src = _rt()
     assert 'str_starts(p, "bar_track ")' in src and "flist_col[FC_BARTRACK], (float)fbar_track / 100.0f" in src
+
+
+def test_only_the_chosen_flipper_is_a_single_hold():
+    """Simon (2026-12-19, emulator: "holding both flippers ... does nothing when I am in it but holding just the right
+    flipper DOES work"): the one-flipper hold is the left or right one only - with Action's hold, or none, a flipper
+    held does not go back."""
+    src = _rt()
+    assert "fhold_side != FHOLD_BOTH && id ==" not in src
+    assert "(fhold_side == FHOLD_LEFT || fhold_side == FHOLD_RIGHT)" in src

@@ -26077,7 +26077,9 @@ static int challenge_frame_edge(unsigned id, int press)
             fone_ms = 0;
         } else {
             fms[me] = now | 1ul;
-            if (was && fhold_side != FHOLD_BOTH && id == (fhold_side == FHOLD_LEFT ? flist_l : flist_r))
+            if (was && (fhold_side == FHOLD_LEFT || fhold_side == FHOLD_RIGHT)   /* (2026-12-19, Simon in the emulator:
+                                                              * with the Action hold, or none, the right flipper held went back) */
+                && id == (fhold_side == FHOLD_LEFT ? flist_l : flist_r))
                 fone_ms = now | 1ul;                  /* Simon (2026-12-14): the one hold flipper down */
             if (was && switch_held(me ? flist_l : flist_r)) {
                 /* both flippers down in a list: this one kept from the game (Godzilla leaves its start menu on both);
