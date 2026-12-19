@@ -438,7 +438,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         </span>
       </div>
     </div>
-    <div class="pm-movebar-row"><${MoveBar} mv=${mv} on=${moving} boxes=${mvBoxes} /><div class="pm-said">${said || " "}</div></div>
+    <div class="pm-movebar-row"><${MoveBar} mv=${mv} on=${moving} boxes=${mvBoxes} /><div class="pm-said" title=${said || undefined}>${said || " "}</div></div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;
