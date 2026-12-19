@@ -18611,11 +18611,6 @@ static int fbar_track = 100;
 static unsigned long fatt_ms;
 static int fatt_up;
 #define FATT_MS 1000ul
-/* Simon (2026-12-19: "going into the Start Menu 2-3 seconds. Going back out.. off almost immediately"): BACK at the
- * top closes the menu, which took its drawing (the green bar too) off the glass at once - when that hold closed it,
- * and where its bar was last drawn, so the green stays its 2 s after the menu has gone */
-static unsigned long fleave_ms;
-static float fbar_lx, fbar_ly, fbar_lw, fbar_lh;
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
 static int flist_on, flist_up, flist_back, flist_root;
@@ -19665,7 +19660,6 @@ static void challenge_menu_frame(pm_reg *r)
                 say("challenge menu: BACK at the top of the start menu PAD draws - its countdown (%d s) run out, the start "
                     "menu closes", *secs);
                 *secs = -1;
-                if (fholdbar && fbar_menu) fleave_ms = pm_ms() | 1ul;   /* Simon (2026-12-19): its green stays */
                 r[breg] &= ~(lbit | rbit);
                 both = 0;
             }
@@ -42287,7 +42281,6 @@ static void flist_help_box(const char *text, float x, float y, float room)
 static void fhold_bar(float x, float y, float w, float h, int k, int done)
 {
     if (!fholdbar) return;
-    fbar_lx = x; fbar_ly = y; fbar_lw = w; fbar_lh = h;   /* (where the menu's green stays once it closed) */
     if (fbar_track > 0) pm_gfx_box(x, y, w, h, flist_col[FC_BARTRACK], (float)fbar_track / 100.0f, 0);
     if (done) pm_gfx_box(x, y, w, h, flist_col[FC_BARDONE], 1.0f, 0);
     else if (k) pm_gfx_box(x, y, w * (float)k / 20.0f, h, flist_col[FC_BAR], 1.0f, 0);
@@ -42511,35 +42504,6 @@ static void fatt_tick(void)
     current = was_m;
 }
 
-/* Simon (2026-12-19): the menu closed by BACK at its top - its bar full and green where it was, for the rest of its
- * 2 s, then off the glass (a new menu, or a game's start, takes it off sooner) */
-static void fleave_tick(void)
-{
-    static int up;
-    const struct pm_mode *was_m = current;
-    int menu_up = frame_ms && pm_ms() - (frame_ms & ~1ul) <= 300ul;
-    int on = fleave_ms && pm_ms() - (fleave_ms & ~1ul) < FBACK_FLASH_MS && fholdbar && fbar_menu && fbar_lw > 0.0f;
-    if (on && menu_up) return;                       /* (still up: the menu's own drawing shows it) */
-    if (!on || pm_in_game()) {
-        if (up && !flist_up && !shelp_up && !fatt_up) {
-            current = &drawn_owner;
-            pm_gfx_clear();
-            current = was_m;
-        }
-        up = 0;
-        fleave_ms = 0;
-        return;
-    }
-    if (up || flist_up || shelp_up) return;          /* (drawn once; the menu's drawing is still going) */
-    current = &drawn_owner;
-    if (pm_gfx_begin()) {
-        fhold_bar(fbar_lx, fbar_ly, fbar_lw, fbar_lh, 20, 1);
-        pm_gfx_end();
-        up = 1;
-    }
-    current = was_m;
-}
-
 static void flist_stale(void)
 {
     fatt_tick();
@@ -42577,7 +42541,6 @@ static void flist_stale(void)
         fback_ms = 0;                                         /* (2026-12-19: no BACK flash left over the game) */
         shelp_show(0);
     }
-    fleave_tick();
 }
 
 static void flist_hide(void)
