@@ -413,13 +413,13 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
       <${Button} size="sm" cls="pm-padbtn" icon="left" onClick=${() => step(-1)} title=${inList ? "Left flipper: the row above." : "Left flipper: the one before."}>Left flipper<//>
       <${Button} size="sm" cls="pm-padbtn" onClick=${action} disabled=${!opens && !(cur && cur.kind === "back")}
         title=${cur && cur.kind === "back" ? "Action: goes back a level." : opens ? "Action: opens it." : "Action opens folders only."}>Action<//>
+      ${opts.hold !== "none" ? html`<${Button} size="sm" cls="pm-padbtn" onClick=${bothHeld} disabled=${!cur}
+      title=${nav.folders.length ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
+        : `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`}>${
+        { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//>` : null}
       <${Button} size="sm" cls="pm-padbtn" onClick=${start} title="Start: plays what is shown. On a folder, a back row or an entry not set up yet, it starts a normal game.">Start<//>
       <${Button} size="sm" cls="pm-padbtn" iconRight="right" onClick=${() => step(1)} title=${inList ? "Right flipper: the row below." : "Right flipper: the next one."}>Right flipper<//>
     </div>
-    ${opts.hold !== "none" ? html`<div class="pm-pad pm-pad-mid"><${Button} size="sm" cls="pm-padbtn" onClick=${bothHeld} disabled=${!cur}
-      title=${nav.folders.length ? `Held for ${(opts.hold_ms || 1000) / 1000} s: back up a level.`
-        : `Held for ${(opts.hold_ms || 1000) / 1000} s: the start menu closes.`}>${
-        { both: "Hold both flippers", left: "Hold left flipper", right: "Hold right flipper" }[opts.hold || "both"]}<//></div>` : null}
     <div class="pm-pad pm-pad-mid">
       <div class=${cx("pm-movebtn", moving && "on")} role="button" tabindex="0"
         title=${moving ? "Stops moving the lines. They stay where you put them." : "Drag the lines on the screen above to move them. The machine shows them where you put them."}
@@ -435,7 +435,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
         </span>
       </div>
     </div>
-    <div class="pm-said small">${said || " "}</div>
+    <div class="pm-said">${said || " "}</div>
     <p class="hint">${shot ? "The game's own start menu, drawn by PAD from this project. Click any line to change it. A change to the game's own words shows on the Text tab too."
       : "PAD's drawing of a Spike 2 start menu. The machine shows its own background behind these words."}</p>
   </div>`;

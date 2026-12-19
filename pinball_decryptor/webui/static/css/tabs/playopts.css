@@ -106,21 +106,20 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .btn.pm-padbtn { border-color: var(--accent); font-size: 14px; font-weight: 600; justify-content: center; text-align: center; line-height: 1; padding: 0 12px; }
 .btn.pm-padbtn:hover:not(:disabled) { background: var(--accent-soft); color: var(--ink); }
 .btn.pm-padbtn:active:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-/* the move switch: a deep teal-to-violet bar, lit with a glow while the lines can be moved */
+/* the move switch (Simon, 2026-12-19: no gradient): solid, in the theme's blue - outlined while off, filled while on */
 .pm-movebtn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(100%, 440px); min-height: 38px; padding: 4px 6px 4px 16px;
-  box-sizing: border-box; border-radius: 8px; border: 1px solid #2aa3a3; cursor: pointer; user-select: none;
-  background: linear-gradient(100deg, #0f5e66, #3b3f8f); color: #e9fbff; font-family: var(--cond); font-weight: 700; font-size: 15px; letter-spacing: .04em;
-  transition: box-shadow .15s ease, filter .15s ease; }
-.pm-movebtn:hover { filter: brightness(1.12); }
-.pm-movebtn:active { filter: brightness(.92); }
-.pm-movebtn.on { background: linear-gradient(100deg, #16a3a3, #6b4fd8); border-color: #7ef0e6; box-shadow: 0 0 0 2px rgba(126, 240, 230, .25), 0 0 14px rgba(107, 79, 216, .45); }
+  box-sizing: border-box; border-radius: 8px; border: 2px solid var(--info); cursor: pointer; user-select: none;
+  background: var(--panel-2); color: var(--info); font-family: var(--cond); font-weight: 700; font-size: 15px; letter-spacing: .04em; }
+.pm-movebtn:hover { background: var(--info-soft); }
+.pm-movebtn.on { background: var(--info); color: var(--bg); }
 .pm-movebtn-sw { display: inline-flex; gap: 4px; }
-.pm-mini { min-height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid rgba(233, 251, 255, .55); background: rgba(0, 0, 0, .25); color: #e9fbff;
+.pm-mini { min-height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid currentColor; background: transparent; color: inherit;
   font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .03em; cursor: pointer; }
-.pm-mini.on { background: #e9fbff; color: #13314a; border-color: #e9fbff; }
-.pm-mini:hover:not(:disabled) { border-color: #fff; }
+.pm-mini.on { background: var(--info); color: var(--bg); border-color: var(--info); }
+.pm-movebtn.on .pm-mini { border-color: var(--bg); }
+.pm-movebtn.on .pm-mini.on { background: var(--bg); color: var(--info); }
 .pm-mini:disabled { opacity: .45; cursor: default; }
-.pm-said { min-height: 1.4em; color: #e8862a; }
+.pm-said { min-height: 1.4em; color: #e8862a; text-align: center; font-size: 13.5px; }
 /* Simon (2026-12-13): the Practice menu's style and the List drawn on the screen */
 .pm-style { display: grid; gap: 6px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line, #333); }
 .pm-style-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
