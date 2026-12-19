@@ -312,25 +312,36 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "Its name." }
     : { locked: cur && cur.kind === "time" ? "PAD names the practice lengths itself." : "" });
   const zones = !shot || inList ? [] : [
-    { id: "title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
+    { id: "title", part: "Title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
     ...(inside ? [
-      { id: "big", top: 36, h: 13, locked: "The open folder's name. Rename it on its box." },
-      { id: "sub", top: 49.5, h: 11.5, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
+      { id: "big", part: "Name line", top: 36, h: 13, locked: "The open folder's name. Rename it on its box." },
+      { id: "sub", part: "Line under the name", top: 49.5, h: 11.5, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
     ] : [
-      { id: "big", top: 36, h: 13, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
-      { id: "sub", top: 49.5, h: 11.5, locked: "" },
+      { id: "big", part: "Name line", top: 36, h: 13, ...(!cur ? {} : cur.kind === "back" ? wordZone("back", top, "The BACK step's name") : nameZone()) },
+      { id: "sub", part: "Line under the name", top: 49.5, h: 11.5, locked: "" },
     ]),
-    { id: "hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
+    { id: "hint", part: "Button hint", top: 65, h: 13, ...(!cur ? {} : hintKind === "game" && !playOwn ? gameZone(GAME_HINT, hint)
       : folderZone(hintKind === "game" ? "hint_play" : "hint_" + hintKind, hint, hintKind === "game" ? "The hint on an entry that plays"
         : hintKind === "open" ? "The hint on a folder" : hintKind === "hold" ? "The hint on an entry not set up yet" : "The hint on the BACK step")) },
-    { id: "cl", top: 78, h: 9, left: 2, w: 12, locked: "The game counts this down. Set its length in the Countdown box above." },
-    { id: "cr", top: 78, h: 9, left: 86, w: 12, locked: "The game counts this down. Set its length in the Countdown box above." },
-    { id: "foot", top: 89, h: 11, locked: "The game's prices and credits, from the machine's own settings." },
+    { id: "cl", part: "Countdown, left", top: 78, h: 9, left: 2, w: 12, locked: "The game counts this down. Set its length in the Countdown box above." },
+    { id: "cr", part: "Countdown, right", top: 78, h: 9, left: 86, w: 12, locked: "The game counts this down. Set its length in the Countdown box above." },
+    { id: "prices", part: "Prices", top: 89, h: 11, left: 2, w: 40, locked: "The game's prices, from the machine's own settings." },
+    { id: "credits", part: "Credits", top: 89, h: 11, left: 58, w: 40, locked: "The game's credits, from the machine's own settings." },
   ];
   const [zoneEdit, setZoneEdit] = useState(null);
   useEffect(() => { setZoneEdit(null); }, [curKey, inList]);
+  // Simon (2026-12-19): a line moved on the preview takes its click box with it - each box drawn where that line now is
+  // (start_screen.parts: the line's place with its move), a little bigger than the words; PAD's guess when unread
+  const zoneAt = (z) => {
+    const b = mvBoxes.find((x) => x.name === z.part);
+    if (!b) return { top: z.top + "%", height: z.h + "%", left: (z.left != null ? z.left : 6) + "%", width: (z.w != null ? z.w : 88) + "%" };
+    const x0 = b.rect[0] + b.off[0] - 14, x1 = b.rect[2] + b.off[0] + 14, y0 = b.rect[1] + b.off[1] - 6, y1 = b.rect[3] + b.off[1] + 6;
+    const L = Math.max(0, x0), T = Math.max(0, y0);
+    return { left: (100 * L / STAGE_W) + "%", top: (100 * T / STAGE_H) + "%",
+      width: (100 * (Math.min(STAGE_W, x1) - L) / STAGE_W) + "%", height: (100 * (Math.min(STAGE_H, y1) - T) / STAGE_H) + "%" };
+  };
   const zoneEls = zones.filter((z) => z.text !== undefined || z.locked !== undefined).map((z) => {
-    const style = { top: z.top + "%", height: z.h + "%", left: (z.left != null ? z.left : 6) + "%", width: (z.w != null ? z.w : 88) + "%" };
+    const style = zoneAt(z);
     if (z.locked !== undefined) return html`<div key=${z.id} class="pm-zone sm-locked" style=${style} title=${z.locked || ""}></div>`;
     if (zoneEdit === z.id) return html`<div key=${z.id} class="pm-zone pm-zone-on" style=${style}>
       <${EditBox} text=${z.text} max=${z.max} onClose=${() => setZoneEdit(null)} onSave=${z.save} /></div>`;
