@@ -18609,7 +18609,7 @@ static int fbar_track = 100;
 /* Simon (2026-12-19: "the progress bar doesn't appear in attract mode"): when both flippers went down together in
  * attract (the game opens its start menu once they have been held FATT_MS), and whether that bar is drawn */
 static unsigned long fatt_ms;
-static int fatt_up;
+static int fatt_up, fatt_sent;              /* (fatt_sent: the start menu signal sent for this hold) */
 #define FATT_MS 1000ul
 #define FLIST_BACK_MS 1000ul                    /* both flippers held this long: BACK */
 #define FLIST_UNDO_MS 300ul                     /* the second flipper this soon after the first: the first's step undone */
@@ -26066,6 +26066,7 @@ static int challenge_frame_edge(unsigned id, int press)
         if (!press) fatt_ms = 0;
         else if (!menu_up && !pm_in_game() && switch_held(id == flist_r ? flist_l : flist_r)) {
             fatt_ms = pm_ms() | 1ul;
+            fatt_sent = 0;
             say("challenge menu: both flippers down in attract - the bar fills while they are held");
         }
     }
@@ -42470,16 +42471,41 @@ static void flist_show(const char *path, int m, int sub, const char **names, con
  * to attract) takes the list off the glass */
 /* Simon (2026-12-19): the hold in attract - the bar filling where the Step screens draw it, until the menu opens or
  * the flippers are let go; off the glass after that */
+/* Simon (2026-12-19: "you have only altered it on the way OUT of the Start menu"): the game opens its start menu only
+ * once both flippers have been held its own ~1.2 s; held the owner's hold time (`back_ms`) the runtime sends the
+ * game's own start menu signal itself (the port's start_menu_signal, as Flipper Techniques' way back), from a process
+ * of its own as there */
+static void fatt_open_proc(void)
+{
+    pm_addr sig = fn("start_menu_signal"), arg = data("start_menu_signal_arg");
+    long id = pm_port_value("start_menu_signal_id", -1);
+    if (pm_in_game() || !sig || !arg || id < 0) return;
+    ((void (*)(unsigned, unsigned, unsigned, pm_addr))(unsigned long)sig)((unsigned)id, 0, 0, arg);
+    say("challenge menu: both flippers held %lu ms in attract - the game's start menu signal (%ld) sent", fhold_need, id);
+}
+static unsigned long fatt_need(void)
+{
+    return fn("start_menu_signal") && data("start_menu_signal_arg") && pm_port_value("start_menu_signal_id", -1) >= 0
+        && fhold_need < FATT_MS ? fhold_need : FATT_MS;
+}
+
 static void fatt_tick(void)
 {
     static int was = -1;
     const struct pm_mode *was_m = current;
     int k = 0, menu_up = frame_ms && pm_ms() - (frame_ms & ~1ul) <= 500ul;
     if (fatt_ms && fholdbar && fbar_att && !menu_up && !flist_up && !shelp_up) {
-        unsigned long d = pm_ms() - (fatt_ms & ~1ul);
+        unsigned long d = pm_ms() - (fatt_ms & ~1ul), need = fatt_need();
+        if (need < FATT_MS && d >= need && !fatt_sent) {
+            proc_create_fn mk = (proc_create_fn)(unsigned long)fn("proc_create");
+            unsigned pid = (unsigned)pm_port_value("show_proc", 0) & 0xffffu;
+            fatt_sent = 1;
+            if (!pid || !mk || !mk(pid + 53u, fatt_open_proc, 0))
+                say("challenge menu: the start menu signal could not be sent (no process) - the game opens it");
+        }
         if (d > FATT_MS * 4ul) fatt_ms = 0;                 /* (held long with no menu: not the start menu's hold) */
         else {
-            k = (int)(d * 20ul / FATT_MS);
+            k = (int)(d * 20ul / need);
             k = k < 1 ? 1 : k > 20 ? 20 : k;
         }
     }
