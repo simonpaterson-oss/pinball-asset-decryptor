@@ -42274,9 +42274,9 @@ static void flist_help_box(const char *text, float x, float y, float room)
 
 /* Simon (2026-12-19: "there is no visual sign the player has done this"): how far the hold to go back has got, 1-20
  * (0: none held), and whether it has just gone back - Simon (2026-12-19: "Remove the "BACK" - replace with the
- * progress bar going full green for 2 seconds"); Simon (2026-12-19: "maybe a 0.5 sec flash of green confirming", and
+ * progress bar going full green for 2 seconds"); Simon (2026-12-19: "maybe a 0.5 sec flash of green confirming", then "0.25secs of green confirm"; and
  * none once the menu has closed: "it looks weird on just a video") */
-#define FBACK_FLASH_MS 500ul
+#define FBACK_FLASH_MS 250ul
 /* the hold's bar - a track, filled `k` twentieths in its colour, or full in its done colour once it went back; none
  * with `holdbar off` */
 static void fhold_bar(float x, float y, float w, float h, int k, int done)
