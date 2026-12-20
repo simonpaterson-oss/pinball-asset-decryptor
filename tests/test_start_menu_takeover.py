@@ -331,7 +331,7 @@ def test_a_modes_own_challenge_is_on_the_map_and_placed(monkeypatch):
     monkeypatch.setattr(PM, "load", lambda project: PM.clean(tree))
     monkeypatch.setattr(PM, "load_unused", lambda project: [])
     shown = PM.shown_tree("p", [{"name": "Kaiju Rush", "folder": ""}, {"name": "Tank Run", "folder": "video modes"}])
-    assert shown[-1] == {"name": "KAIJU RUSH", "kind": "pmode", "items": []}
+    assert shown[-1] == {"name": "KAIJU RUSH", "kind": "pmode", "orig": "KAIJU RUSH", "items": []}   # (2026-12-20: the mode's own name kept)
     assert shown[0]["items"][-1]["name"] == "TANK RUN" and shown[0]["items"][-1]["kind"] == "pmode"
     text = PM.arrange("", PM.clean(shown))
     assert "place VIDEO MODES|TANK RUN" in text and "place |KAIJU RUSH" in text

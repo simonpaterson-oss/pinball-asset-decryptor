@@ -71,7 +71,7 @@ const KIND_TIP = {
   time: "A Flipper Techniques length. Start on it plays flipper practice for that long. Put it in any folder and rename it.",
   coop: "An entry that plays a game. Start on it plays the game and style picked on its box.",
   // Simon (2026-12-18: "make sure that any future play types that would need a start menu item - get one")
-  pmode: "One of your modes from the Modes tab. Start on it plays that mode. Its name is the mode's own.",
+  pmode: "One of your modes from the Modes tab. Start on it plays that mode. Click its name to rename it on the start menu.",
 };
 
 const nameOf = (t, max) => String(t || "").replace(/[/|]/g, " ").split(/\s+/).filter(Boolean).join(" ").toUpperCase().slice(0, max);
@@ -124,7 +124,9 @@ function listed(node, m) {
   return (node.items || []).some((n) => listed(n, m));
 }
 // an entry with several lengths opens, on the machine, as a folder of them (pad_mode_runtime.c tim_lengths)
-const timedFolder = (n) => !!n && (n.kind === "hold" || n.kind === "mode") && (n.times || []).length > 1;
+// Simon (2026-12-20: "we must always have the option to add a timer if possible"): every entry that plays something
+const TIMED = { hold: true, mode: true, coop: true, pmode: true };
+const timedFolder = (n) => !!n && TIMED[n.kind] && (n.times || []).length > 1;
 const opensAt = (n) => !!n && (OPENS[n.kind] || timedFolder(n));
 function kidsOf(node, m) {
   if (timedFolder(node)) return node.times.map((t) => ({ name: minutesWords(t), kind: "time", len: true }));
@@ -335,7 +337,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
   const folderZone = (k, shown, what) => ({ text: wordHere(k)[1] === "game" ? "" : shown, max: wordMost[k] || 42,
     save: (v) => edits.words(fHere, k, v),
     tip: `${what}${fHere ? ", in this folder and the folders inside it" : ""}. Leave it empty to use ${fHere ? "the words of the folder it is in" : "PAD's own words"}.` });
-  const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" || cur.kind === "time" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "Its name." }
+  const nameZone = () => (canName ? { text: cur.name, max: cur.kind === "mode" || cur.kind === "time" || cur.kind === "pmode" ? 39 : lim.name || 32, save: (v) => edits.rename(cur, folder, v), tip: "Its name." }
     : { locked: cur && cur.kind === "time" ? "PAD names the practice lengths itself." : "" });
   const zones = !shot || inList ? [] : [
     { id: "title", part: "Title", top: 17, h: 13, ...gameZone(scr.title || "", title) },
@@ -374,7 +376,7 @@ function StartScreen({ m, tree, nav, setNav, onShow, edits }) {
     return html`<div key=${z.id} class="pm-zone sm-editable" style=${style} title=${`${z.tip}\nClick to change it (up to ${z.max} characters).`}
       onClick=${() => setZoneEdit(z.id)}><span class="sm-pencil">✎</span></div>`;
   });
-  const nameEdit = () => html`<${EditBox} text=${cur.name} max=${cur.kind === "mode" || cur.kind === "time" ? 39 : lim.name || 32}
+  const nameEdit = () => html`<${EditBox} text=${cur.name} max=${cur.kind === "mode" || cur.kind === "time" || cur.kind === "pmode" ? 39 : lim.name || 32}
     onClose=${() => setEditing(null)} onSave=${(v) => edits.rename(cur, folder, v)} />`;
   const tipName = canName ? "Click to rename it" : cur && cur.kind === "time" ? "PAD names the practice lengths itself" : "";
   const lineEls = (x) => ((x && x.phrases) || []).map((p, k) => html`<span key=${k} class="pm-l-line">${p}</span>`);
@@ -890,7 +892,7 @@ function PlaysPick({ n, scr, coopOn, flipperOn, onPlays, onStyle }) {
   const stop = (e) => e.stopPropagation();
   const games = scr.coop_games || [];
   const ftq = n.kind === "time";
-  const tip = coopOn ? "What Start plays on this entry.\nNothing yet: a normal game.\nA game takes its timer off."
+  const tip = coopOn ? "What Start plays on this entry.\nNothing yet: a normal game."
     : "What Start plays on this entry. Co-op and team games need co-op on this card. Switch it on in Play options > Co-op & Teams.";
   return html`<span class="pm-coop-pick" onClick=${stop} onMouseDown=${stop}>
     <select class="mm-val" value=${n.kind === "coop" ? n.game || "coop" : ftq ? "ftq" : ""} title=${tip}
@@ -1253,18 +1255,16 @@ export function PracticeMap({ m }) {
       return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
     }
     if (to.kind === "flipper") return "This folder has its lengths already. Click its ⏱ to change them.";
-    if (to.kind === "coop") return "An entry that plays a game can't have a timer.";
     if (OPENS[to.kind]) return timedKids(to).length ? "" : `Nothing in ${to.name} can take a timer. Its entries have one already, or it holds only folders.`;
     if (to.kind === "time") return "A Flipper Techniques length is a time already. Pick its minutes on its box.";
-    if (to.kind === "pmode") return "Your mode runs its own rules, so it can't have a timer.";
-    if (to.kind !== "hold" && to.kind !== "mode") return "A timer goes on an entry or a game mode.";
+    if (!TIMED[to.kind]) return "A timer goes on an entry or a game mode.";
     return (to.times || []).length ? `${to.name} already has a timer. Click its ⏱ to change it.` : "";
   };
   // Simon (2026-12-15: "We should perhaps ask questions if the user wants to auto change a state"): a timer let go on a
   // folder (or on the Start menu box) asks whether every entry in it that has none should get one (a folder itself
   // has no timer)
   const timedKids = (f) => (f !== "root" && f.kind === "modes" ? (filledKids(f, m) || []).filter((g) => !(g.times || []).length)
-    : holdsOf(f).filter((n) => (n.kind === "hold" || n.kind === "mode") && !(n.times || []).length));
+    : holdsOf(f).filter((n) => TIMED[n.kind] && !(n.times || []).length));
   const [ask, setAsk] = useState(null);             // { kind: "timer" | "offflip", node }
   // a timer dragged off its box: taken off (Flipper Techniques' lengths are its entries - asked first)
   const offTimer = (who) => ({ start: () => setDrag({ kind: "timeroff", ...who }), end: () => { setDrag(null); setOver(null); } });
@@ -1284,11 +1284,11 @@ export function PracticeMap({ m }) {
   const timeThemAll = (f) => {                       // the question's yes: every entry in f without a timer gets one
     if (f === "root") {
       const next = copy(tree);
-      for (const n of next) if ((n.kind === "hold" || n.kind === "mode") && !(n.times || []).length) n.times = TIMER_START;
+      for (const n of next) if (TIMED[n.kind] && !(n.times || []).length) n.times = TIMER_START;
       return commit(next, null);
     }
     if (f.kind === "modes") return edit2(f, (_t, x) => { x.times = { ...(x.times || {}) }; for (const g of timedKids(f)) x.times[g.orig] = TIMER_START; return x; });
-    return edit2(f, (_t, x) => { for (const n of x.items || []) if ((n.kind === "hold" || n.kind === "mode") && !(n.times || []).length) n.times = TIMER_START; return x; });
+    return edit2(f, (_t, x) => { for (const n of x.items || []) if (TIMED[n.kind] && !(n.times || []).length) n.times = TIMER_START; return x; });
   };
   // Simon (2026-12-15: "a draggable "Add Help Text" docked item, when dragged to a folder it becomes a small attached
   // lozenge below the folder which can be clicked in and the text edited ... a similar look and feel with alternate text
@@ -1372,7 +1372,7 @@ export function PracticeMap({ m }) {
     commit(next, null, [...unused, n]);
   };
   const rename = (node, text) => {
-    const name = nameOf(text, node.kind === "mode" || node.kind === "time" ? 39 : lim.name);
+    const name = nameOf(text, node.kind === "mode" || node.kind === "time" || node.kind === "pmode" ? 39 : lim.name);
     if (!name || name === node.name) return;
     edit2(node, (t, n) => { n.name = name; pickIn(t, n); return null; });
   };
@@ -1525,7 +1525,7 @@ export function PracticeMap({ m }) {
   const BOX_KINDS = ["folder", "hold", "coop", "pmode", "mode", "time"];
   const edits = {
     setOpts, optsNow,
-    canName: (c) => !!c && !c.len && c.kind !== "pmode" && (c.kind === "mode" || (!c.of && BOX_KINDS.includes(c.kind))),
+    canName: (c) => !!c && !c.len && (c.kind === "mode" || (!c.of && BOX_KINDS.includes(c.kind))),
     canHelp: (c) => !!c && !c.len && (c.of ? true : BOX_KINDS.includes(c.kind)),
     rename: (c, _f, v) => (c.of ? renameGen(c, v) : rename(c, v)),
     help: (c, _f, v) => (c.of ? helpGen(c, v) : setHelp(c, v)),
@@ -1648,7 +1648,7 @@ export function PracticeMap({ m }) {
     onDragStart: (e) => { e.dataTransfer.setData("text/plain", "x"); setDrag(what); },
     onDragEnd: () => { setDrag(null); setOver(null); },
   });
-  const nameEl = (n, pre) => n.kind === "pmode" ? html`<span class="mm-name" title="The mode's own name. Change it on the Modes tab.">${n.name}</span>${pre}` : html`<${MapName} tip="Click to rename it." value=${n.name} placeholder=${n.name} max=${n.kind === "mode" || n.kind === "time" ? 39 : lim.name} editing=${edit === n}
+  const nameEl = (n, pre) => html`<${MapName} tip="Click to rename it." value=${n.name} placeholder=${n.name} max=${n.kind === "mode" || n.kind === "time" || n.kind === "pmode" ? 39 : lim.name} editing=${edit === n}
     onEdit=${(on) => setEdit(on ? n : null)} onSave=${(v) => rename(n, v)} />${pre}`;
 
   const coopOn = !!scr.coop_on;
@@ -1660,7 +1660,7 @@ export function PracticeMap({ m }) {
       const mins = Number(String(v).slice(4)) || 10;
       if (x.kind !== "time" || wasDefault) x.name = minutesWords(mins);
       x.kind = "time"; x.minutes = mins; delete x.game; delete x.coop_style; delete x.times;
-    } else if (v) { x.kind = "coop"; x.game = v; x.coop_style = v === "comp" ? "normal" : x.coop_style || (GAME_OWN(v) ? "normal" : "ask"); delete x.times; delete x.minutes; }
+    } else if (v) { x.kind = "coop"; x.game = v; x.coop_style = v === "comp" ? "normal" : x.coop_style || (GAME_OWN(v) ? "normal" : "ask"); delete x.minutes; }
     else { x.kind = "hold"; delete x.game; delete x.coop_style; delete x.minutes; }
     if (wasDefault && x.kind !== "time") x.name = "NEW ENTRY";
     return null;
@@ -1693,7 +1693,7 @@ export function PracticeMap({ m }) {
     return html`<div class="pm-loz-pop" style=${{ left: Math.max(0, Math.min(left * fit, W * fit - 460)) + "px", top: top * fit + "px" }}
         onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}>
       ${loz.what === "alt"
-        ? html`<${PhraseBox} sel=${x} max=${x.kind === "mode" || x.kind === "time" ? 39 : lim.name || 32} most=${scr.phrases_max || 2}
+        ? html`<${PhraseBox} sel=${x} max=${x.kind === "mode" || x.kind === "time" || x.kind === "pmode" ? 39 : lim.name || 32} most=${scr.phrases_max || 2}
             swaps=${scr.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${scr.phrase_gap_ms || 500}
             onRename=${(v) => edits.rename(x, null, v)} onSave=${(list, secs) => edits.phrases(x, list, secs)} />`
         : html`<${HelpLine} sel=${x} max=${lim.help || 90} room=${scr.hint_room || 42}
@@ -1873,7 +1873,7 @@ export function PracticeMap({ m }) {
         extra=${html`<${Button} cls="sm-jump-btn" onClick=${() => jumpTo(".pm-board")} title="Back up to the map.">↑ Back to the map<//>`}>
       <div class="pm-hero-row">
         <${StartScreen} m=${m} tree=${tree} nav=${nav} setNav=${setNav} onShow=${onShow} edits=${edits} />
-        ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" || sel.kind === "time" ? 39 : lim.name || 32} most=${scr.phrases_max || 2}
+        ${sel && edits.canPhrase(sel) ? html`<${PhraseBox} sel=${sel} max=${sel.kind === "mode" || sel.kind === "time" || sel.kind === "pmode" ? 39 : lim.name || 32} most=${scr.phrases_max || 2}
           swaps=${scr.swaps || [2, 3, 4, 5, 6, 7, 8, 9, 10]} gap=${scr.phrase_gap_ms || 500}
           onRename=${(v) => edits.rename(sel, null, v)} onSave=${(list, secs) => edits.phrases(sel, list, secs)} />` : null}
         <${FolderWords} m=${m} folders=${nav.folders} group="the start menu"

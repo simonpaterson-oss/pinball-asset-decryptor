@@ -458,8 +458,10 @@ def clean(tree):
         if not isinstance(node, dict):
             continue
         kind = node.get("kind") if node.get("kind") in KINDS else "folder"
-        name = (pmode_name(node.get("name")) if kind == "pmode" else long_name_of(node.get("name"))
-                if kind in ("mode", "time") else name_of(node.get("name")))
+        # Simon (2026-12-20: "we need to be able to rename challenges here like everything else"): a mode's own
+        # challenge keeps the mode's name in ``orig`` (the card finds it by that) and shows the map's
+        name = ((long_name_of(node.get("name")) if node.get("orig") else pmode_name(node.get("name"))) if kind == "pmode"
+                else long_name_of(node.get("name")) if kind in ("mode", "time") else name_of(node.get("name")))
         minutes = times_of([node.get("minutes")]) if kind == "time" else []
         if kind == "time" and not minutes:
             continue
@@ -488,6 +490,8 @@ def clean(tree):
                 made["times"] = times_of(node.get("times"))
         if kind == "time":                              # ... and one Flipper Techniques length
             made["minutes"] = minutes[0]
+        if kind == "pmode":
+            made["orig"] = pmode_name(node.get("orig") or node.get("name")) or name
         if kind == "folder" and node.get("from") in OWN_ENTRIES:   # Simon (2026-12-16): made from the game's own entry
             made["from"] = node["from"]
         if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
@@ -498,7 +502,9 @@ def clean(tree):
             made["style"] = node["style"]
         # Simon (2026-12-14: "the user yes needs to be able to edit these timers"): an entry's lengths in minutes - a
         # placeholder's (a timed free practice), Flipper Techniques' own (in place of PAD's 10, 5, 1), and per game mode
-        if kind in ("hold", "flipper") and times_of(node.get("times")):
+        # Simon (2026-12-20: "we must always have the option to add a timer if possible"): an entry that plays a game
+        # or a mode's own challenge may have them too (card ``etime``)
+        if kind in ("hold", "flipper", "coop", "pmode") and times_of(node.get("times")):
             made["times"] = times_of(node.get("times"))
         if kind == "modes" and isinstance(node.get("times"), dict):
             mt = {entry_key(k): times_of(v) for k, v in node["times"].items() if entry_key(k) and times_of(v)}
@@ -550,7 +556,7 @@ def shown_tree(project, challenges=None):
     def walk(lst):
         for n in lst:
             if n.get("kind") == "pmode":
-                placed.add(n["name"])
+                placed.add(n.get("orig") or n["name"])
             walk(n.get("items") or [])
     walk(tree)
     walk(unused)
@@ -559,7 +565,7 @@ def shown_tree(project, challenges=None):
         if not name or name in placed:
             continue
         placed.add(name)
-        node = {"name": name, "kind": "pmode", "items": []}
+        node = {"name": name, "kind": "pmode", "orig": name, "items": []}
         # Simon (2026-12-20: "no folder is special"): the folder of its blocks' folder name wherever it is on the map
         home = [n for _p, n in _walk(tree) if n.get("kind") == "folder" and n["name"] == name_of(c.get("folder"))]
         (home[0]["items"] if c.get("folder") and home else tree).append(node)
@@ -1099,7 +1105,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "holdbar ", "holdbar_attract ", "holdbar_menu ", "barpos ", "bar_track ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
-                  "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ", "unplace ")
+                  "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ", "unplace ", "etime ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
@@ -1199,11 +1205,13 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         if kind == "coop":                              # Simon (2026-12-15): a co-op entry (2026-12-17: the top too)
             out.append("coopgame %s|%s|%d|%d" % (path, node["name"], game_kind_no(node["game"]),
                                                   dict((st, n) for st, n, _l in COOP_STYLES)[node["coop_style"]]))
-            entries += 1
+            entries += max(1, len(node.get("times") or []))
         elif kind == "pmode":                           # Simon (2026-12-18): a mode's own challenge, where the map put it
-            out.append("place %s|%s" % (path, node["name"]))
-            entries += 1
-        elif kind == "hold":
+            out.append("place %s|%s%s" % (path, node["orig"], "|" + node["name"] if node["name"] != node["orig"] else ""))
+            entries += max(1, len(node.get("times") or []))
+        if kind in ("coop", "pmode") and node.get("times"):   # Simon (2026-12-20): ... timed (pad_mode_runtime.c tim_entry)
+            out.append("etime %s|%s|%s" % (path, node["name"], ",".join(str(m) for m in node["times"])))
+        if kind == "hold":
             if node.get("times"):                       # Simon (2026-12-14): a timed free practice
                 out.append("ttime %s|%s|%s" % (path, node["name"], ",".join(str(m) for m in node["times"])))
                 entries += len(node["times"])
@@ -1235,7 +1243,7 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         entries += len(rest)
     for path, node in _walk(clean(unused or [])):      # Simon (2026-12-20): a mode's own challenge in Not used
         if node["kind"] == "pmode":
-            out.append("unplace %s" % node["name"])
+            out.append("unplace %s" % node["orig"])
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"

@@ -100,3 +100,33 @@ def test_the_runtime_takes_each_line_where_the_map_put_it():
     assert "own_rank[k] = (unsigned short)(f + 1);" in c          # an early challenge keeps the file's order
     assert "ftq.folder_set || ftq.folder[0] ? ftq.folder" in c     # a length at the top of the start menu
     assert "if (ftq_named[k]) { n++; continue; }" in c             # ... and its own name
+
+
+def test_a_modes_own_challenge_can_be_renamed():
+    # Simon (2026-12-20: "we need to be able to rename challenges here like everything else"): the card finds it by
+    # the mode's name and shows the map's (pad_mode_runtime.c msel_place, own_key)
+    tree = PMn.clean([{"name": "Zappy", "kind": "pmode", "orig": "Spark Burst"}])
+    assert (tree[0]["name"], tree[0]["orig"]) == ("ZAPPY", "SPARK BURST")
+    assert "place |SPARK BURST|ZAPPY" in PMn.arrange(CFG, tree).splitlines()
+    plain = PMn.clean([{"name": "Spark Burst", "kind": "pmode"}])
+    assert "place |SPARK BURST" in PMn.arrange(CFG, plain).splitlines()
+    unused = PMn.clean([{"name": "Zappy", "kind": "pmode", "orig": "Spark Burst"}])
+    assert "unplace SPARK BURST" in PMn.arrange(CFG, [], unused=unused).splitlines()
+
+
+def test_every_entry_that_plays_something_takes_a_timer():
+    # Simon (2026-12-20: "we must always have the option to add a timer if possible")
+    tree = PMn.clean([{"name": "F", "kind": "folder", "items": [
+        {"name": "KOTM", "kind": "coop", "game": "chal0", "times": [5, 2]},
+        {"name": "Zappy", "kind": "pmode", "orig": "Spark Burst", "times": [3]}]}])
+    got = PMn.arrange(CFG, tree).splitlines()
+    assert got[got.index("coopgame F|KOTM|8|1") + 1] == "etime F|KOTM|5,2"
+    assert got[got.index("place F|SPARK BURST|ZAPPY") + 1] == "etime F|ZAPPY|3"
+
+
+def test_the_runtime_times_and_renames_them():
+    with open(RUNTIME, encoding="utf-8") as f:
+        c = f.read()
+    assert 'str_starts(p, "etime ")' in c and "static void tim_entry(const char *p)" in c
+    assert "own_challenge[k].fn(CHALLENGE_OWN + (unsigned)(own_base[k] ? own_base[k] - 1 : k))" in c
+    assert "static const char *own_key_of(int k)" in c

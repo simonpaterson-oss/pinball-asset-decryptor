@@ -15856,8 +15856,19 @@ static unsigned char own_placed[N_OWN_CHALLENGE];
  * lists entries in the file's order, so a challenge added early no longer jumps ahead of everything in its folder */
 static unsigned char own_unused[N_OWN_CHALLENGE];
 static unsigned short own_rank[N_OWN_CHALLENGE];
+/* Simon (2026-12-20: "we need to be able to rename challenges here like everything else"): the mode's own name for a
+ * challenge the map renamed (`place <folder>|<mode's name>|<the map's name>`) - it is matched by this one, shown by its
+ * name; "" when not renamed */
+static char own_key[N_OWN_CHALLENGE][40];
+static const char *own_key_of(int k) { return own_key[k][0] ? own_key[k] : own_challenge[k].name; }
+/* Simon (2026-12-20: "we must always have the option to add a timer if possible"): a length of an entry that opens as a
+ * folder of its lengths is a copy of the entry (tim_lengths); 1 + the entry's own slot, so a mode's own challenge is
+ * still picked by the slot its mode holds */
+static unsigned char own_base[N_OWN_CHALLENGE];
 static int msel_shows(void);             /* PAD-2004: MODE SELECT's row is not Off (below) */
 static void msel_picked(int k);          /* PAD-2004: a stock mode picked: the game's own start of it as the ball starts */
+static void own_timed_pick(int k);       /* Simon (2026-12-20): a mode's own challenge picked with a timer (below) */
+static void own_timed_begin(int minutes); /* Simon (2026-12-20): a timed game entry's clock (below) */
 static int prc_on(void);                 /* PAD-2004 round 2: a practice game of PRACTICE MODE's is being played (below) */
 static void msel_edge(unsigned id, unsigned level, unsigned flags, unsigned polarity);   /* PAD-2004: the BALL line's pick */
 static volatile int msel_live;           /* PAD-2004: MODE SELECT's BALL-line pick watches the flippers and Action */
@@ -16080,17 +16091,20 @@ int pm_challenge_add(const char *words, int (*on_pick)(unsigned slot))
     if (!pm_challenge_menu() || !on_pick || !words || !*words) return -1;
     challenge_words(name, words);
     for (k = 0; k < N_OWN_CHALLENGE; k++)                   /* Simon (2026-12-18): the map's place for it waiting */
-        if (own_placed[k] && own_challenge[k].stock == -10000 /* FRAME_HOLD_STOCK, below */ && str_eq(own_challenge[k].name, name)) {
+        if (own_placed[k] && own_challenge[k].stock == -10000 /* FRAME_HOLD_STOCK, below */ && str_eq(own_key_of(k), name)) {
+            int c;
             own_challenge[k].fn = on_pick;
             own_challenge[k].by = current;
             own_challenge[k].stock = 0;
+            for (c = 0; c < N_OWN_CHALLENGE; c++)          /* Simon (2026-12-20): its timed lengths too */
+                if (own_base[c] == k + 1) { own_challenge[c].fn = on_pick; own_challenge[c].by = current; own_challenge[c].stock = 0; }
             say("challenge %d (%s): added to the start menu where its map puts it (%s)", CHALLENGE_OWN + k, name,
                 own_challenge[k].folder[0] ? own_challenge[k].folder : "the start menu itself");
             return CHALLENGE_OWN + k;
         }
     for (k = 0; k < N_OWN_CHALLENGE; k++) {
         if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by == current
-            && str_eq(own_challenge[k].name, name)) {
+            && str_eq(own_key_of(k), name)) {
             own_challenge[k].fn = on_pick;                               /* the same one again: a reload */
             return CHALLENGE_OWN + k;
         }
@@ -18492,7 +18506,10 @@ static const char *fcaption_inside(const char *path)
     return l ? fcaption_of(top) : 0;
 }
 /* the co-op entry the menu showed last, and when (a game beginning just after was begun on it: frame_coop_begin) */
-static struct { unsigned kind, style; unsigned long ms; } fcoop;
+static struct { unsigned kind, style; unsigned long ms; int minutes; } fcoop;   /* minutes: its timer (2026-12-20) */
+/* Simon (2026-12-20: "we must always have the option to add a timer if possible"): a game begun on a timed co-op or game
+ * entry - its length, begun as its first ball starts (own_timed_ball) */
+static int fcoop_timed;
 #define FRAME_COOP_START_MS 2000ul
 /* a folder step is lettered by its first entry's stock, but a folder whose first entry is a co-op game is PRACTICE's */
 #define FRAME_FOLDER_STOCK(s) (FRAME_IS_COOP(s) ? FRAME_HOLD_STOCK : (s))
@@ -19727,6 +19744,7 @@ static void challenge_menu_frame(pm_reg *r)
         if (frame_shows_coop) {                              /* Simon (2026-12-15): Start on it begins it */
             fcoop.kind = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) / 4u;
             fcoop.style = (unsigned)(FRAME_COOP_STOCK - frame_shows_coop) % 4u;
+            fcoop.minutes = own_minutes[own[item]];
             fcoop.ms = pm_ms() | 1ul;
         } else fcoop.ms = 0;
         frame_shows_back = back_row;
@@ -20097,6 +20115,11 @@ static void challenge_ball_start(void)
     int on = game_flag((unsigned)pm_port_value("challenge_on_flag", 0)), k = own_pending, took;
     long slot = pm_port_value("challenge_menu_slot", 0);
     unsigned n;
+    if (fcoop_timed) {                        /* Simon (2026-12-20): a timed co-op or game entry's first ball */
+        int m = fcoop_timed;
+        fcoop_timed = 0;
+        own_timed_begin(m);
+    }
     if (k >= 0 && own_challenge[k].stock) {   /* PAD-2004: one of the game's own modes - a whole game, its start now */
         own_pending = -1;
         msel_picked(k);
@@ -20116,10 +20139,11 @@ static void challenge_ball_start(void)
         if (how >= 0) challenge_unpick((unsigned)how);              /* the challenge it stood in for: stopped */
         note_thread("challenge pick", &said);
         current = own_challenge[k].by;
-        took = own_challenge[k].fn(CHALLENGE_OWN + (unsigned)k);
+        took = own_challenge[k].fn(CHALLENGE_OWN + (unsigned)(own_base[k] ? own_base[k] - 1 : k));
         current = was;
         say("challenge %d (%s) picked on the start menu: %s", CHALLENGE_OWN + k, own_challenge[k].name,
             took ? "its mode starts as the ball starts" : "the mode let it go");
+        if (took) own_timed_pick(k);                    /* Simon (2026-12-20): a timer on it - its ball save */
         if (took) {
             challenge_ours = 1; challenge_ours_ms = pm_ms();
             launch_picked(CHALLENGE_OWN + (unsigned)k);
@@ -26432,7 +26456,12 @@ static void frame_coop_begin(void)
     unsigned kinds[TEAM_KIND_LAST], kind = fcoop.kind, style = fcoop.style;
     unsigned long at = fcoop.ms;
     fcoop.ms = 0;
+    fcoop_timed = 0;
     if (!at || pm_ms() - (at & ~1ul) >= FRAME_COOP_START_MS) return;   /* the menu showed it as the game began */
+    if (fcoop.minutes) {                          /* Simon (2026-12-20): a timed one - its clock at the first ball */
+        fcoop_timed = fcoop.minutes;
+        say("co-op entry: timed, %d minute(s) - the clock and ball save begin with the first ball", fcoop.minutes);
+    }
     if (kind == FRAME_COMP_KIND) {                /* Simon (2026-12-17): the game's COMPETITION */
         say("co-op entry: Start on the practice menu's COMPETITION - the game's own Competition game (game-mode index "
             "%ld, flag %u is %d)", pm_port_value("comp_menu_index", 0), msel_comp_flag,
@@ -41040,11 +41069,24 @@ static void prc_begin(int i, const char *how);   /* PAD-2004 round 2, below */
 static void ftq_picked(int k);                   /* Simon (2026-12-12): FLIPPER TECHNIQUES, below */
 static int ftq_line(const char *p);
 static void ftq_begin_kind(int minutes, int kind);   /* Simon (2026-12-14): a timed entry's clock, below */
+static void own_timed_begin(int minutes)
+{
+    if (minutes && startm_hook()) ftq_begin_kind(minutes, 1);
+}
+
+static void own_timed_pick(int k)
+{
+    if (own_minutes[k] && startm_hook()) ftq_begin_kind(own_minutes[k], 2);
+}
+
 static void msel_picked(int k)
 {
     unsigned i = (unsigned)own_challenge[k].stock - 1u;
     if (own_challenge[k].stock == FRAME_HOLD_STOCK) return;   /* a placeholder */
-    if (FRAME_IS_COOP(own_challenge[k].stock)) return;     /* Simon (2026-12-15): a co-op entry - co-op's own start */
+    if (FRAME_IS_COOP(own_challenge[k].stock)) {           /* Simon (2026-12-15): a co-op entry - co-op's own start */
+        if (own_minutes[k] && startm_hook()) ftq_begin_kind(own_minutes[k], 1);   /* (2026-12-20) ... timed */
+        return;
+    }
     if (own_challenge[k].stock == FRAME_FREE_STOCK) {         /* a timed free practice */
         if (own_minutes[k] && startm_hook()) ftq_begin_kind(own_minutes[k], 1);
         return;
@@ -41086,12 +41128,36 @@ static void tim_lengths(int j, const unsigned *m, int n)        /* entry j: its 
     for (k = 0; k < n; k++) {
         x = k ? tim_slot() : j;
         if (x < 0) return;
-        if (k) own_challenge[x] = own_challenge[j];
+        if (k) { own_challenge[x] = own_challenge[j]; own_base[x] = (unsigned char)(j + 1); own_placed[x] = own_placed[j]; }
         str_copy(own_challenge[x].folder, sizeof own_challenge[x].folder, folder, sizeof folder);
         pm_snprintf(own_challenge[x].name, sizeof own_challenge[x].name, "%u MINUTE%s", m[k], m[k] == 1u ? "" : "S");
         own_minutes[x] = (unsigned char)m[k];
     }
 }
+/* Simon (2026-12-20: "we must always have the option to add a timer if possible"): `etime <folder path>|<name>|
+ * <minutes,...>` - an entry the lines above made (a game's, a co-op game, a mode's own challenge), found by its folder
+ * and the name it shows, given its lengths */
+static void tim_entry(const char *p)
+{
+    unsigned m[12];
+    char a[64], b[40];
+    unsigned i = 0, j = 0;
+    int k, n;
+    while (*p && *p != '|' && i + 1 < sizeof a) a[i++] = *p++;
+    a[i] = 0;
+    if (*p != '|') return;
+    p++;
+    while (*p && *p != '|' && j + 1 < sizeof b) b[j++] = *p++;
+    b[j] = 0;
+    if (*p != '|' || !j) return;
+    n = tim_minutes(p + 1, m, 12);
+    if (!n) return;
+    for (k = N_OWN_CHALLENGE - 1; k >= 0; k--)            /* the latest one of that place and name */
+        if (own_challenge[k].fn && str_eq(own_challenge[k].folder, a) && str_eq(own_challenge[k].name, b)) break;
+    if (k < 0) return;
+    tim_lengths(k, m, n);
+}
+
 static void tim_line(const char *p, int mode)
 {
     unsigned m[12];
@@ -41175,19 +41241,28 @@ static void msel_hold(const char *p)
  * added moves there; else its place is kept (a placeholder until the mode adds it, pm_challenge_add) */
 static void msel_place(const char *p)
 {
-    char path[FRAME_PATH_MAX], name[40];
-    unsigned i = 0, j = 0;
+    char path[FRAME_PATH_MAX], name[40], shown[40];
+    unsigned i = 0, j = 0, h = 0;
     int k;
     while (*p && *p != '|' && i + 1 < sizeof path) path[i++] = *p++;
     path[i] = 0;
     if (*p != '|') return;
     p++;
-    while (*p && *p != '\r' && *p != '\n' && j + 1 < sizeof name) name[j++] = *p++;
+    while (*p && *p != '|' && *p != '\r' && *p != '\n' && j + 1 < sizeof name) name[j++] = *p++;
     name[j] = 0;
     if (!j) return;
+    if (*p == '|') {                                          /* Simon (2026-12-20): the map's own name for it */
+        p++;
+        while (*p && *p != '\r' && *p != '\n' && h + 1 < sizeof shown) shown[h++] = *p++;
+    }
+    shown[h] = 0;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_challenge[k].name, name)) {
+        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_key_of(k), name)) {
             int f;
+            if (h) {
+                str_copy(own_key[k], sizeof own_key[k], name, sizeof name);
+                str_copy(own_challenge[k].name, sizeof own_challenge[k].name, shown, sizeof shown);
+            }
             str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
             own_placed[k] = 1;
             for (f = 0; f < N_OWN_CHALLENGE && own_challenge[f].fn; f++) ;   /* Simon (2026-12-20): its place in */
@@ -41198,7 +41273,8 @@ static void msel_place(const char *p)
     if (k >= N_OWN_CHALLENGE) return;
     own_challenge[k].fn = msel_take;                         /* (as a placeholder until its mode adds it) */
     own_challenge[k].by = 0;
-    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, name, sizeof name);
+    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, h ? shown : name, sizeof name);
+    if (h) str_copy(own_key[k], sizeof own_key[k], name, sizeof name);
     own_challenge[k].launch = 0;
     str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
     own_challenge[k].stock = FRAME_HOLD_STOCK;
@@ -41216,7 +41292,7 @@ static void msel_unplace(const char *p)
     name[j] = 0;
     if (!j) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
-        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_challenge[k].name, name)) {
+        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_key_of(k), name)) {
             own_unused[k] = own_placed[k] = 1;
             return;
         }
@@ -41464,6 +41540,8 @@ static void msel_arm(void)
                 if (at && *w == '|' && w[1]) str_copy(coop_hint[at], sizeof coop_hint[at], w + 1, sizeof coop_hint[at] - 1);
             } else if (str_starts(p, "ttime ") || str_starts(p, "mtime ")) {   /* Simon (2026-12-14): timed entries */
                 tim_line(p + 6, p[0] == 'm');
+            } else if (str_starts(p, "etime ")) {           /* Simon (2026-12-20): any entry above, timed */
+                tim_entry(p + 6);
             } else if ((str_starts(p, "mode ") || str_starts(p, "mode\t")) && msel.n < N_MSEL
                        && msel_line(p + 5, route, sizeof route, &num, &name)) {
                 str_copy(msel_mode[msel.n].route, sizeof msel_mode[msel.n].route, route, sizeof route);
@@ -43340,6 +43418,8 @@ static void msel_edge(unsigned id, unsigned level, unsigned flags, unsigned pola
 }
 static int msel_shows(void) { return 0; }
 static void msel_picked(int k) { (void)k; }
+static void own_timed_pick(int k) { (void)k; }
+static void own_timed_begin(int minutes) { (void)minutes; }
 static int msel_insider(void) { return -1; }
 static void msel_session_start(void) {}
 static void msel_arm(void) {}
