@@ -11100,18 +11100,9 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             if hist_menu is not None and hist_menu.ok:
                 # PAD-1790: GAME HISTORY's value word, for the runtime
                 hist_cfg = _game_history_cfg(hist_menu, grow_work)
-        if not _is_spike3(disk_f):
-            # Simon (2026-12-14): the start menu's countdown, and its row's value word
-            grow_work = grow_work or _work_dir(label, base="spike2_grow_")
-            smenu_cfg = _start_menu_cfg(assets_dir, smenu_menus, grow_work, only=False)
             if msel_menu is not None and msel_menu.ok:
                 # PAD-2004: MODE SELECT's value word; its modes are added once the card's port is known (below)
                 msel_cfg = _mode_select_cfg(msel_menu, grow_work, save_menu=psave_menu, idle_menu=pidle_menu)
-            elif (_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir):
-                # Simon (2026-12-15: "COOP was implemented before Practice"): the Attract menu map's co-op games go on
-                # with no Practice Mode - the map's folders that hold them, and no practice entries
-                msel_menu = _NoPracticeMenu(log)
-                msel_cfg = _mode_select_cfg(msel_menu, grow_work)
             if saved_menu is not None and saved_menu.ok:
                 # PAD-1402: no SAVED PROGRESS row (no spare setting left): the progress is kept, but nothing clears it
                 saved_setting = saved_menu.setting.live
@@ -11170,6 +11161,17 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                     with open(_lp(patched_gr), "wb") as _f:
                         _f.write(bytes(_gbuf))
                     del _gbuf
+
+        if not _is_spike3(disk_f):
+            # Simon (2026-12-14): the start menu's countdown, and its row's value word - beside the block above, not
+            # in place of its condition (a build with no menu rows and no text edits has no grown text to read)
+            grow_work = grow_work or _work_dir(label, base="spike2_grow_")     # cleaned up with the build's
+            smenu_cfg = _start_menu_cfg(assets_dir, smenu_menus, grow_work, only=False)
+            if (not msel_cfg and ((_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir))):
+                # Simon (2026-12-15: "COOP was implemented before Practice"): the Attract menu map's co-op games go on
+                # with no Practice Mode - the map's folders that hold them, and no practice entries
+                msel_menu = _NoPracticeMenu(log)
+                msel_cfg = _mode_select_cfg(msel_menu, grow_work)
 
         # The game's own modes (item 145): staged word edits in the game ELF,
         # after the display text so a grown text ELF (or the cave's) takes
