@@ -48,7 +48,16 @@ NAME_MAX = 32
 HELP_MAX = 90
 #: the start menu's own entries the runtime can hold (N_OWN_CHALLENGE)
 ENTRIES_MAX = 96
-KINDS = ("folder", "hold", "flipper", "modes", "coop", "pmode")
+KINDS = ("folder", "hold", "flipper", "modes", "coop", "pmode", "mode", "time")
+#: Simon (2026-12-20: "no folder is "special" ... We MUST be able to recreate all this from scratch in ANY way we want
+#: ... Any "final outcome" must be movable to just about any location"): each of the game's own modes (``mode``, its
+#: game name in ``orig``) and each Flipper Techniques length (``time``, its ``minutes``) is an entry of its own, placed
+#: anywhere like any other. The folders PAD filled whole before (``modes`` GAME MODES, ``flipper`` FLIPPER TECHNIQUES)
+#: are read once as ordinary folders of those entries (:func:`expand`); a mode or length the map has no place for yet
+#: lands in a GAME MODES / FLIPPER TECHNIQUES folder at the end of the top level, as the card always put them
+ENTRY_KINDS = ("hold", "coop", "pmode", "mode", "time")
+#: the room for a mode's, a length's and a mode's own challenge's name (pad_mode_runtime.c own_challenge name[40])
+ENTRY_NAME_MAX = 39
 #: Simon (2026-12-18: "make sure that any future play types that would need a start menu item - get one"): ``pmode``
 #: is a mode of the project that adds a challenge of its own to the start menu (Modes tab, PAD-615 / PAD-1715) - the
 #: card adds it itself; the map shows it and places it (card line ``place <folder path>|<name>``)
@@ -360,6 +369,25 @@ def name_of(text):
     return " ".join(text.split()).upper()[:NAME_MAX]
 
 
+def long_name_of(text):
+    """A game mode's or a length's name as the machine keeps it: as :func:`name_of`, at most :data:`ENTRY_NAME_MAX`."""
+    text = str(text or "").replace("/", " ").replace("|", " ")
+    return " ".join(text.split()).upper()[:ENTRY_NAME_MAX]
+
+
+def pmode_name(text):
+    """A mode's own challenge's name as the card matches it (pad_mode_runtime.c challenge_words: capitals, at most 39
+    characters, its spacing kept). Simon (2026-12-20): cut to 32 with its spaces closed up, a longer name never matched
+    the mode's and the map's place for it stood empty."""
+    text = "".join(c if 32 <= ord(c) < 127 else " " for c in str(text or "")).strip()
+    return text.upper()[:ENTRY_NAME_MAX]
+
+
+def _minutes_words(m):
+    """A length's own name: 10 MINUTES, 1 MINUTE (pad_mode_runtime.c ftq_time)."""
+    return "%d MINUTE%s" % (m, "" if m == 1 else "S")
+
+
 def help_of(text):
     """A help line as the machine shows it: printable letters only, one space between words, at most :data:`HELP_MAX`
     characters (no | - it ends the card file's line)."""
@@ -430,7 +458,13 @@ def clean(tree):
         if not isinstance(node, dict):
             continue
         kind = node.get("kind") if node.get("kind") in KINDS else "folder"
-        name = name_of(node.get("name"))
+        name = (pmode_name(node.get("name")) if kind == "pmode" else long_name_of(node.get("name"))
+                if kind in ("mode", "time") else name_of(node.get("name")))
+        minutes = times_of([node.get("minutes")]) if kind == "time" else []
+        if kind == "time" and not minutes:
+            continue
+        if kind == "time" and not name:
+            name = _minutes_words(minutes[0])
         if not name:
             continue
         made = _n(name, kind, clean(node.get("items")) if kind == "folder" else ())
@@ -448,6 +482,12 @@ def clean(tree):
                                   else "normal" if made["game"] in OWN_GAMES else "ask")
             if made["game"] == "comp":                  # Simon (2026-12-17): COMPETITION has no style to pick
                 made["coop_style"] = "normal"
+        if kind == "mode":                              # Simon (2026-12-20): one of the game's modes, anywhere
+            made["orig"] = entry_key(node.get("orig") or name)
+            if times_of(node.get("times")):
+                made["times"] = times_of(node.get("times"))
+        if kind == "time":                              # ... and one Flipper Techniques length
+            made["minutes"] = minutes[0]
         if kind == "folder" and node.get("from") in OWN_ENTRIES:   # Simon (2026-12-16): made from the game's own entry
             made["from"] = node["from"]
         if kind in ("folder", "flipper", "modes") and folder_words(node.get("words")):   # ... and its own helper text
@@ -515,12 +555,13 @@ def shown_tree(project, challenges=None):
     walk(tree)
     walk(unused)
     for c in challenges or []:
-        name = name_of(c.get("name"))
+        name = pmode_name(c.get("name"))
         if not name or name in placed:
             continue
         placed.add(name)
         node = {"name": name, "kind": "pmode", "items": []}
-        home = [n for n in tree if n.get("kind") == "folder" and n["name"] == name_of(c.get("folder"))]
+        # Simon (2026-12-20: "no folder is special"): the folder of its blocks' folder name wherever it is on the map
+        home = [n for _p, n in _walk(tree) if n.get("kind") == "folder" and n["name"] == name_of(c.get("folder"))]
         (home[0]["items"] if c.get("folder") and home else tree).append(node)
     return tree
 
@@ -636,8 +677,9 @@ def takeover_tree(project, raw):
     unused = clean(raw.get("unused")) if isinstance(raw.get("unused"), list) else []
     coop = coop_today(project, raw) if coop_due(project, raw) else []
     if raw.get("v") == LAYOUT_V:
-        return (_styled(clean(_named(coop + list(raw["tree"]) if isinstance(raw.get("tree"), list) else coop + tree)),
-                        o["style"]), _styled(unused, o["style"]))
+        t, u = expand(project, clean(_named(coop + list(raw["tree"]) if isinstance(raw.get("tree"), list)
+                                            else coop + tree)), unused)
+        return _styled(t, o["style"]), _styled(u, o["style"])
     if o["style"] == "list" and o["top"] == "one":      # the folders were all in one step: that step, as a folder
         tree = [_n(ROOT_NAME, "folder", tree)]
     made = {n.get("from") for _p, n in _walk(tree) if n.get("from")}
@@ -655,7 +697,114 @@ def takeover_tree(project, raw):
         unused += [n for k, n in keep if k < len(idx) and idx[k] in hid]
     for _p, n in _walk(out):                            # a folder of PAD's made from the game's entry: now just ours
         n.pop("from", None)
-    return _styled(clean(out), o["style"]), _styled(clean(unused), o["style"])
+    t, u = expand(project, clean(out), clean(unused))
+    return _styled(t, o["style"]), _styled(u, o["style"])
+
+
+MODES_HOME = "GAME MODES"                           # where a mode the map has no place for yet lands
+FLIPPER_HOME = "FLIPPER TECHNIQUES"                 # ... and Flipper Techniques' lengths
+
+
+def _game_modes_safe(project):
+    try:
+        return game_modes(project) if project else []
+    except Exception:                                   # noqa: BLE001 - no port: none
+        return []
+
+
+def _flipper_on(project):
+    try:
+        from . import flipper_techniques as FT
+        return bool(project) and bool(FT.load(project)["on"])
+    except Exception:                                   # noqa: BLE001 - unreadable: off
+        return False
+
+
+def expand(project, tree, unused, modes=None, flipper=None):
+    """Simon (2026-12-20: "no folder is special"): ``(tree, unused)`` with every folder PAD used to fill whole (kind
+    ``modes`` / ``flipper``) turned into an ordinary folder of ``mode`` / ``time`` entries - the owner's names, help,
+    times and Not used for them carried over - and each of the game's modes (*modes*: :func:`game_modes`) that is
+    nowhere yet, and Flipper Techniques' lengths when it is on (*flipper*) and none is anywhere, in a folder of their
+    own at the end of the top level (the folder of that name there, when there is one)."""
+    modes = _game_modes_safe(project) if modes is None else list(modes)
+    flipper = _flipper_on(project) if flipper is None else bool(flipper)
+    extra_unused = []
+
+    def mode_node(orig, f):
+        shown = (f.get("names") or {}).get(orig, orig)
+        n = {"name": long_name_of(shown) or orig, "kind": "mode", "orig": orig, "items": []}
+        if (f.get("times") or {}).get(orig):
+            n["times"] = list(f["times"][orig])
+        if (f.get("entry_phrases") or {}).get(orig):
+            n["phrases"] = list(f["entry_phrases"][orig])
+            n["phrase_secs"] = list((f.get("entry_phrase_secs") or {}).get(orig) or [])
+        return n
+
+    def time_node(m, f):
+        n = {"name": _minutes_words(m), "kind": "time", "minutes": m, "items": []}
+        shown = n["name"]
+        if (f.get("entry_phrases") or {}).get(shown):
+            n["phrases"] = list(f["entry_phrases"][shown])
+            n["phrase_secs"] = list((f.get("entry_phrase_secs") or {}).get(shown) or [])
+        return n
+
+    def folder_of(f, items):
+        out = {"name": f["name"], "kind": "folder", "items": items}
+        for k in ("words", "style", "phrases", "phrase_secs"):
+            if f.get(k):
+                out[k] = f[k]
+        return out
+
+    def conv(lst, into_unused):
+        out = []
+        for n in lst:
+            if n["kind"] == "modes":
+                off = set(n.get("off") or ())
+                names = modes or sorted(set((n.get("names") or {})) | off)
+                out.append(folder_of(n, [mode_node(o, n) for o in names if o not in off]))
+                extra_unused.extend(mode_node(o, n) for o in names if o in off)
+            elif n["kind"] == "flipper":
+                off = set(n.get("off") or ())
+                mins = n.get("times") or [m for m in (10, 5, 1)]
+                kids = [time_node(m, n) for m in mins]
+                out.append(folder_of(n, [k for k in kids if k["name"] not in off]))
+                extra_unused.extend(k for k in kids if k["name"] in off)
+            else:
+                if n["kind"] == "folder":
+                    n = dict(n, items=conv(n["items"], into_unused))
+                out.append(n)
+        return out
+
+    tree = conv(tree, False)
+    unused = conv(unused, True) + extra_unused
+    everything = list(_walk(tree)) + list(_walk(unused))
+    have = {n.get("orig") for _p, n in everything if n["kind"] == "mode"}
+    missing = [o for o in modes if o not in have]
+    if missing:
+        home = [n for n in tree if n["kind"] == "folder" and n["name"] == MODES_HOME]
+        if not home:
+            home = [{"name": MODES_HOME, "kind": "folder", "items": []}]
+            tree.append(home[0])
+        home[0]["items"].extend({"name": o, "kind": "mode", "orig": o, "items": []} for o in missing)
+    if flipper and not any(n["kind"] == "time" for _p, n in everything):
+        home = [n for n in tree if n["kind"] == "folder" and n["name"] == FLIPPER_HOME]
+        if not home:
+            home = [{"name": FLIPPER_HOME, "kind": "folder", "items": []}]
+            tree.append(home[0])
+        home[0]["items"].extend(time_node(m, {}) for m in (10, 5, 1))
+    return clean(tree), clean(unused)
+
+
+def shape(tree):
+    """*tree*'s folders and entries as ``(name, kind, items)`` - co-op's and the game's own games left out - to tell
+    PAD's example layout on sight (playopts ``example``)."""
+    return [(n["name"], n["kind"], shape(n.get("items") or [])) for n in tree or ()
+            if n["kind"] != "coop" and n.get("kind") in KINDS]
+
+
+def is_example(project, tree):
+    """Whether *tree* (the map's) is PAD's example layout, as it shows for *project*."""
+    return shape(tree) == shape(expand(project, clean(EXAMPLE), [])[0])
 
 
 def _styled(tree, style):
@@ -663,7 +812,7 @@ def _styled(tree, style):
     stop"): every folder has a style of its own - one that had none (it followed the menu's) takes *style*, the one it
     showed, so nothing changes on the machine."""
     for node in tree:
-        if node["kind"] in ("folder", "flipper", "modes") and node.get("style") not in STYLES:
+        if node["kind"] in ("folder", "flipper", "modes") and node.get("style") not in STYLES:   # (old kinds too)
             node["style"] = style
         if node["kind"] == "folder":
             _styled(node["items"], style)
@@ -950,10 +1099,12 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
                   "list_ends ", "list_top ", "help ", "back_hold ", "back_ms ", "action_entry ", "color ",
                   "list_width ", "list_rows ", "list_text ", "list_dim ", "list_see ", "list_timer ", "remind ", "holdbar ", "holdbar_attract ", "holdbar_menu ", "barpos ", "bar_track ", "helppos ", "listpos ", "phrase ", "fword ", "swap_ms ", "coopgame ",
                   "coop_own ", "fcaption ", "coophint ", "own_order ", "own_hide ", "ownword ", "sname ", "sorder ", "shorder ",
-                  "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ")
+                  "ours_pos ", "takeover", "compflag ", "coopname ", "fstyle ", "word ", "unplace ")
     head = [ln for ln in lines if not ln.startswith(tree_words)]
     modes = [ln for ln in lines if ln.startswith(("mode ", "mode\t"))]
     times = [ln for ln in lines if ln.startswith("ftq_time ")]
+    tree, unused = expand(None, clean(tree), clean(unused or []), modes=[_mode_name(ln) for ln in modes],
+                          flipper=bool(times))
     out = list(head)
     if start:
         out.append("start %d" % int(start))
@@ -1027,32 +1178,24 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
         out.append("style back")
     if opts["style"] == "list":
         out.append("style list")
-    # Simon (2026-12-14): what is in Not used is left off the card - a folder PAD fills put there takes its entries
-    # with it (it is not added at the end of PRACTICE as an unplaced one is); one of its entries moved there is left out
-    gone = {n["kind"] for _p, n in _walk(clean(unused or [])) if n["kind"] in FILLED_KINDS}
-    gone -= {n["kind"] for _p, n in _walk(tree) if n["kind"] in FILLED_KINDS}
-    off = {k: set() for k in FILLED_KINDS}
-    for _p, n in _walk(tree):
-        if n["kind"] in FILLED_KINDS:
-            off[n["kind"]].update(n.get("off") or ())
-    modes = [ln for ln in modes if _mode_name(ln) not in off["modes"]]
-    times = [ln for ln in times if _time_words(ln) not in off["flipper"]]
-    if "modes" in gone:
-        modes = []
-    if "flipper" in gone:
-        times = []
-    used_modes = used_times = False
+    # Simon (2026-12-20: "no folder is special"): each game mode and Flipper Techniques length is an entry where the map
+    # put it - its folder named before its line (pad_mode_runtime.c msel_arm and ftq_line read the folder line by line);
+    # what is in Not used is left off the card; a mode or length the map has no place for keeps the card's old place
+    by_mode = {_mode_name(ln): ln for ln in modes}
+    flipper_on = bool(times)
     entries = 0
+    mode_at = ftq_at = None                            # the folder the last mode / length line was named under
     for path, node in _walk(tree):                     # Simon (2026-12-14): each help line, by its node's path
         if node.get("help") and len(_path(path, node)) <= PATH_MAX:
             out.append("help %s|%s" % (_path(path, node), node["help"]))
     for path, node in _walk(tree):
         full = _path(path, node)
-        if len(full) > PATH_MAX:
+        kind = node["kind"]
+        timed = len(node.get("times") or []) > 1       # its lengths open as a folder of the entry's own name
+        if (len(path) > PATH_MAX if kind in ENTRY_KINDS + ("mode", "time") and not timed else len(full) > PATH_MAX):
             say("Practice menu: %s is too deep a folder for the machine (%d characters at most), so it is left off."
                 % (full.replace("/", " > "), PATH_MAX), "warning")
             continue
-        kind = node["kind"]
         if kind == "coop":                              # Simon (2026-12-15): a co-op entry (2026-12-17: the top too)
             out.append("coopgame %s|%s|%d|%d" % (path, node["name"], game_kind_no(node["game"]),
                                                   dict((st, n) for st, n, _l in COOP_STYLES)[node["coop_style"]]))
@@ -1067,45 +1210,32 @@ def arrange(text, tree, start=None, log=None, opts=None, unused=None, own_words=
             else:
                 out.append("hold %s|%s" % (path, node["name"]))
                 entries += 1
-        elif kind == "flipper" and times and not used_times:
-            if node.get("times"):                       # the owner's lengths in place of PAD's
-                times = ["ftq_time %d" % m for m in node["times"]]
-            out.append("ftq_folder %s" % full)
-            out += times
-            for ln in times:
-                shown = _time_words(ln)
-                if shown and node.get("helps", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append("help %s/%s|%s" % (full, shown, node["helps"][shown]))
-                if shown and node.get("entry_phrases", {}).get(shown) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append(_phrase_line("%s/%s" % (full, shown), node["entry_phrases"][shown],
-                                            (node.get("entry_phrase_secs") or {}).get(shown)))
-            entries += len(times)
-            used_times = True
-        elif kind == "modes" and modes and not used_modes:
-            out.append("modes_folder %s" % full)
-            names = node.get("names") or {}
-            for ln in modes:
-                orig = _mode_name(ln)
-                shown = names.get(orig, orig)
-                out.append(_mode_renamed(ln, shown) if shown != orig else ln)
-                if node.get("helps", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append("help %s/%s|%s" % (full, shown, node["helps"][orig]))
-                if node.get("entry_phrases", {}).get(orig) and len(full) + 1 + len(shown) <= PATH_MAX:
-                    out.append(_phrase_line("%s/%s" % (full, shown), node["entry_phrases"][orig],
-                                            (node.get("entry_phrase_secs") or {}).get(orig)))
-            for ln in modes:                            # Simon (2026-12-14): a game mode's lengths, after its line
-                orig = _mode_name(ln)
-                if (node.get("times") or {}).get(orig):
-                    out.append("mtime %s|%s" % (names.get(orig, orig), ",".join(str(m) for m in node["times"][orig])))
-                    entries += len(node["times"][orig]) - 1
-            entries += len(modes)
-            used_modes = True
-    if times and not used_times:
-        out += times
-        entries += len(times)
-    if modes and not used_modes:
-        out += modes
-        entries += len(modes)
+        elif kind == "mode" and node.get("orig") in by_mode:
+            if mode_at != path:
+                out.append("modes_folder %s" % path)
+                mode_at = path
+            ln = by_mode.pop(node["orig"])
+            out.append(_mode_renamed(ln, node["name"]) if node["name"] != node["orig"] else ln)
+            if node.get("times"):                       # Simon (2026-12-14): a game mode's lengths, after its line
+                out.append("mtime %s|%s" % (node["name"], ",".join(str(m) for m in node["times"])))
+                entries += len(node["times"]) - 1
+            entries += 1
+        elif kind == "time" and flipper_on:
+            if ftq_at != path:
+                out.append("ftq_folder %s" % path)
+                ftq_at = path
+            named = node["name"] != _minutes_words(node["minutes"])
+            out.append("ftq_time %d%s" % (node["minutes"], " " + node["name"] if named else ""))
+            entries += 1
+    gone = {n.get("orig") for _p, n in _walk(clean(unused or [])) if n["kind"] == "mode"}
+    rest = [ln for o, ln in by_mode.items() if o not in gone]
+    if rest:                                            # the game's modes the map has no place for: GAME MODES, last
+        out.append("modes_folder %s" % MODES_HOME)
+        out += rest
+        entries += len(rest)
+    for path, node in _walk(clean(unused or [])):      # Simon (2026-12-20): a mode's own challenge in Not used
+        if node["kind"] == "pmode":
+            out.append("unplace %s" % node["name"])
     if entries > ENTRIES_MAX:
         say("Practice menu: %d entries, but the machine shows only the first %d." % (entries, ENTRIES_MAX), "warning")
     return "\n".join(out) + "\n"
@@ -1636,9 +1766,32 @@ def problems(tree, opts=None):
     out = {}
     for path, node in _walk(tree):
         full = _path(path, node)
-        if len(full) > PATH_MAX:
+        timed = len(node.get("times") or []) > 1
+        if (len(path) if node["kind"] in ENTRY_KINDS and not timed else len(full)) > PATH_MAX:
             out[full] = "Too deep for the machine: the folder names come to more than %d characters." % PATH_MAX
+    # Simon (2026-12-20): the machine knows a folder by its name - two boxes of one name side by side become one there
+    # (pad_mode_runtime.c frame_path_under), and a timed entry opens as a folder of its own name
+    def same(items, path):
+        seen = {}
+        for n in items:
+            key = n["name"]
+            opens = n["kind"] == "folder" or len(n.get("times") or []) > 1
+            if key in seen and (opens or seen[key]):
+                out[_path(path, n)] = ("Another box beside it has the same name, so on the machine they become one. "
+                                       "Rename one of them.")
+            seen[key] = seen.get(key, False) or opens
+            if n["kind"] == "folder":
+                same(n["items"], _path(path, n))
+    same(tree, "")
+    folders = [_path(p, n) for p, n in _walk(tree) if n["kind"] == "folder"]
+    for full in folders[FOLDERS_MAX:]:
+        out[full] = ("The machine keeps the style of %d folders at most, so this one shows in the start menu's own "
+                     "style." % FOLDERS_MAX)
     return out
+
+
+#: the folders whose own style the machine keeps (pad_mode_runtime.c FSTYLES)
+FOLDERS_MAX = 64
 
 
 def comp_flag_of(game_elf):

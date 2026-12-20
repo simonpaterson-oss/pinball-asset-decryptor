@@ -132,11 +132,12 @@ def test_not_used_is_left_off_the_card(tmp_path):
             {"name": "F", "kind": "folder", "items": [{"name": "X", "kind": "hold"}]}]
     P.save(str(tmp_path), tree, [{"name": "BASIC", "kind": "folder", "items": [{"name": "Y", "kind": "hold"}]},
                                  {"name": "FT", "kind": "flipper"}])
-    assert [n["name"] for n in P.load_unused(str(tmp_path))] == ["BASIC", "FT"]
+    # Simon (2026-12-20): the game mode left out of GAME MODES is an entry of its own in Not used
+    assert [n["name"] for n in P.load_unused(str(tmp_path))] == ["BASIC", "FT", "BATTLE VS GIGAN"]
     P.save_options(str(tmp_path), style="list")                 # an option changed keeps Not used
-    assert len(P.load_unused(str(tmp_path))) == 2
+    assert len(P.load_unused(str(tmp_path))) == 3
     P.save(str(tmp_path), P.load(str(tmp_path)))                # a layout saved without it keeps it too
-    assert len(P.load_unused(str(tmp_path))) == 2
+    assert len(P.load_unused(str(tmp_path))) == 3
     text = "gfx x\nmode\tA 1\tBattle vs Gigan\nmode\tA 2\tBattle vs Ebirah\nftq_time 10\n"
     out = P.arrange(text, P.load(str(tmp_path)), unused=P.load_unused(str(tmp_path))).splitlines()
     assert "mode\tA 2\tBattle vs Ebirah" in out and not [ln for ln in out if "Gigan" in ln]
@@ -149,7 +150,8 @@ def test_not_used_is_left_off_the_card(tmp_path):
 def test_the_map_has_a_not_used_panel():
     js = _js("practice_map.js")
     assert "<b>Not used</b>" in js and 'target("unused")' in js and "toUnused" in js
-    assert 'grab({ kind: "gen", g })' in js                     # a single game mode can go there
+    # Simon (2026-12-20: "no folder is special"): a game mode is a box of its own, dragged as any other
+    assert "const FILLED = {};" in js and 'grab({ kind: "node", node: n })' in js and 'grab({ kind: "gen"' not in js
     assert 'call("attractmenu.set_practice_tree", next, u)' in js
 
 

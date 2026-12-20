@@ -40,9 +40,11 @@ def test_what_the_tree_has_no_place_for_keeps_the_runtimes_own_folders():
     tree = PMn.clean([{"name": "Basics", "kind": "folder", "items": [{"name": "Target", "kind": "hold"}]}])
     got = PMn.arrange(CFG, tree).splitlines()
     assert "hold BASICS|TARGET" in got
-    assert not any(ln.startswith(("modes_folder", "ftq_folder", "start ")) for ln in got)
-    assert got[-5:] == ["ftq_time 10", "ftq_time 5", "ftq_time 1", "mode\tbattle 1\tBATTLE VS EBIRAH",
-                        "mode\tbattle 2\tBATTLE VS GIGAN"]
+    assert not any(ln.startswith("start ") for ln in got)
+    # Simon (2026-12-20: "no folder is special"): what the map has no place for goes in folders of the card's old names,
+    # each mode and length under its folder line
+    assert got[-7:] == ["modes_folder GAME MODES", "mode\tbattle 1\tBATTLE VS EBIRAH", "mode\tbattle 2\tBATTLE VS GIGAN",
+                        "ftq_folder FLIPPER TECHNIQUES", "ftq_time 10", "ftq_time 5", "ftq_time 1"]
 
 
 def test_names_fit_the_screen_and_the_runtime():
@@ -76,14 +78,17 @@ def test_the_layout_is_kept_in_the_project(tmp_path):
     # Simon (2026-12-17): named STANDARD, the game's line under it its help
     assert (std["kind"], std["game"], std["name"], std["help"]) == ("coop", "own", "STANDARD", "NORMAL PLAY")
     # Simon (2026-12-17: "remove "menu" as a choice full stop"): every folder has a style of its own
-    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.PLAIN), "step")
+    def made(tree, style="step"):                       # Simon (2026-12-20): PAD's old filled folders as ordinary ones
+        return PMn._styled(PMn.expand(project, PMn.clean(tree), [])[0], style)
+    assert PMn.load(project) == made([std] + PMn.PLAIN)
+    assert [n["kind"] for n in PMn.load(project)] == ["coop", "folder", "folder"]   # ordinary folders now
     PMn.save(project, PMn.EXAMPLE)
-    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.EXAMPLE), "step")
+    assert PMn.load(project) == made([std] + PMn.EXAMPLE)
     raw = json.load(open(os.path.join(project, ".staged_changes.json"), encoding="utf-8"))
     assert raw[PMn.STAGED_KEY]["v"] == PMn.LAYOUT_V
     assert [n["name"] for n in raw[PMn.STAGED_KEY]["tree"]][:2] == ["STANDARD", "BASIC TRAINING"]
     PMn.save(project, None)
-    assert PMn.load(project) == PMn._styled(PMn.clean([std] + PMn.PLAIN), "step")
+    assert PMn.load(project) == made([std] + PMn.PLAIN)
 
 
 def test_the_engine_lays_the_cfg_out_by_the_project():
@@ -98,9 +103,12 @@ def test_the_engine_lays_the_cfg_out_by_the_project():
 
 def test_the_page_is_told_what_the_write_would_leave_off():
     deep = PMn.clean([{"name": "A" * 30, "kind": "folder", "items": [{"name": "B" * 30, "kind": "folder", "items": [
-        {"name": "C" * 10, "kind": "hold"}]}]}, {"name": "Lonely", "kind": "hold"}])
+        {"name": "C" * 10, "kind": "hold"}, {"name": "D" * 10, "kind": "folder", "items": [{"name": "E", "kind": "hold"}]}]}]},
+        {"name": "Lonely", "kind": "hold"}])
     why = PMn.problems(deep)
-    assert any("Too deep" in w for w in why.values())
+    # Simon (2026-12-20): an entry needs room for its folder's path only (its name is kept beside it), a folder for its own
+    assert "A" * 30 + "/" + "B" * 30 + "/" + "C" * 10 not in why
+    assert any("Too deep" in w for k, w in why.items() if k.endswith("D" * 10))
     assert "LONELY" not in why                          # Simon (2026-12-17): an entry may stand at the top
     assert PMn.problems(PMn.clean(PMn.EXAMPLE)) == {}
 
@@ -159,7 +167,8 @@ def test_a_project_stays_on_step_through_until_the_modder_picks_list(tmp_path):
     plain = PMn.takeover_tree(project, {})[0]
     assert PMn.load(project) == plain                         # the settings kept beside the plain menu's layout
     PMn.save(project, PMn.EXAMPLE)                              # a new layout keeps the settings
-    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn._styled(PMn.clean(plain[:1] + PMn.EXAMPLE), "list")
+    assert PMn.options(project)["style"] == "list" and PMn.load(project) == PMn._styled(
+        PMn.expand(project, PMn.clean(plain[:1] + PMn.EXAMPLE), [])[0], "list")
     assert PMn.save_options(project, style="sideways")["style"] == "step"   # unknown words: the default
     PMn.save(project, None)
     assert PMn.options(project)["style"] == "step"

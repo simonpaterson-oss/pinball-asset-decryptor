@@ -241,7 +241,7 @@ class PlayOptionsTab(TabService):
             tree = PMn.load(project)
             shown = PMn.shown_tree(project, challenges)   # Simon (2026-12-18): with the modes' own challenges
             opts = PMn.options(project)
-            return {"folders": tree is not None, "tree": shown, "example": tree is not None and [n for n in tree if not PMn.has_coop_games([n])] == PMn.clean(PMn.EXAMPLE),
+            return {"folders": tree is not None, "tree": shown, "example": tree is not None and PMn.is_example(project, tree),
                     "unused": PMn.load_unused(project),
                     "options": opts, "root": PMn.ROOT_NAME,
                     "problems": PMn.problems(shown, opts), "screen": PMn.screen(project, opts),

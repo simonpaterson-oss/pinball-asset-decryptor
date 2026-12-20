@@ -15850,6 +15850,12 @@ static struct { int (*fn)(unsigned slot); const struct pm_mode *by; char name[40
  * challenge the start menu map placed (modeselect.cfg `place <folder path>|<name>`) - its folder is the map's, not the
  * one the mode asks for */
 static unsigned char own_placed[N_OWN_CHALLENGE];
+/* Simon (2026-12-20: "no folder is special ... Any final outcome must be movable to just about any location"): a mode's
+ * own challenge the map left in Not used (`unplace <name>`: off the start menu), and the place in the file's order of
+ * one the mode had added before the map's line was read (1 + the slot the next entry takes; 0 its own slot) - the menu
+ * lists entries in the file's order, so a challenge added early no longer jumps ahead of everything in its folder */
+static unsigned char own_unused[N_OWN_CHALLENGE];
+static unsigned short own_rank[N_OWN_CHALLENGE];
 static int msel_shows(void);             /* PAD-2004: MODE SELECT's row is not Off (below) */
 static void msel_picked(int k);          /* PAD-2004: a stock mode picked: the game's own start of it as the ball starts */
 static int prc_on(void);                 /* PAD-2004 round 2: a practice game of PRACTICE MODE's is being played (below) */
@@ -19551,8 +19557,17 @@ static void challenge_menu_frame(pm_reg *r)
     for (k = 0; k < N_OWN_CHALLENGE; k++)
         if (own_challenge[k].fn && (!own_challenge[k].stock || msel_shows()   /* PAD-2004: Off hides them */
                                     || FRAME_IS_COOP(own_challenge[k].stock))   /* Simon (2026-12-15): not co-op's */
-            && (!FRAME_IS_COOP(own_challenge[k].stock) || frame_coop_offered(own_challenge[k].stock)))
+            && (!FRAME_IS_COOP(own_challenge[k].stock) || frame_coop_offered(own_challenge[k].stock))
+            && !own_unused[k])                                  /* Simon (2026-12-20): left in Not used */
             own[n++] = k;
+    for (k = 1; k < n; k++) {                                   /* ... and in the file's order (own_rank) */
+        int x = own[k], kx = own_rank[x] ? 2 * (int)own_rank[x] - 3 : 2 * x, y = k;
+        while (y > 0 && (own_rank[own[y - 1]] ? 2 * (int)own_rank[own[y - 1]] - 3 : 2 * own[y - 1]) > kx) {
+            own[y] = own[y - 1];
+            y--;
+        }
+        own[y] = x;
+    }
     /* Simon (2026-12-15): the game's own, arranged. Simon (2026-12-17): taken over, they all come off - unless the
      * operator's rows left none of ours to offer (the game's own menu then, as the game has it) */
     if (n || !msel_takeover) own_menu_arrange((unsigned long)sp, list, count, clast, last_at);
@@ -41172,8 +41187,11 @@ static void msel_place(const char *p)
     if (!j) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
         if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_challenge[k].name, name)) {
+            int f;
             str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
             own_placed[k] = 1;
+            for (f = 0; f < N_OWN_CHALLENGE && own_challenge[f].fn; f++) ;   /* Simon (2026-12-20): its place in */
+            own_rank[k] = (unsigned short)(f + 1);                          /* the file's order */
             return;
         }
     for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
@@ -41185,6 +41203,32 @@ static void msel_place(const char *p)
     str_copy(own_challenge[k].folder, sizeof own_challenge[k].folder, path, sizeof path);
     own_challenge[k].stock = FRAME_HOLD_STOCK;
     own_placed[k] = 1;
+}
+
+/* Simon (2026-12-20): `unplace <name>` - a mode's own challenge the map left in Not used: off the start menu, now or
+ * once its mode adds it (a placeholder no one sees until then) */
+static void msel_unplace(const char *p)
+{
+    char name[40];
+    unsigned j = 0;
+    int k;
+    while (*p && *p != '\r' && *p != '\n' && j + 1 < sizeof name) name[j++] = *p++;
+    name[j] = 0;
+    if (!j) return;
+    for (k = 0; k < N_OWN_CHALLENGE; k++)
+        if (own_challenge[k].fn && !own_challenge[k].stock && own_challenge[k].by && str_eq(own_challenge[k].name, name)) {
+            own_unused[k] = own_placed[k] = 1;
+            return;
+        }
+    for (k = 0; k < N_OWN_CHALLENGE && own_challenge[k].fn; k++) ;
+    if (k >= N_OWN_CHALLENGE) return;
+    own_challenge[k].fn = msel_take;
+    own_challenge[k].by = 0;
+    str_copy(own_challenge[k].name, sizeof own_challenge[k].name, name, sizeof name);
+    own_challenge[k].launch = 0;
+    own_challenge[k].folder[0] = 0;
+    own_challenge[k].stock = FRAME_HOLD_STOCK;
+    own_unused[k] = own_placed[k] = 1;
 }
 
 /* Simon (2026-12-15): `coopgame <folder path>|<name>|<kind>|<style>` - a co-op entry (FRAME_COOP_STOCK) */
@@ -41386,6 +41430,8 @@ static void msel_arm(void)
                     for (v = 0; *q >= '0' && *q <= '9' && v < 10000; q++) v = v * 10 + (*q - '0');
                     *to[k2] = neg ? -v : v;
                 }
+            } else if (str_starts(p, "unplace ")) {         /* Simon (2026-12-20): one left in Not used */
+                msel_unplace(p + 8);
             } else if (str_starts(p, "place ")) {           /* Simon (2026-12-18): a mode's own challenge, placed */
                 msel_place(p + 6);
             } else if (str_starts(p, "hold ")) {            /* a placeholder: hold <folder path>|<name> */
@@ -42901,6 +42947,7 @@ static struct {
     unsigned overs, launch_ms, hold_ms;
     unsigned long began, end_at, saved_until, held_since, last_call;
     char gfx[64], name[40], lit[512], folder[64];   /* folder: Simon (2026-12-13), `ftq_folder` */
+    int folder_set;                                /* Simon (2026-12-20): a `ftq_folder` line named it ("" the top) */
     int pic[FTQ_MAX_FRAMES];
 } ftq;
 
@@ -43216,13 +43263,16 @@ static void ftq_picked(int k)
     ftq_begin(minutes);
 }
 
+/* Simon (2026-12-20): a length the map named itself keeps its name (ftq_after_arm names the rest) */
+static unsigned char ftq_named[N_OWN_CHALLENGE];
+
 /* modeselect.cfg's ftq_ lines (from msel_arm): 1 when the line was one */
 static int ftq_line(const char *p)
 {
     int ok, j;
     if (!str_starts(p, "ftq_")) return 0;
     if (str_starts(p, "ftq_gfx ")) str_copy(ftq.gfx, sizeof ftq.gfx, p + 8, sizeof ftq.gfx);
-    else if (str_starts(p, "ftq_folder ")) str_copy(ftq.folder, sizeof ftq.folder, p + 11, sizeof ftq.folder);
+    else if (str_starts(p, "ftq_folder ")) { str_copy(ftq.folder, sizeof ftq.folder, p + 11, sizeof ftq.folder); ftq.folder_set = 1; }
     else if (str_starts(p, "ftq_name ")) str_copy(ftq.name, sizeof ftq.name, p + 9, sizeof ftq.name);
     else if (str_starts(p, "ftq_lit ")) str_copy(ftq.lit, sizeof ftq.lit, p + 8, sizeof ftq.lit);
     else if (str_starts(p, "ftq_launch ")) { p += 11; ftq.launch_ms = (unsigned)number(&p, &ok); if (!ok) ftq.launch_ms = 30000; }
@@ -43242,10 +43292,14 @@ static int ftq_line(const char *p)
         if (j >= N_OWN_CHALLENGE) return 1;
         own_challenge[j].fn = msel_take;
         own_challenge[j].by = 0;
-        pm_snprintf(own_challenge[j].name, sizeof own_challenge[j].name, "%u MINUTE%s", m, m == 1u ? "" : "S");
+        while (*p == ' ') p++;
+        if (*p) {                                  /* Simon (2026-12-20): `ftq_time <minutes> <its own name>` */
+            challenge_words(own_challenge[j].name, p);
+            ftq_named[j] = 1;
+        } else pm_snprintf(own_challenge[j].name, sizeof own_challenge[j].name, "%u MINUTE%s", m, m == 1u ? "" : "S");
         own_challenge[j].launch = 0;
         str_copy(own_challenge[j].folder, sizeof own_challenge[j].folder,
-                 ftq.folder[0] ? ftq.folder : "FLIPPER TECHNIQUES", sizeof ftq.folder);
+                 ftq.folder_set || ftq.folder[0] ? ftq.folder : "FLIPPER TECHNIQUES", sizeof ftq.folder);
         own_challenge[j].stock = -(int)m;
         ftq.armed = 1;
     }
@@ -43268,6 +43322,7 @@ static void ftq_after_arm(void)
     if (!ftq.armed) return;
     for (k = 0; k < N_OWN_CHALLENGE; k++)
         if (own_challenge[k].fn && own_challenge[k].stock < 0 && !FRAME_SPECIAL(own_challenge[k].stock)) {
+            if (ftq_named[k]) { n++; continue; }
             ftq_entry_words(own_challenge[k].name, sizeof own_challenge[k].name, (unsigned)-own_challenge[k].stock,
                             frame_act_id() != 0);
             n++;
