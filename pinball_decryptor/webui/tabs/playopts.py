@@ -250,6 +250,7 @@ class PlayOptionsTab(TabService):
                     "colors": [list(c) for c in PMn.COLORS],
                     "schemes": PMn.all_schemes(),       # PAD's, then the user's own (Simon, 2026-12-18)
                     "hold_none_why": PMn.why_not(opts, "hold", "none", shown),
+                    "attract_hold": PMn.attract_hold(project, opts.get("hold_ms")),   # Simon (2026-12-20)
                     "step_why": PMn.why_not(opts, "style", "step"),
                     "modes": PMn.game_modes(project),
                     "minutes": [FT.entry_words(m) for m in FT.MINUTES], "flipper": bool(FT.load(project)["on"]),

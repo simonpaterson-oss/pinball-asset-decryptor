@@ -534,6 +534,44 @@ def _raw(project):
     return raw if isinstance(raw, dict) else {}
 
 
+#: Simon (2026-12-20: "For modders using different games warn them clearly that they will be to request on Discord
+#: that this feature is enabled for the game"): a hold under the game's own 1 s opens the start menu from attract only
+#: where the game's port names the start menu signal (pad_mode_runtime.c fatt_need); elsewhere the game's own ~1.2 s
+ATTRACT_OWN_MS = 1000
+DISCORD = "https://discord.gg/343hTHykka"
+
+
+def attract_hold(project, hold_ms):
+    """``{}`` when a hold of *hold_ms* opens the start menu from attract as set, else what the Start menu tab's warning
+    names: the game, its version, the port file PAD has for it and the request to paste on Discord."""
+    if not project or int(hold_ms or 0) >= ATTRACT_OWN_MS:
+        return {}
+    try:
+        from . import coop_play as CP
+        from . import mode_project as MP
+        prof = CP.project_title(project)
+        if prof is None:
+            return {}
+        port = MP.port_path(prof)
+        names = MP.read_port(port)
+        if "start_menu_signal" in (names.get("site") or {}) and str(
+                (names.get("value") or {}).get("start_menu_signal_id", "")).split("#")[0].strip():
+            return {}
+    except Exception:                                   # noqa: BLE001 - no port: nothing PAD can name
+        return {}
+    from ... import __version__
+    game = prof.label
+    version = getattr(prof, "version", "") or ""
+    port_name = os.path.basename(port) if port else ""
+    request = ("Start menu hold time request\n"
+               "Please add the start menu signal for this game, so a hold under 1 second opens the start menu "
+               "from attract.\n\n"
+               "Game: %s\nGame folder: %s\nVersion: %s\nPort file: %s\nPAD: v%s"
+               % (game, prof.game_dir, version or "unknown", port_name or "none", __version__))
+    return {"game": game, "version": version, "game_dir": prof.game_dir, "port": port_name, "pad": __version__,
+            "discord": DISCORD, "request": request}
+
+
 def game_has_comp(project):
     """Whether the project's game has a COMPETITION entry PAD can play (the port's comp_menu_index)."""
     try:

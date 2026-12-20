@@ -535,7 +535,9 @@ export function StyleBar({ m }) {
           title="How long the flipper button or buttons are held to go back."
           onChange=${(e) => set("hold_ms", Number(e.currentTarget.value))}>
           ${(m.hold_ms || [500, 1000, 1500, 2000, 2500, 3000]).map((ms) => html`<option value=${String(ms)}>${ms / 1000} s</option>`)}
-        </select></div>
+        </select>${m.attract_hold && m.attract_hold.game ? html`<span class="pm-partly"
+          title="On this game, this hold time works inside the start menu but not in attract.">⚠ Partly</span>` : ""}</div>
+      <${HoldNotMapped} ah=${m.attract_hold} ms=${opts.hold_ms} />
       ${/* Simon (2026-12-19: "We don't tell people in the mid sized text that they can back out with both flippers") */""}
       <label class="pm-gbox pm-gtick" title=${opts.hold === "none" ? "There is no hold to go back."
           : "Inside a folder on a step screen, the button hint takes turns with how to go back, 3 seconds each."}>
@@ -629,6 +631,50 @@ export function StyleBar({ m }) {
 }
 
 // a percent slider in 10s: the number beside it follows while dragging, saved when let go
+// Simon (2026-12-20: "For modders using different games warn them clearly that they will be to request on Discord that
+// this feature is enabled for the game. Give as much info as possible with a link"): a hold under 1 s opens the menu
+// from attract only where PAD knows the game's start menu signal (practice_menu.attract_hold)
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall through */ }
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+function HoldNotMapped({ ah, ms }) {
+  const [copied, setCopied] = useState(false);
+  if (!ah || !ah.game) return null;
+  const secs = `${(ms || 500) / 1000} s`;
+  const copy = async () => { if (await copyText(ah.request)) { setCopied(true); setTimeout(() => setCopied(false), 2500); } };
+  return html`<div class="pm-hold-warn">
+    <div class="pm-hw-t"><span class="pm-hw-ico">!</span>On ${ah.game}, ${secs} works only inside the start menu</div>
+    <p>PAD does not know where this game keeps its signal that opens the start menu yet. Until it does:</p>
+    <ul>
+      <li><b>Inside the start menu:</b> holding to go back takes ${secs}, as you set.</li>
+      <li><b>In attract:</b> the start menu opens after the game's own hold of about 1.2 seconds, not after ${secs}.</li>
+    </ul>
+    <p>To get it added for this game, ask on the PAD Discord. Press Copy request and paste it into your message. It
+      names everything needed to find the signal in this game.</p>
+    <div class="pm-hw-facts">${`Game:        ${ah.game}
+Game folder: ${ah.game_dir}
+Version:     ${ah.version || "unknown"}
+Port file:   ${ah.port || "none"}
+PAD:         v${ah.pad}`}</div>
+    <div class="pm-hw-btns">
+      <button type="button" class="btn sm pm-hw-copy" onClick=${copy}
+        title="Puts a message on the clipboard with this game's details, ready to paste on Discord.">${copied ? "Copied" : "Copy request"}</button>
+      <button type="button" class="btn sm pm-hw-discord" onClick=${() => call("shellx.open_discord")}
+        title="Opens the PAD Discord server in your browser.">
+        <${Icon} name="discord" /> Open the PAD Discord</button>
+    </div>
+    <div class="pm-hw-link">${ah.discord}</div>
+  </div>`;
+}
+
 function LookSlider({ label, value, min, max, off, tip, onSet }) {
   const [v, setV] = useState(value);
   useEffect(() => { setV(value); }, [value]);
