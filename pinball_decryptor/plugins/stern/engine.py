@@ -4456,28 +4456,16 @@ class _WriteCounts(tuple):
     stock_modes = 0
     restored = False
     menu = ()
-    menu_off = ()       # Simon (2026-12-20): settings left off because the service menu is full, their names
 
 
-def _with_stock_modes(counts, n=0, restored=False, menu=None, menu_off=None):
+def _with_stock_modes(counts, n=0, restored=False, menu=None):
     """*counts* as a :class:`_WriteCounts` carrying *n*, *restored* and *menu* (when ``None``, the menu settings
     *counts* already carries)."""
     out = _WriteCounts(tuple(counts))
     out.stock_modes = int(n or 0)
     out.restored = bool(restored)
     out.menu = tuple(getattr(counts, "menu", ()) if menu is None else menu)
-    out.menu_off = tuple(getattr(counts, "menu_off", ()) if menu_off is None else menu_off)
     return out
-
-
-def _menu_left_off(menu_job):
-    """Simon (2026-12-20): the names of the settings of *menu_job* left off because the service menu is full
-    (menu_settings.ROOM_REFUSAL), for the finished Write to say - they were only in the log."""
-    if menu_job is None:
-        return []
-    from .menu_settings import ROOM_REFUSAL, caption_of
-    return [caption_of(j.KEY) for j in menu_job.jobs
-            if not j.ok and str(getattr(j, "why", "") or "").startswith(ROOM_REFUSAL)]
 
 
 def _menu_done(menu_job):
@@ -12013,8 +12001,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                   + n_boot,
                   n_text + n_color + n_layout)
         # the game's own modes ride along without changing the tuple's shape
-        counts = _with_stock_modes(counts, n_stock_mode_numbers, menu=_menu_done(menu_job),
-                                   menu_off=_menu_left_off(menu_job))
+        counts = _with_stock_modes(counts, n_stock_mode_numbers, menu=_menu_done(menu_job))
         return writes, counts, grow_plan, audio_mode, valpatch_mode
     finally:
         _rmtree(work)

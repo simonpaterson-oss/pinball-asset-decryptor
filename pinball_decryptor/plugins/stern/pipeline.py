@@ -203,16 +203,6 @@ def _menu_parts(counts):
     return ["%d service menu setting(s) (%s)" % (len(names), ", ".join(names))]
 
 
-def _menu_left_off_note(counts):
-    """Simon (2026-12-20): a line of its own naming the settings the service menu had no room for - they were only in
-    the log; "" when none."""
-    off = list(getattr(counts, "menu_off", ()) or ())
-    if not off:
-        return ""
-    return ("\nLeft off because the service menu is full: %s. Move some settings to Not used on the Service menu "
-            "tab to make room." % ", ".join(off))
-
-
 def _write_summary_with_modes(counts, modes):
     """:func:`_write_summary` plus the modes a card build carried (item 149).
 
@@ -944,8 +934,8 @@ class SternWritePipeline(BasePipeline):
             if not after.get('complete'):
                 raise PipelineError('Remote access', 'The rebuilt image has no complete build record; the previous failure marker was retained.')
             ssh_card.pending_marker(self.output_path).unlink(missing_ok=True)
-        self._done(True, "Wrote %s to %s%s%s%s%s%s"
-                   % (summary, self.output_path, _menu_left_off_note(counts),
+        self._done(True, "Wrote %s to %s%s%s%s%s"
+                   % (summary, self.output_path,
                       _image_modes_left_out_note(self.assets_dir, modes),
                       "" if _only_mode_sounds(counts, modes) else _audio_mode_note(audio_mode),
                       _valpatch_note(valpatch_mode),
@@ -1093,8 +1083,8 @@ class SternDirectSsdWritePipeline(BasePipeline):
             log=self._log, progress=self._progress,
             cancel=lambda: self._cancelled, phase=self._set_phase,
             partition_override=self.partition_override)
-        self._done(True, "Wrote %s directly to the SD card.%s%s%s%s"
-                   % (_write_summary(counts), _menu_left_off_note(counts), _direct_sd_modes_note(self.assets_dir),
+        self._done(True, "Wrote %s directly to the SD card.%s%s%s"
+                   % (_write_summary(counts), _direct_sd_modes_note(self.assets_dir),
                       _audio_mode_note(audio_mode),
                       _valpatch_note(valpatch_mode)))
 
