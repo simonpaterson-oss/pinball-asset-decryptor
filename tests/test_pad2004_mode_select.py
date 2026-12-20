@@ -697,7 +697,7 @@ def test_pad2069_the_write_carries_it():
     from pinball_decryptor.plugins.stern import engine as E
     src = inspect.getsource(E)
     assert "pidle_menu = (_PracticeIdleMenu(log, _SvM_f.most_of(assets_dir, _SvM_f.PIDLE_KEY))" in src
-    assert src.count("save_menu=psave_menu, idle_menu=pidle_menu)") == 2
+    assert src.count("save_menu=psave_menu, idle_menu=pidle_menu") == 2
     assert "idle_row = idle_menu.setting.live if idle_menu is not None and idle_menu.ok else None" in src
 
 

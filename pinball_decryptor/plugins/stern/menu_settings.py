@@ -231,10 +231,13 @@ START_MENU = {
     COOP_AWARDS: ("coop",), COOP_PLAY: ("coop",), ALT_MODES: ("coop",),
     ONLINE_COOP: ("standard", "competition", "challenge", "coop"),
     PROLONGED_COMP: ("competition",),
+    # PAD-2169's battle: its start menu entry and its tournament's
+    BATTLE_MENU: ("challenge",), BATTLE_TOURNEY: ("challenge",),
 }
 NOT_START_MENU = frozenset((MUSIC_MODE, AUDIO_PROFILE, EDITION, BRIGHTNESS, CONTRAST, SATURATION, HANDICAP, DIFFICULTY,
                             IMAGE_SET, SAVED_PROGRESS, VIDEO_MODES, COLOUR_BLIND, SPOKEN_SCORES, BOOT_FLIP, BOOT_SHOW,
-                            BOOT_TIMER, GAME_HISTORY) + tuple(gain_key(_m) for _m in range(1, 9)))
+                            BOOT_TIMER, GAME_HISTORY, THEMES, PRACTICE_IDLE, BATTLE_IDLE, BATTLE_ROUNDS,
+                            BATTLE_COMBO, BATTLE_POWER, BATTLE_ALLIES) + tuple(gain_key(_m) for _m in range(1, 9)))
 
 
 def caption_of(key):

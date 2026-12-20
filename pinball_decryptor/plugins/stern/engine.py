@@ -9526,6 +9526,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             # Simon (2026-12-20, the Pro 1.17 proof): Practice Mode, the start menu's rows or a start menu laid out
             # on the Start menu tab are a change of their own - a project with only those was written as the
             # stock card
+            # parity: dispatch, the start menu PAD draws is Spike 2's (Spike 3 not yet)
             and not (not _is_spike3(disk_f) and _start_menu_due(assets_dir))):
         # (PR #40 review: a row ticked on the Service menu tab is a change of its own, a placeholder when the
         # project has nothing behind it yet - the Write tab lists it, so the Write must not say there is nothing)
@@ -10974,6 +10975,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
         online_menu = (_OnlineCoopMenu(log) if not _is_spike3(disk_f) and feed_url
                        and _SvM_f.ONLINE_KEY in _SvM_f.on_keys(assets_dir) and _OC_m.wanted(assets_dir) else None)
         # Simon (2026-12-14): MENU COUNTDOWN, the start menu's countdown, when ticked
+        # parity: dispatch, the start menu PAD draws is Spike 2's (Spike 3 not yet)
         smenu_menus = _start_menu_jobs(assets_dir, log) if not _is_spike3(disk_f) else []
         # PAD-1790: GAME HISTORY, the machine's own game history, when ticked
         # parity: dispatch, Spike 3 game history row is written by spike3_write
@@ -11162,6 +11164,7 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
                         _f.write(bytes(_gbuf))
                     del _gbuf
 
+        # parity: dispatch, the start menu PAD draws is Spike 2's (Spike 3 not yet)
         if not _is_spike3(disk_f):
             # Simon (2026-12-14): the start menu's countdown, and its row's value word - beside the block above, not
             # in place of its condition (a build with no menu rows and no text edits has no grown text to read)

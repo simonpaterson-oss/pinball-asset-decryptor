@@ -379,7 +379,7 @@ def test_the_write_puts_the_coop_games_on_with_no_practice_mode():
     import inspect
     from pinball_decryptor.plugins.stern import engine as E
     src = inspect.getsource(E)
-    assert "elif (_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir):" in src and "msel_menu = _NoPracticeMenu(log)" in src
+    assert "if (not msel_cfg and ((_coop_on and _map_has_coop_games(assets_dir)) or _own_menu_changed(assets_dir))):" in src and "msel_menu = _NoPracticeMenu(log)" in src
     assert 'cfg += "practice off\\n"' in src
     menu = E._NoPracticeMenu(lambda *a: None)
     assert menu.setting.live == 0 and menu.no_practice                         # no row: the runtime reads none
