@@ -813,6 +813,10 @@ def pages(raw, rows):
         out["rows_no_ed"] = max(0, min(len(MS.SLOT_KEYS), len(spare) - n_other))
         out["rows_ed"] = out["rows_no_ed"] if pages_n else max(0, min(len(MS.SLOT_KEYS), len(spare) - n_other - 1))
         out["sub_room"] = min(MS.MSET_MAX, pages_n * rows_a_page) if pages_n else 0
+        # Simon (2026-12-20): each setting in a folder is a record of the menu's table, which holds at most
+        # CategoryTable.max_records (20 more than the game's own on Godzilla LE 1.16 and Pro 1.17)
+        if pages_n and isinstance(cat0, MS.CategoryTable):
+            out["sub_room"] = max(0, min(out["sub_room"], cat0.max_records() - len(cat0.records)))
         out["rows_a_page"] = rows_a_page
         # Simon (2026-12-02): the most characters an owner's name for a setting may have - the shortest row's room
         out["name_room"] = min((st.pages[4] for st in slots), default=0) or min(

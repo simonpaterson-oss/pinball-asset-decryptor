@@ -698,15 +698,19 @@ def test_settings_past_the_room_are_the_only_ones_left_off(monkeypatch):
     rows, the rest refused (40 gave 37). Now the ones that fit stay on the sub-pages and only the last are left off."""
     from pinball_decryptor.plugins.stern.adjustments import AdjustmentTable
     t = AdjustmentTable(_elf())
+    # Simon (2026-12-20): the menu's table takes 20 of the app's settings on Godzilla 1.16 (CategoryTable.max_records),
+    # fewer than the runtime's MSET_MAX - 24 used to pass here and fail at the Write
+    cat = MS.menu_table(t)
+    room = min(MS.MSET_MAX, cat.max_records() - len(cat.records))
     keys, on_pages, shared, refused = _overflow(t, monkeypatch, 40)
-    assert len(on_pages) == MS.MSET_MAX and not shared
-    assert sorted(refused) == sorted(keys[MS.MSET_MAX:])                # the last ones, in the order wanted
+    assert len(on_pages) == room and not shared
+    assert sorted(refused) == sorted(keys[room:])                       # the last ones, in the order wanted
     assert all(v.startswith(MS.ROOM_REFUSAL) for v in refused.values())
-    keys, on_pages, _s, refused = _overflow(t, monkeypatch, 25)
-    assert len(on_pages) == 24 and list(refused) == [keys[-1]]
-    # the card is the one the 24 that fit make on their own: the same writes and the same table for the runtime
+    keys, on_pages, _s, refused = _overflow(t, monkeypatch, room + 1)
+    assert len(on_pages) == room and list(refused) == [keys[-1]]
+    # the card is the one the settings that fit make on their own: the same writes and the same table for the runtime
     rows = [(k, 2, ["Off", "On"], {"onoff": True}) for k in keys]
-    big, fit = MS.plan_many(t, rows), MS.plan_many(t, rows[:24])
+    big, fit = MS.plan_many(t, rows), MS.plan_many(t, rows[:room])
     assert big[1] == fit[1] and MS.pages_cfg_text(big[0]) == MS.pages_cfg_text(fit[0]) != ""
     assert [s.key for s in big[0]] == [s.key for s in fit[0]]
 

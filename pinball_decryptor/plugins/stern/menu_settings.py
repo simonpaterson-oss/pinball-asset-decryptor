@@ -445,6 +445,12 @@ class CategoryTable:
     def records_with(self, *settings):
         return len(self.records) + len(_new_rows(self, settings))
 
+    def max_records(self):
+        """Simon (2026-12-20): the most records the menu can have - its end is ``hi + lo`` with ``lo`` one byte (127 on
+        Godzilla LE 1.16, 126 on Pro 1.17). Not only an encoding limit: rewriting ``hi`` as well let Pro 1.17 take 129
+        records, and its service menu then hung on opening."""
+        return min((self.end_hi + 0xFF) // REC, 0xFFFF // REC)
+
     def without(self, rows):
         """PAD-1394: this table less the adjustment records *rows* (``{(category, id)}``)."""
         return dataclasses.replace(self, records=_records_without(self.records, rows))
@@ -2308,6 +2314,39 @@ def _share_checks(table, rows):
 
 
 def plan_pages(table, rows):
+    """:func:`_plan_pages` - and Simon (2026-12-20, "Fix the failure"): when the settings would give the menu more
+    records than it can have (:meth:`CategoryTable.max_records`), the last ones placed are left off - those placed
+    nowhere first, as for room on the pages - each refused with :data:`ROOM_REFUSAL`, and the rest still go. Every one
+    of the 24 settings in folders on Godzilla 1.16 / Pro 1.17 needs 129-130 records: the whole plan used to fail at the
+    Write, and every setting of ours, Practice Mode too, was left off the card."""
+    got = _plan_pages(table, rows)
+    cat = got[2]
+    if not isinstance(cat, CategoryTable):
+        return got
+    most = cat.max_records()
+    live, dropped = list(rows), []
+    while cat.records_with(*got[0]) > most:
+        on = {st.key for st in got[0] if not is_slot(st) and not is_fixed(st)}
+        cand = [r for r in reversed(live) if r[0] in on and r[0] != EDITION]
+        cand = [r for r in cand if not r[3].get("page")] + [r for r in cand if r[3].get("page")]
+        if not cand:
+            raise MenuSettingError("the menu's category table cannot grow to %d records"
+                                   % cat.records_with(*got[0]))
+        dropped.append(cand[0])
+        live.remove(cand[0])
+        got = _plan_pages(table, live)
+        cat = got[2]
+    if not dropped:
+        return got
+    settings, writes, cat, refused = got
+    refused = dict(refused)
+    room = len([st for st in settings if not is_slot(st) and not is_fixed(st)])
+    for r in dropped:
+        refused[r[0]] = ROOM_REFUSAL + (": this game has room for %d of the app's settings" % room)
+    return settings, writes, cat, refused
+
+
+def _plan_pages(table, rows):
     """Simon (2026-12-02): the settings of *rows* on sub-pages of Special Settings, EDITION on a row of its own there: the
     same ``(settings, writes, cat, refused)`` as :func:`plan_many`. *settings* holds EDITION's, each row the runtime
     turns (:data:`SLOT_KEYS`, ``pages`` its places and - the first - the menu's) and each setting on its page
@@ -2394,7 +2433,7 @@ def plan_pages(table, rows):
     if dropped:
         room = len(share) - len(dropped)
         for s in dropped:
-            refused[s[0]] = ROOM_REFUSAL + (" (this game has room for %d of the app's settings)" % room)
+            refused[s[0]] = ROOM_REFUSAL + (": this game has room for %d of the app's settings" % room)
         share = [s for s in share if s not in dropped]
         loose = [s for s in loose if s not in dropped]
         fixed = [s for s in fixed if s not in dropped]
@@ -2678,7 +2717,7 @@ def pages_cfg_text(settings):
 #: the most settings the runtime keeps (pad_mode_runtime.c MSET_N)
 MSET_MAX = 24
 #: PAD-1861: why a setting past the sub-pages' room is left off the card (the Service menu tab shows it)
-ROOM_REFUSAL = "the pages under Special Settings are full"
+ROOM_REFUSAL = "the service menu is full"     # Simon (2026-12-20): folders can go anywhere now, not only Special Settings
 #: the most pages a Write adds to the game's page table
 MAX_NEW_PAGES = 8
 

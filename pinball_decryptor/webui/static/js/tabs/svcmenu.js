@@ -604,6 +604,7 @@ function MenuMap({ lay, onOpen }) {
   };
   const fits = (keys, key) => (key === "edition" && edCost) || keys.includes(key) || count(keys) < most;
   const room = lay.room || 0;                      // the most folders the game takes (Godzilla 1.16: 11)
+  const setRoom = lay.set_room || 0;               // the most of the app's settings the menu takes (Godzilla 1.16: 20)
   const full = room > 0 && pages.length >= room;
   const [warning, setWarning] = useState(null);     // { text, at }: why the last drop was refused
   const warn = (at, text) => {
@@ -625,6 +626,10 @@ function MenuMap({ lay, onOpen }) {
       return `${label(key)} can't be switched ${wantOn ? "on" : "off"} here${it.note ? ": " + it.note : "."}`;
     }
     if (to === "pool" || to === "unused") return "";
+    // Simon (2026-12-20): the game's menu table takes so many of the app's settings (Godzilla 1.16 / Pro 1.17: 20)
+    if (setRoom && !placed.has(key) && placed.size >= setRoom) {
+      return `This game's service menu has room for ${setRoom} of the app's settings, and all ${setRoom} are placed. Move one to Not used first.`;
+    }
     const [kind, id] = to.split(":");
     if (kind === "root") {
       if (id === "adjust") return "You can only attach folders to Adjustments. Settings are not allowed.";
@@ -1032,7 +1037,7 @@ function MenuMap({ lay, onOpen }) {
       it inside.
       Click a name to rename it. On the machine a list shows its folders first, then its settings.</p>
     <div class="mm-warn-row" aria-live="polite">${warning ? html`<div key=${warning.n} class="mm-warn" role="alert">⚠ ${warning.text}</div>` : null}</div>
-    ${Object.keys(lay.left_off || {}).length ? html`<p class="small mm-left-off">Left off the card: ${Object.keys(lay.left_off).map((k) => (lay.labels || {})[k] || k).join(", ")}. The folders under Special Settings are full. Switch some settings off to make room.</p>` : null}
+    ${Object.keys(lay.left_off || {}).length ? html`<p class="small mm-left-off">Left off the card: ${Object.keys(lay.left_off).map((k) => (lay.labels || {})[k] || k).join(", ")}. This game's service menu has room for ${lay.set_room || "only some"} of the app's settings. Move some to Not used to make room.</p>` : null}
     <div class="mm-wrap">
     <div class="mm-scroll" ref=${fitRef}><div class="mm-fit" style=${{ width: W * fit + "px", height: H * fit + "px" }}><div class="mm" style=${{ width: W + "px", height: H + "px", transform: fit < 1 ? `scale(${fit})` : "", transformOrigin: "0 0" }}
         onDragLeave=${(e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
@@ -1167,7 +1172,7 @@ function MenuMap({ lay, onOpen }) {
       <p class="small muted">Drag this to a parent folder to make a new child folder.</p>
     </div>
     <div class=${cx("mm-pool", ring("pool"))} ...${target("pool")}>
-      <div class="mm-pool-hd"><b>Settings</b> <span class="small muted">${pool.length} of ${every.length} available</span></div>
+      <div class="mm-pool-hd"><b>Settings</b> <span class="small muted">${pool.length} of ${every.length} available${setRoom ? html` · <b>${placed.size}</b> of ${setRoom} in the menu` : null}</span></div>
       <p class="small muted">Drag a setting to any parent folder to make the setting appear at that position in the
         service menu.</p>
       <p class="small muted">Drag a setting back here to remove it.</p>
