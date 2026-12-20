@@ -465,8 +465,6 @@ class ServiceMenuTab(TabService):
                 # settings a folder holds with EDITION in the menu and without it
                 "rows_ed": (menu or {}).get("rows_ed"), "rows_no_ed": (menu or {}).get("rows_no_ed"),
                 "name_max": (menu or {}).get("name_room") or 16, "room": (menu or {}).get("sub_count") or 0,
-                # Simon (2026-12-20): how many of the app's settings the menu takes (its table's records)
-                "set_room": (menu or {}).get("sub_room") or 0,
                 # Simon (2026-12-03): the names of Special Settings and Machine Settings, and the room each has
                 "roots": (menu or {}).get("roots") or {}, "root_room": (menu or {}).get("root_room") or {},
                 # PAD-1861: settings switched on that the card has no room for (the pages are full), and why
