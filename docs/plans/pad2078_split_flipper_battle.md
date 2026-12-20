@@ -1,0 +1,125 @@
+# PAD-2078: Split Flipper Battle - two players, one flipper each, on the Challenge menu
+
+DoomWalrus666's request (Godzilla; Stern's Transformers "Optimus vs Megatron" is his reference): a two-player
+battle where player 1 has the left flipper and player 2 the right. Each picks a kaiju (Godzillas 1954-2004 on one
+side, their rivals on the other), they pick a place, an animated head-to-head intro plays, then three timed rounds
+(75 / 60 / 30 s) with a button-combo phase between rounds 2 and 3. Lit shots fill your power bar and hurt the rival;
+a full bar unlocks your kaiju's ability. More health left after round 3 wins: the loser is pushed through a building,
+the winner celebrates. Ball save always on; at a round's end the flippers go off and the ball drains. Round 2 adds 2
+balls half way, round 3 is multiball throughout. The author edits every part: names, colours, abilities, round
+objectives, timers, pictures and the music of the intro, each round and the ending.
+
+## The shape (decided)
+
+Built like co-op play: an option with its own page under **Play options** (`split flipper battle`), saved in the
+project's staged changes under `battle`, written onto the card as `battle.cfg` + `battle.padgfx` beside the runtime,
+and played by the runtime itself (prebuilt `mode.so`, a new source `battle.c` included by `mode_file.c`), so no
+compiler is needed at Write.
+
+- **On the start menu:** `pm_challenge_add(title, on_pick)` - a new entry in Godzilla's MODE CHALLENGE list (PAD-615 /
+  PAD-619 route). The game makes it a one-ball challenge game; the battle is the whole game (`pm_own_game`).
+- **Drawing:** moving pictures (`pm_gfx_*`, PAD-1655) over a cover of the glass (`pm_gfx_cover`): the select grids,
+  the place pick, the head-to-head intro, the HUD (names, health, power, ability, icon, colour, round, timer), the
+  combo prompts and the ending are drawn live from one picture set (portraits, icons, backgrounds, a building), so
+  no clip is made per pairing.
+- **Buttons:** `pm_input()` (PAD-1656). Pick screens and the combo phase run as a screen game (`pm_screen_game`:
+  buttons hidden from the game, ball held in the lane, flippers dead). In the rounds, player 1's ability is the left
+  flipper button held + Action, player 2's the right + Action (Godzilla has one Action button).
+- **One flipper off (freeze):** the framework asks its listeners about each flipper in turn (bus hook 0x40,
+  `site flipper_query_call`, wrapped by `fl_query`); answering "off" for the frozen side's flipper only, then
+  calling `flippers_on` to make the framework ask again. Needs the args word that names the flipper (rig).
+- **Lit shots:** `pm_lamp_shot(mask, colour, pattern)` per player on the shots of the OTHER side of the playfield from
+  their flipper (default from the port's insert positions: x > 150 of 300 is player 1's). A hit of a lit shot:
+  +power to its owner, damage to the rival (double for round 3's fast-blinking shot).
+- **Rounds:** each round's ball(s) served and launched; `pm_ball_save` re-armed all round; round 2 `pm_multiball_add`
+  at half time; round 3 `pm_multiball_start`. Round end: flippers off, drain to one (PAD-733's route keeps the last
+  ball: its save serves it back to the lane), ball held in the lane for the next phase.
+- **Music:** each phase's music is a sound of the card's own (the sounds pipeline, mode_sounds), named in battle.cfg.
+
+## Data (project staged changes, key `battle`; `plugins/stern/split_battle.py`)
+
+    {"on": true, "title": "KAIJU BATTLE",
+     "sides": [{"title": "CHOOSE YOUR GODZILLA", "shots": [...]}, {"title": "CHOOSE YOUR RIVAL", "shots": [...]}],
+     "fighters": [[{name, sub, bio, color, ability: {name, kind, value, auto}, picture}...], [...]],
+     "locations": [{name, picture}...],
+     "rounds": [{seconds, lit: all|rotate|random, count, every, double, balls, add_balls, add_at,
+                 swap: [shot names], swap_every, swap_first: 1|2}...],
+     "combo": {on, count, first, grow, seconds},
+     "health": 100, "damage": 5, "power": 20, "combo_damage": 5,
+     "music": {intro, round1, round2, round3, combo, ending}}
+
+Ability kinds (the runtime's): blast (rival loses N% at once), freeze (rival's flipper off N s), steal (rival's lit
+shots score for you N s), shield (you take no damage N s), heal (+N%), double (your hits x2 N s), drain (rival's
+power bar emptied), lightall (all your shots lit N s), addball (N more balls). `auto`: fires by itself when the bar
+fills (passive); otherwise the player fires it with their flipper button + Action.
+
+Swap shots (round 9): a round's `swap` shots belong to player `swap_first` for `swap_every` seconds, then to the
+other, back and forth. They are always lit for their holder, in the holder's colour, and blink for the last 2 s before
+they change hands; the HUD counts down to the swap. battle.cfg: `swap <round> <mask> <seconds> <first>`.
+
+## Runs
+
+1. Plan, data model, Godzilla preset (10 + 10 fighters, 6 places), battle.cfg writer, tests. Before shot.
+2. Play options page + Fighters / Places / Rounds / Music dialogs (webui), pictures from folder.
+3. Runtime `battle.c`: state machine, HUD, picks, rounds, combo phase, abilities, ending; desk-harness tests.
+4. Write: battle.cfg + picture set (gfx_set.py; placeholder art made by the app, owner's pictures) + music.
+5. Emulator proof on Godzilla LE 1.16 and Pro 1.16 (rig): menu entry, picks, rounds, freeze, multiball, ending.
+   After shots.
+
+## Round 10: bigger fighters
+
+"Can we please make the on-screen characters much larger?" (at least 2x). The battle has a Fighter size on The fight
+card, 100 to 200 %, 200 by default (`size <percent>` in battle.cfg). The mode fits each fighter's frames to 300 x 380
+times that size, capped so a fighter is never taller than the screen above the ground (about 1.97x at 200 %), so the
+heads rise behind the health bars. The ground moved down 20 px and the P1 / P2 tag sits beside the colour bar. The
+shadow, shield, glow, hit burst, beam, rings, heal sign and ice scale with the fighter; the ability's swell is smaller
+for a big fighter. The ending's winner and the loser thrown into the building scale too.
+Sprites are still built at most 300 x 380 and the screen enlarges them: a 600 x 760 build box (sharper art) made Try it
+miss its start time on every run with music beds (4 of 4, slots 2 and 3), the shipped box went live every time.
+Rig proof: proof_pad2078_rig.py --art --round6 (and --size N) on Godzilla LE 1.16, slot 3, rc=0, start to GAME OVER.
+
+## PAD-2169: operator rows
+Four more rows go on the card with the battle, beside BATTLE AUTO QUIT (`split_battle.ROWS`, engine `_BattleRowMenu`,
+one cfg file each: battlemenu / battlerounds / battlecombo / battlepower.cfg, read with `pm_cfg_setting`):
+- SPLIT FLIPPER BATTLE (Off / On, On): Off takes the battle off the start menu. Read about once a second in attract,
+  so a change counts for the next game (pm_challenge_release / pm_challenge_add again).
+- BATTLE ROUNDS (1 to 3, 3): the first N rounds are played. The combo phase comes before the last one played (none
+  with 1 round).
+- BATTLE COMBO PHASE (Off / On, On): only offered when the owner's battle has combos.
+- BATTLE ABILITIES (Off / On, On): Off hides the power bars and ability names; lit shots still do damage. The cards
+  the app draws for fighters with no picture no longer carry the ability: battle.cfg's `drawn <side> <fighter>`
+  lines let the battle write it on them (card_ability) only while the row is On.
+The last three are read as each fight starts. No row (no setting) = the owner's battle as made.
+Rig proof: proof_pad2078_rig.py --rows rounds=2,combo=1,power=1 / rounds=1 / menu=1 (Service menu tab start values).
+
+## PAD-2200: a Start in the battle, the loading picture
+- A Start pressed during a round used to add player 2. When player 1's ball ended, player 2's turn began the battle
+  again (fighter select), cutting off the victory screen. `pm_no_new_players(1)` (runtime, after `pm_own_game(1)`)
+  makes the game's add a player do nothing while the battle owns the game.
+- Loading picture: `split_battle` keeps `loading` (battle/loading.<ext>) and `loading_secs` (0 to 10, 2). The build
+  puts it first in the set as `loading`, cover-cropped to 1360x768; battle.cfg says `loading <secs>`. The battle
+  shows it full screen (P_LOAD, input ignored) from the pick until the set is on the GPU (`pm_gfx_ready`) and the
+  seconds have passed, 20 s at most, then the fighter select.
+- The game's own start music plays during the pick when the owner chose no select or intro music.
+- Godzilla's Start+Left reset cannot fire during the battle's select: the battle keeps the left flipper from the game.
+Rig proof: proof_pad2078_rig.py --r14ko --start-in-round [--loading], Godzilla LE 1.16, slot 1.
+
+## Round 18: Mind Control, allies, the tournament
+DoomWalrus666 asked for a Mind Control ability, allies, and a tournament as a sub-menu of the battle's start menu entry.
+- Mind Control (`mind`, 3-15 s): the rival's flipper fires from your button. The runtime's `pm_flipper_follow`
+  rewrites the flipper's rule input in the game's own flipper records (found through the `flippers_on` port site,
+  `*(G+0x18)`: {base, count, stride 0x18}; record word 1 is the input, u16 flags at +6: clear 0x1, set 0x4) and the
+  game re-sends the rule itself. Ball end, tilt, game end and mode end give the buttons back (`fz_done` -> `fw_done`);
+  a framework re-init (powers change) is re-poked by `fw_tick`. Refused where freeze is, or with no `flippers_on` site
+  (a64 builds have none).
+- Allies: up to 3 per side (`ally` lines), each one picks one after its fighter (P_ALLY; one ally joins without a
+  pick). An ally does an ability kind or a power boost, on a trigger: time, low health, the Action button (hold the
+  flipper), every few hits, falling behind, or a knockout save. It comes in 1-3 times. Its own picture (200x200 in the
+  set, `a<side>_<n>`) and sound (a call, after the fighters' sounds). Author tick box Allies (off by default) and the
+  operator row BATTLE ALLIES (`battleallies.cfg`, On by default).
+- Tournament: a second start menu entry, BATTLE TOURNAMENT, in a folder named after the battle (`pm_challenge_folder`).
+  Each player picks 3 fighters in order and uses one per round; health is full each round; more rounds won wins,
+  then more health left over the rounds. The combo winner gets a power head start instead of health. It ends early
+  when the lead can't be caught. Author tick box Tournament (off by default), operator row BATTLE TOURNAMENT
+  (`battletourney.cfg`, On by default).
+Rig proof: proof_pad2078_rig.py --r18, Godzilla LE 1.17.

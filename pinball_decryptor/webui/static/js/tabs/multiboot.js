@@ -432,6 +432,7 @@ function CardCard({ s, w, busy }) {
     </div>
     <${SizeStrip} s=${s} w=${w} />
     ${w.video_mode ? html`<${VideoModeRow} s=${s} />` : null}
+    ${w.custom_modes ? html`<${CustomModesRow} s=${s} />` : null}
   <//>`;
 }
 
@@ -444,6 +445,18 @@ function VideoModeRow({ s }) {
     <span class=${cx("small mono", !vm && "dim")}>${vm ? short : "none"}</span>
     <${Button} size="sm" icon="folder" onClick=${() => call("multiboot.video_mode_pick")}>Choose…<//>
     ${vm ? html`<${Button} size="sm" onClick=${() => setField(NS, "video_mode", "", { flush: true })}>Remove<//>` : null}
+  </div>`;
+}
+
+// PAD-2156 / PAD-2155: custom modes the update carries (Barrels of Fun, The Big Lebowski): they play in the game
+function CustomModesRow({ s }) {
+  const cm = s.custom_modes || "";
+  const short = cm.split(String.fromCharCode(92)).join("/").split("/").filter(Boolean).slice(-2).join("/");
+  return html`<div class="row wrap mb-vmode" style="gap:8px">
+    <span class="lbl nw" ...${tip({ head: "Custom modes", lines: ["Puts your own modes in the game this update carries. Pick the folder that Build on the Modes tab wrote.", "None: the game's own modes only."] })}>Custom modes</span>
+    <span class=${cx("small mono", !cm && "dim")}>${cm ? short : "none"}</span>
+    <${Button} size="sm" icon="folder" onClick=${() => call("multiboot.custom_modes_pick")}>Choose…<//>
+    ${cm ? html`<${Button} size="sm" onClick=${() => setField(NS, "custom_modes", "", { flush: true })}>Remove<//>` : null}
   </div>`;
 }
 
@@ -531,10 +544,10 @@ function EditDialog({ s, w }) {
           </div>
           <span class="small muted">${ed.roll_note}</span>
         <//>` : null}
-        ${ed.scores ? html`<${Box} legend="Settings and high scores">
+        ${ed.scores ? html`<${Box} legend=${ed.own_settings === false ? "High scores" : "Settings and high scores"}>
           ${ed.scores_modes ? html`<span class="small">${ed.scores_modes}</span>` : null}
-          <${Check} ns=${NS} k="ed_own_settings" checked=${s.ed_own_settings} label=${ed.settings_label} />
-          ${s.ed_own_settings && (ed.settings_with || []).length > 1 ? html`<${ShareWith} ed=${ed} k="ed_settings_with" value=${s.ed_settings_with} options=${ed.settings_with} />` : null}
+          ${ed.own_settings === false ? null : html`<${Check} ns=${NS} k="ed_own_settings" checked=${s.ed_own_settings} label=${ed.settings_label} />`}
+          ${ed.own_settings !== false && s.ed_own_settings && (ed.settings_with || []).length > 1 ? html`<${ShareWith} ed=${ed} k="ed_settings_with" value=${s.ed_settings_with} options=${ed.settings_with} />` : null}
           <${Check} ns=${NS} k="ed_own_scores" checked=${s.ed_own_scores} label=${ed.scores_label} />
           ${s.ed_own_scores && (ed.scores_with || []).length > 1 ? html`<${ShareWith} ed=${ed} k="ed_scores_with" value=${s.ed_scores_with} options=${ed.scores_with} />` : null}
           <span class="small muted">${ed.scores_note}</span>
@@ -753,7 +766,15 @@ function MenuDialog({ s, w }) {
         : md.back_hold_ok !== false && html`
         <label class="k" for=${fid("back_hold")}>Hold BACK (s):</label>
         <div class="row wrap"><${Field} id=${fid("back_hold")} ns=${NS} k="back_hold" value=${s.back_hold} ...${num} max=${60} />
-          <span class="small muted">in a game, holding the coin door's BACK (EXIT on some machines) this long restarts into this menu; 0 = off</span></div>`}
+          <span class="small muted">in a game, holding the coin door's BACK (EXIT on some machines) this long restarts into this menu; 0 = off</span></div>
+        ${md.menu_rows_ok ? html`
+        <label class="k" for=${fid("power_up_s3")}>Boot menu:</label>
+        <div class="row wrap"><${Select} id=${fid("power_up_s3")} value=${s.menu_rows ? "shown" : "always"} width=${400}
+            options=${POWER_UP_OPTS.filter((o) => o.value !== "hidden")}
+            onChange=${(v) => setField(NS, "menu_rows", v === "shown", { flush: true })} />
+          <span class="small muted">${s.menu_rows
+            ? "This menu at power-up, unless a game's operator menu turns it off or changes its countdown (its Boot Menu and Boot Menu Timer rows). Off: power-up starts the last game played. Holding SELECT on the coin door during the start-up screen still opens the menu. The last change in any game counts for the whole card."
+            : "This menu at power-up. The games' service menus cannot change it."}</span></div>` : null}`}
       </div>
     <//>
     ${w.menu_network ? html`<${MbNetwork} />` : null}
@@ -813,7 +834,7 @@ function CardPickDialog({ cp }) {
       ${cp.why ? html`<span></span><span class="small muted">${cp.why}</span>` : null}
       <span class="k">Read:</span>
       <div class="stack">
-        ${[["menu", cp.menu_text], ["whole", cp.whole_text]].map(([v, label]) => html`<label class="chk wrap-ok">
+        ${[["menu", cp.menu_text], ["whole", cp.whole_text]].filter(([, label]) => label).map(([v, label]) => html`<label class="chk wrap-ok">
           <input type="radio" name="mb-cp-mode" value=${v} checked=${cp.mode === v}
             onChange=${(e) => e.target.checked && call("multiboot.cardpick_pick", null, v)} />
           <span>${label}</span></label>`)}

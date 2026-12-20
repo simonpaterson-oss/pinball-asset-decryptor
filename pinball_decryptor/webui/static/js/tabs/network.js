@@ -108,7 +108,7 @@ function ScoreFeed({ s, n }) {
         <span class="small muted">A page for OBS or a second screen that shows the game live</span></div>` : null}
     </div>` : null}
     <${FeedContract} c=${s.feed_contract} />
-    <${Ways} n=${n || {}} panel="score_feed" />
+    ${s.feed_modes ? null : html`<${Ways} n=${n || {}} panel="score_feed" />`}
   <//>`;
 }
 
@@ -238,7 +238,7 @@ function ProjectRemote({ n }) {
   }, [keys, enabled, dirty, locked, n.project]);
   if (!n.project) return null;
   // PAD-1587: a JJP machine gets it with an install the Write tab builds, not with a card
-  const jjp = n.maker === "jjp";
+  const jjp = byInstall(n);
   const cards = jjp ? "installs" : "cards";
   return html`<div class="net-sub">
     ${!n.supported ? html`<${Note}>${n.reason}<//>` : null}
@@ -254,9 +254,16 @@ function ProjectRemote({ n }) {
       access on lets this computer into any machine that runs it, so a shared image must not have it: with this
       on, ${cards} and images from this project carry no remote access, and none of this machine's own settings,
       scores or logs.</span>
-    <${Advanced} title="Advanced: let your own SSH programs in too">
-      <p class="small">PAD needs nothing here: it keeps its own key. To log in with a program of your own as well,
-        paste your SSH key's <b>public</b> half below (the line that starts${" "}
+    <${Advanced} title="Advanced: let another computer or your own SSH program in">
+      <p class="small">This computer needs nothing here: PAD keeps its own key.</p>
+      ${n.pad_key ? html`<p class="small"><b>Another computer of yours with PAD:</b> copy this computer's key, paste
+        it into this box on the computer that already reaches the machine, and press Let them in now there.</p>
+      <div class="row net-send-row">
+        <input class="field mono net-padkey" readonly value=${n.pad_key} aria-label="This computer's key"
+          onFocus=${(e) => e.target.select()} />
+        <${Button} onClick=${() => call("network.copy_pad_key")}>Copy this computer's key<//>
+      </div>` : null}
+      <p class="small"><b>Your own SSH program:</b> paste your key's <b>public</b> half below (the line that starts${" "}
         <span class="mono">ssh-ed25519</span>, <span class="mono">ssh-rsa</span> or <span class="mono">ecdsa-</span>),
         one per line, then connect as <span class="mono">root</span> on port 22 at the machine's address.</p>
       <${Note} kind="warn">Anyone with a matching key has full control of the machine. There is no password login.<//>
@@ -266,6 +273,16 @@ function ProjectRemote({ n }) {
         onInput=${(e) => { setKeys(e.target.value); setDirty(true); }}
         onBlur=${() => { if (dirty && !locked) { save(enabled, keys); setDirty(false); } }} />
       <span class="small muted">${dirty ? "Saving…" : `Saved with this project and put on the ${jjp ? "install" : "card"} when you ${jjp ? "build" : "Write"} it. Never included in a mod pack you share.`}</span>
+      <div class="row net-send-row">
+        <${Button} disabled=${!keys.trim() || !n.address || n.running || !!n.direct_busy}
+          title=${n.address ? "Adds them to the keys the machine trusts now, over your network. None is taken off, and it does not restart."
+            : "Find your machine first"}
+          onClick=${() => call("network.keys_on_machine", keys)}>Let them in now<//>
+        <span class="small muted">No card to pull: the machine trusts these keys from now on.</span>
+      </div>
+      ${n.direct_for === "keys" && n.direct_busy ? html`<span class="small">${n.direct_busy}…</span>` : null}
+      ${n.direct_for === "keys" ? html`<${Said} text=${n.direct_note} kind=${n.direct_kind} />` : null}
+      <${Said} text=${n.key_note} kind=${n.key_kind} />
     <//>
     ${n.error ? html`<p role="alert" class="err-ink">${n.error}</p>` : null}
   </div>`;
@@ -292,6 +309,9 @@ function Others({ n, locked }) {
 // PAD-1427 (David: "modify an attached SD card with the push of a button ... they don't have to manually enter
 // secrets or keys"): the machine's card in this computer's reader gets remote access in place
 // PAD-1587: a JJP machine gets remote access with an install (the Write tab's build, on a USB stick once)
+// PAD-2157: a Pinball Brothers, Barrels of Fun, Spooky or American Pinball machine gets it the same way, with the game update the Write tab builds
+const byInstall = (n) => ["jjp", "pb", "bof", "spooky", "ap", "dp"].includes(n.maker);
+
 function RemoteAccessJjp({ n }) {
   return html`<${Card} cls="net-opt" title="Remote access">
     <p class="net-does">Lets PAD send your changes to the machine over your home network, without making a USB
@@ -302,7 +322,7 @@ function RemoteAccessJjp({ n }) {
 }
 
 function RemoteAccess({ n }) {
-  if (n.maker === "jjp") return html`<${RemoteAccessJjp} n=${n} />`;
+  if (byInstall(n)) return html`<${RemoteAccessJjp} n=${n} />`;
   const cards = n.cards || [];
   const opts = cards.length ? cards.map((c) => ({ value: c.device, label: c.display }))
     : [{ value: "", label: n.cards_state === "detecting" ? "Looking for cards…" : "No card found" }];
@@ -631,25 +651,29 @@ function MachineCare({ n }) {
 export default function NetworkTab() {
   const n = useNs("network");
   const s = useNs("modes");
+  const feed = !!s.feed_shown && !!(n.project || s.feed_modes);   // PAD-2101: a JJP game's goes with its modes
   return html`<div class="page net-page">
     <${PageHead} title="Network" sub=${n.intro} />
     ${n.offered === false ? html`<${Note}>Remote access works on Stern Spike 2 and Spike 3 cards and Jersey Jack
       Pinball installs only.<//>` : null}
     <div class="net-layout">
-      ${(n.project && s.feed_shown) || n.wifi_offered ? html`<section class="net-group" aria-label="Network settings">
-        <div class="net-group-hd"><b>Network settings</b><span class="muted small">What the machine does on your
-          network by itself. Saved with this project and put on the card when you write it</span></div>
+      ${feed || n.wifi_offered ? html`<section class="net-group" aria-label="Network settings">
+        <div class="net-group-hd"><b>Network settings</b><span class="muted small">${s.feed_modes
+          ? "What the machine does on your network by itself. Saved with this game's modes and put on the machine with them"
+          : "What the machine does on your network by itself. Saved with this project and put on the card when you write it"}</span></div>
         <div class="net-col">
-          ${n.project && s.feed_shown ? html`<${ScoreFeed} s=${s} n=${n} />` : null}
-          ${n.project && s.feed_shown ? html`<${OnlineCoop} n=${n} />` : null}
-          ${!(n.project && s.feed_shown) && n.online_missing ? html`<${Card} cls="net-opt" title="Score feed and Online co-op">
+          ${feed ? html`<${ScoreFeed} s=${s} n=${n} />` : null}
+          ${feed && (!s.feed_modes || (n.online && n.online.title)) ? html`<${OnlineCoop} n=${n} />` : null}
+          ${!feed && n.online_missing ? html`<${Card} cls="net-opt" title="Score feed and Online co-op">
             <${Note}>${n.online_missing}<//>
+            ${n.online_reading && s.reading && s.reading.state === "reading"
+              ? html`<${Progress} pct=${s.reading.pct || 0} />` : null}
           <//>` : null}
           ${n.wifi_offered ? html`<${WifiStartup} n=${n} />` : null}
         </div>
       </section>` : null}
       ${n.offered !== false ? html`<section class="net-group" aria-label="Remote access">
-        <div class="net-group-hd"><b>Remote access</b><span class="muted small">${n.maker === "jjp"
+        <div class="net-group-hd"><b>Remote access</b><span class="muted small">${byInstall(n)
           ? "Reach the machine from this computer over your network: send changes, look after it. Set it up once, with an install"
           : "Reach the machine from this computer over your network: send changes, see its screen, look after it. Set it up once, on the card"}</span></div>
         <div class="net-cols2">
@@ -658,15 +682,15 @@ export default function NetworkTab() {
             <${SendToMachine} n=${n} />
           </div>
           <div class="net-col">
-            ${n.maker === "jjp" ? null : html`<${MachineScreen} n=${n} />`}
-            ${n.maker === "jjp" ? null : html`<${HealthCard} n=${n} />`}
+            ${byInstall(n) ? null : html`<${MachineScreen} n=${n} />`}
+            ${byInstall(n) ? null : html`<${HealthCard} n=${n} />`}
             ${n.buttons_offered ? html`<${RemoteButtonsOption} n=${n} />` : null}
             <${MachineCare} n=${n} />
           </div>
         </div>
       </section>` : null}
     </div>
-    ${n.health_open ? html`<${MachineHealth} n=${n} />` : null}
+    ${n.health_open && !n.health_inline ? html`<${MachineHealth} n=${n} />` : null}
     ${n.check_open ? html`<${MachineCheck} n=${n} />` : null}
     ${n.tl && n.tl.open ? html`<${GameTimeline} n=${n} />` : null}
   </div>`;

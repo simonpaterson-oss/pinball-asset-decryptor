@@ -22,7 +22,7 @@ GLIDER = VPX / "turtles_le_glider.vpxmap.json"
 LE = VPX / "turtles_le.vpxmap.json"
 # the keys the glider map adds to (or sets over) the LE map
 OWN = {"_", "title", "output", "table", "retrofit_timers", "repatch", "builds_on",
-       "raw_coil_rewrite", "glider", "listed", "game"}
+       "raw_coil_rewrite", "glider", "listed", "game", "retrofit_triggers"}
 
 
 def _load(p):
@@ -43,18 +43,27 @@ def test_the_glider_map_is_the_le_map_plus_the_glider():
     assert g["raw_coil_rewrite"]["990"] == [9, 0]
     assert g["glider"]["servo"] == 990 and g["glider"]["opto"] == 91
     assert g["retrofit_timers"] == le["retrofit_timers"]
+    # PAD-2094: RAMP RIGHT EXIT sits on the right ramp's run across the top; on his
+    # table that run is his GL_RampR001, so only its place differs
+    gt, lt = g["retrofit_triggers"], le["retrofit_triggers"]
+    assert set(gt) == set(lt) and all(gt[k] == lt[k] for k in gt if k != "PadRightRampExit")
+    assert (gt["PadRightRampExit"]["surface"], lt["PadRightRampExit"]["surface"]) == ("GL_RampR001", "Ramp012")
+    assert {k: v for k, v in gt["PadRightRampExit"].items() if k not in ("surface", "at")} == \
+        {k: v for k, v in lt["PadRightRampExit"].items() if k not in ("surface", "at")}
     assert g["retrofit_timers"]["PadGliderTimer"]["interval_ms"] == 20
     # PAD-2027 rounds 2 and 4: both tables need Patch again for the VAN DOOR and the
     # van feeding the glider
     ptl = pytest.importorskip("patch_turtles_le")
     # PAD-2066: and for attract balls going into the van without waiting for the door
-    assert g["repatch"][:3] == le["repatch"][:3]
-    assert [k["absent"] for k in g["repatch"][:3]] == [ptl.ATTRACT_MARK, ptl.DOOR_MARK, ptl_feed_mark()]
-    # PAD-2066 (reopened): the glider's own two marks follow, then the LE's
-    assert g["repatch"][6:] == le["repatch"][3:]
-    assert [k["absent"] for k in g["repatch"][3:6]] == [ptl.GLIDER_MARK, ptl.ONE_BALL_MARK, ptl.HIDDEN_MARK]
+    # PAD-2075: first, for the glider keeping the van's attract ball for good
+    assert g["repatch"][:5] == le["repatch"][:5]
+    assert [k["absent"] for k in g["repatch"][:5]] == [ptl.VAN_ENTER_MARK, ptl.KEEP_MARK, ptl.ATTRACT_MARK, ptl.DOOR_MARK, ptl_feed_mark()]
+    # PAD-2066 (reopened): the glider's own marks follow, then the LE's
+    assert g["repatch"][8:] == le["repatch"][5:]
+    assert [k["absent"] for k in g["repatch"][5:8]] == [ptl.GLIDER_MARK, ptl.ONE_BALL_MARK, ptl.HIDDEN_MARK]
     assert g["van_door"] == le["van_door"] and g["solenoids"]["5"]["callback"] == "PadVanDoor"
-    assert g["builds_on"]["url"].startswith("https://drive.google.com/drive/folders/")
+    # PAD-2102: his table sits in someone's personal Google Drive: PAD links no copy of it
+    assert "url" not in g["builds_on"] and not g["table"].get("url")
     # Msaint30: his table is the LE with Glider, and must not take the name of
     # the older glider table (PAD-2023's, made on the Pro)
     assert g["output"] == "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx"
@@ -80,7 +89,7 @@ def _glider_vbs():
 
 def test_the_glider_code_follows_the_servo_and_reports_the_opto():
     vbs, ptl = _glider_vbs()
-    assert ptl.GLIDER_MARK in vbs and _load(GLIDER)["repatch"][3]["absent"] == ptl.GLIDER_MARK
+    assert ptl.GLIDER_MARK in vbs and _load(GLIDER)["repatch"][5]["absent"] == ptl.GLIDER_MARK
     assert "lvl = LampState(990)" in vbs
     # the rig: 190 centred (attract), 213 at game start; the sides are 150 and 230
     assert "If lvl > 0 And lvl <= 158 Then" in vbs and "ElseIf lvl >= 222 Then" in vbs
@@ -125,23 +134,25 @@ def test_the_van_feeds_the_glider_so_the_game_takes_a_start():
     feed = "\n".join(ptl.glider_feed_subs(g["glider"]))
     assert ptl.FEED_MARK in feed
     # PAD-2066: the van's ball waits out of sight as the glider's kept ball (91 closed),
-    # not on the deck; it drops from his portal (Kicker2) when the game turns the glider
-    assert "padGliderKept = True" in feed and ".CreateBall" not in feed
+    # not on the deck. PAD-2075: and stays there for good (padGliderVan), so turning the
+    # glider never lets it out; only a kept game ball drops from his portal (Kicker2)
+    assert "padGliderKept = True" in feed and "padGliderVan = True" in feed and ".CreateBall" not in feed
+    assert ptl.KEEP_MARK in feed
     assert "Kicker2.CreateBall : Kicker2.Kick 190, 7" in "\n".join(ptl.glider_subs(g["glider"]))
     assert "PadGliderWants = Not padGlider91 And Not padGliderKept" in feed
     van = "\n".join(ptl.pad_subs(g))
-    assert "If bsVan.Balls > 0 And PadGliderWants Then" in van and "PadGliderFeed" in van
+    assert "If padLowAt > 0 And PadGliderWants Then" in van and "\t\t\tPadLowTake\n\t\t\tPadGliderFeed" in van
 
 
 def test_the_plain_le_has_a_glider_out_of_sight():
     ptl = pytest.importorskip("patch_turtles_le")
     le = _load(LE)
-    assert [k["absent"] for k in le["repatch"][:3]] == [ptl.ATTRACT_MARK, ptl.DOOR_MARK, ptl.FEED_MARK]
+    assert [k["absent"] for k in le["repatch"][:5]] == [ptl.VAN_ENTER_MARK, ptl.KEEP_MARK, ptl.ATTRACT_MARK, ptl.DOOR_MARK, ptl.FEED_MARK]
     assert le["raw_coil_rewrite"]["990"] == [9, 0] and "deck" not in le["glider"]
     feed = "\n".join(ptl.glider_feed_subs(le["glider"]))
-    assert "Controller.Switch(1091) = 1" in feed and "Controller.Switch(1091) = 0" in feed
-    assert "If lvl > 0 And (lvl <= 158 Or lvl >= 222) Then" in feed
-    assert "sw41.CreateBall : sw41.Kick 190, 7" in feed
+    assert "Controller.Switch(1091) = 1" in feed and "Controller.Switch(1091) = 0" not in feed
+    # PAD-2075: the ball stays out of sight for good; turning the servo never lets it out
+    assert ptl.KEEP_MARK in feed and ".CreateBall" not in feed and "LampState" not in feed
     assert "PadGliderWants" in "\n".join(ptl.pad_subs(le))
 
 
@@ -190,7 +201,8 @@ def test_the_glider_title_waits_for_the_authors_table(monkeypatch, tmp_path, cap
     monkeypatch.setattr(padvpx, "subprocess", None)       # nothing may run
     assert padvpx.patch(str(src), title="turtles_le_glider") == 2
     out = capsys.readouterr().out
-    assert "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx" in out and "drive.google.com" in out
+    assert "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx" in out and "(from its author)" in out
+    assert "drive.google" not in out          # PAD-2102
 
 
 def test_a_shared_pad_table_is_read_for_its_patch_again_marks(tmp_path):
@@ -250,7 +262,11 @@ def test_van_door_lets_attract_balls_into_the_van():
     door = "\n".join(ptl.van_door_subs(m))
     assert ptl.DOOR_MARK in door and "Sub PadVanDoor(Enabled)" in door
     # PAD-2066: the door window holds in a game only; in attract every ball going up goes in
-    assert "If GameTime - padVanDoorT > 14000 Then\n\t\tIf PadGameOn Then Exit Function" in door
+    assert "If GameTime - padVanDoorT > 3000 Or Not padVanDoorGame Then\n\t\tIf PadGameOn Then Exit Function" in door
+    # PAD-2094: a VAN DOOR pulse in a game takes one ball, not every ball for the window
+    assert "\tIf PadGameOn Then padVanDoorT = -1000000" in door
+    # PAD-2075: a door opened in attract takes no game ball
+    assert "padVanDoorGame = PadGameOn" in door
     assert ptl.ATTRACT_MARK in door and "PadGameOn = CBool(vpmFlips.FlippersEnabled)" in door
     assert "If ActiveBall.VelY >= 0 Then Exit Function" in door          # going up only
     assert "If padVanUp + padVanComing >= 3 Then Exit Function" in door  # a full van: round it goes

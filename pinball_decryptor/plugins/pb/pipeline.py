@@ -7,12 +7,13 @@ import os
 import shutil
 import tarfile
 
-from ...core import clonezilla, pad_temp
+from ...core import clonezilla, pad_temp, remote_send_jjp
 from ...core.checksums import (CHECKSUMS_FILE, NON_ASSET_DIRS,
                                generate_checksums, md5_file,
                                note_extract_files, read_checksums)
 from ...core.staged_originals import ORIG_DIR
 from ...core.text_manifest import RELDIR as TEXT_DIR
+from . import remote_access as pb_remote
 from . import text as pb_text
 
 #: project folders that are the app's own, never game files to ship
@@ -176,6 +177,45 @@ class IsoExtractPipeline(BasePipeline):
 # Write pipeline (assets folder → .upd)
 # ---------------------------------------------------------------------------
 
+def pb_random_clips(pipe, project, card):
+    """PAD-2135: the Video tab's random clips into the title's mode folder (plugins/mode_clips.py), where the Modes
+    tab's update takes them to the machine with the custom modes."""
+    from .. import mode_clips as MC
+    from ..stern import clip_variants as CV
+    from . import custom_modes as CM
+    want = CV.load(project)
+    label = CM.label_for_card(card) if card else ""
+    if not label:
+        if want:
+            pipe._log("Random clips: the app has no custom-mode runtime for this game's version, so its clips "
+                      "play as they are.", "warning")
+        return 0
+    n = MC.sync(project, CM.title_dir(label, seed=bool(want)), log=lambda m, lv="info": pipe._log(m, lv))
+    if n:
+        pipe._log("Random clips go to the machine with this game's custom modes. On the Modes tab, build the "
+                  "update for %s after this one." % CM.display_name(label), "info")
+    return n
+
+
+def pb_sounds(pipe, project, card):
+    """PAD-2134: the Audio tab's music modes and sound options into the title's mode folder (plugins/mode_sounds.py),
+    where the Modes tab's update takes them to the machine with the custom modes."""
+    from .. import mode_sounds as MS
+    from . import custom_modes as CM
+    want = MS.any_wanted(project)
+    label = CM.label_for_card(card) if card else ""
+    if not label:
+        if want:
+            pipe._log("Music modes and sounds: the app has no custom-mode runtime for this game's version, so its "
+                      "sounds play as they are.", "warning")
+        return 0
+    n = MS.sync(project, CM.title_dir(label, seed=want), log=lambda m, lv="info": pipe._log(m, lv))
+    if n:
+        pipe._log("Music modes and sounds go to the machine with this game's custom modes. On the Modes tab, build "
+                  "the update for %s after this one." % CM.display_name(label), "info")
+    return n
+
+
 class WritePipeline(BasePipeline):
     """Re-pack assets into a new `.upd`, preserving the original layout."""
 
@@ -185,6 +225,41 @@ class WritePipeline(BasePipeline):
         self.original_upd = original_upd
         self.assets_dir = assets_dir
         self.output_upd = output_upd
+        self._remote = None
+        self._sent = {}
+        # PAD-2140: {"settings": {row: value}, "high_scores": {label: {...}}}
+        # from the Default Settings tab (app._hand_default_settings)
+        self.default_settings = None
+
+    def _remote_config(self, game_key):
+        """PAD-2157: the project's Remote access choice, when this game can
+        take it (plugins/pb/remote_access.py)."""
+        try:
+            config = pb_remote.config_for(self.assets_dir)
+        except pb_remote.RemoteAccessError as e:
+            raise PipelineError("Scan", str(e))
+        return pb_remote.usable(game_key, config, self._log)
+
+    def _send_record(self, game_key, info):
+        """The Send record beside the built update, when it has remote
+        access on (a Send needs it to reach the machine again)."""
+        rec_dir = remote_send_jjp.set_dir(self.output_upd)
+        if not (self._remote and self._remote.get("enabled")):
+            shutil.rmtree(rec_dir, ignore_errors=True)
+            return
+        pb_remote.write_send_record(
+            self.output_upd, game_key, info["internal_dir"], self._sent,
+            self._remote, self.assets_dir, self.original_upd, self._log)
+
+    def _random_clips(self, card):
+        try:
+            pb_random_clips(self, self.assets_dir, card)
+        except Exception as e:                              # noqa: BLE001 - the update still goes
+            self._log("Random clips skipped: %s" % e, "warning")
+        try:                                                # PAD-2134: and the Audio tab's music modes and sounds
+            pb_sounds(self, self.assets_dir, card)
+        except Exception as e:                              # noqa: BLE001 - the update still goes
+            self._log("Music modes and sounds skipped: %s" % e, "warning")
 
     def _run(self):
         self._set_phase(0)
@@ -220,6 +295,7 @@ class WritePipeline(BasePipeline):
             if md5_file(abs_path) != orig_md5:
                 changed[rel] = abs_path
         changed = self._with_text(changed)
+        self._remote = self._remote_config(game_key)
 
         if changed:
             self._log(f"  {len(changed)} modified file(s):", "info")
@@ -239,10 +315,13 @@ class WritePipeline(BasePipeline):
         try:
             os.makedirs(os.path.dirname(self.output_upd) or ".", exist_ok=True)
             self._repack(changed)
+            self._send_record(game_key, info)
         except (tarfile.TarError, OSError) as e:
             raise PipelineError("Repack", f"Repack failed: {e}")
 
         self._check_cancel()
+
+        self._random_clips(self.original_upd)              # PAD-2135
 
         self._set_phase(3)
         size = os.path.getsize(self.output_upd)
@@ -268,13 +347,43 @@ class WritePipeline(BasePipeline):
         """PAD-1732: *changed* plus each game program with edited Text-tab
         lines, patched into a scratch copy (the project keeps the original
         program, so its checksum and the next edit start from it)."""
-        if not pb_text.text_edits(self.assets_dir):
+        if pb_text.text_edits(self.assets_dir):
+            self._log("Applying text edits...", "info")
+            patched = pb_text.patched_programs(
+                self.assets_dir, self._scratch(), self._log)
+            changed = dict(changed, **patched)
+        return self._with_defaults(changed)
+
+    def _scratch(self):
+        if not getattr(self, "_text_tmp", None):
+            self._text_tmp = pad_temp.mkdtemp(prefix="pad_pbtext_")
+        return self._text_tmp
+
+    def _with_defaults(self, changed):
+        """PAD-2140: *changed* plus the game program with the Default
+        Settings tab's factory defaults and high-score names written in, on
+        top of any Text-tab edits (plugins/pb/settings.py)."""
+        ds = self.default_settings or {}
+        values, names = ds.get("settings") or {}, ds.get("high_scores") or {}
+        if not (values or names):
             return changed
-        self._log("Applying text edits...", "info")
-        self._text_tmp = pad_temp.mkdtemp(prefix="pad_pbtext_")
-        patched = pb_text.patched_programs(
-            self.assets_dir, self._text_tmp, self._log)
-        return dict(changed, **patched)
+        from . import settings as pb_settings
+        try:
+            n, files = pb_settings.bake(self.assets_dir, values, names,
+                                        self._log, programs=changed)
+        except (ValueError, OSError) as e:
+            self._log("  ! Couldn't write the default settings (%s); the "
+                      "build keeps the game's own." % e, "warning")
+            return changed
+        out = dict(changed)
+        for rel, data in files.items():
+            dst = os.path.join(self._scratch(), "defaults",
+                               rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(data)
+            out[rel] = dst
+        return out
 
     def _changed_files(self):
         """``{rel: abs path}`` of every extracted file that differs from its
@@ -318,7 +427,8 @@ class WritePipeline(BasePipeline):
         self._set_phase(1)
         self._log("Scanning for modified files...", "info")
         changed = self._with_text(self._changed_files())
-        if not changed:
+        self._remote = self._remote_config(game_key)
+        if not changed and self._remote is None:
             raise PipelineError("Scan",
                 "No modified files found: nothing to put in the update.\n\n"
                 "Replace some audio, images, text or other files first.")
@@ -336,9 +446,12 @@ class WritePipeline(BasePipeline):
         try:
             os.makedirs(os.path.dirname(self.output_upd) or ".", exist_ok=True)
             self._pack_delta(changed)
+            self._send_record(game_key, info)
         except (tarfile.TarError, OSError) as e:
             raise PipelineError("Repack", f"Building the update failed: {e}")
         self._check_cancel()
+
+        self._random_clips(self.original_upd)              # PAD-2135
 
         self._set_phase(3)
         size = os.path.getsize(self.output_upd)
@@ -380,7 +493,9 @@ class WritePipeline(BasePipeline):
                 m.mode = self._guess_mode(abs_path, rel)
                 with open(abs_path, "rb") as f:
                     dst.addfile(m, f)
+                self._sent[rel.replace("\\", "/")] = (abs_path, m.mode)
                 self._progress(i + 1, len(items), rel)
+            pb_remote.add(dst, self._remote, os.path.basename(self.output_upd), self._log)
         os.replace(tmp, self.output_upd)
 
     def _repack(self, changed):
@@ -414,6 +529,7 @@ class WritePipeline(BasePipeline):
                         new_m.type = m.type
                         with open(new_path, "rb") as f:
                             dst.addfile(new_m, f)
+                        self._sent[rel] = (new_path, m.mode)
                     elif m.isfile():
                         f = src.extractfile(m)
                         if f is None:
@@ -444,9 +560,12 @@ class WritePipeline(BasePipeline):
                         new_m.type = tarfile.REGTYPE
                         with open(abs_path, "rb") as f:
                             dst.addfile(new_m, f)
+                        self._sent[rel.replace("\\", "/")] = (abs_path, new_m.mode)
                         if j % 25 == 0 or j == len(extras) - 1:
                             self._progress(j + 1, len(extras),
                                            f"appending: {rel}")
+                pb_remote.add(dst, self._remote,
+                              os.path.basename(self.output_upd), self._log)
 
     @staticmethod
     def _norm_member_name(name):

@@ -13,6 +13,9 @@ order), with two differences, because Spooky's runtimes name things where PB's n
     bsnd <text> ...      the game's own sounds
     bgm <text> ...       the game's own modes (When a game mode starts or ends, the player has played)
     bfile <text>         one per file of the mode's own it plays, beside the .blk in pad/modes
+    bvars <reset> ...    PB's, one per variable: 0 starts at 0 each time the mode starts, 1 kept between runs, 2 saved
+                         on the machine (each player's), 3 saved for everyone (PAD-2133)
+    bsave <var> <key>    a saved variable's key in pad_saved.progress, beside pad_settings.cfg (PAD-2133)
 
 and a lamp's colour is 0xRRGGBB, 8 bits a channel, with its flashes a second (0 steady) where PB has its lamp mode.
 A text is ``'`` and the text, with space, %, ' and \\ percent-encoded (pbblocks.text).
@@ -67,6 +70,10 @@ _PROC = {
 #: their three-letter names (jjp_sound), and its modes are flashed into the game program with no files beside them
 _PINHECK = dict(_PROC, ops=tuple(o for o in _PROC["ops"] if o not in ("sound", "music")))
 ENGINE_HAS = {"proc": _PROC, "unity": _PROC, "godot": _PROC, "pinheck": _PINHECK}
+#: PAD-2133: the runtimes that keep a saved variable over power cycles, in pad_saved.progress.  pinHeck's game board
+#: has no file system: there blk_lines writes a saved variable as kept (bvars 1, no bsave line, so padblocks.c reads
+#: it as it always has) and it lasts until the machine is switched off (notes() says so)
+SAVED_ENGINES = ("proc", "unity", "godot")
 #: the runtimes that play blocks at all (New mode offers Blocks there)
 ENGINES = tuple(ENGINE_HAS)
 #: frameworks whose game keeps no running state for its own modes: Evil Dead's stay in its list all game and none
@@ -90,7 +97,8 @@ PLACE_NEVER = {"beetlejuice": {"skillshot_mode": "it launches the ball and start
 
 def place_never(port, name):
     """Why nothing may take the place of this game's mode, or None (PAD-2042)."""
-    return PLACE_NEVER.get((port or {}).get("framework"), {}).get(_key(name))
+    own = ((port or {}).get("place_never") or {}).get(_key(name))       # PAD-2156: a port's own list (BoF)
+    return own or PLACE_NEVER.get((port or {}).get("framework"), {}).get(_key(name))
 
 
 def place_ok(port):
@@ -303,8 +311,30 @@ def stock_modes(port):
     return out
 
 
-def blk_lines(program, port):
-    """The program -> the lines of its mode's .blk (its own files go beside it in pad/modes, by their own names)."""
+def mode_slug(fn):
+    """PAD-2133: a mode's slug, for its saved variables' keys: its file's name (``1_spin.mode`` -> ``1_spin``), as
+    mkpbmodes.mode_slug."""
+    f = os.path.basename(fn or "mode")
+    return f[:-5] if f.endswith(".mode") else f
+
+
+def uses_saved(program):
+    """PAD-2133: whether the program keeps a variable on the machine over games (the Saved Progress row)."""
+    return jb().uses_saved(program)
+
+
+def notes(program, port):
+    """What is worth knowing about the program on this game but does not stop a build."""
+    out = []
+    if uses_saved(program) and _engine(port) not in SAVED_ENGINES:     # parity: pinHeck's board has no file system
+        out.append("On %s a saved variable is kept only until the machine is switched off: the game has no "
+                   "storage for it." % (port or {}).get("title", "this game"))
+    return out
+
+
+def blk_lines(program, port, slug="mode"):
+    """The program -> the lines of its mode's .blk (its own files go beside it in pad/modes, by their own names;
+    *slug*: the mode's, for its saved variables' keys, PAD-2133)."""
     P, J = pb(), jb()
     prog = J.normalize(program)
     files = files_used(prog)[:FILES_MAX]
@@ -316,7 +346,11 @@ def blk_lines(program, port):
             scripts.append("bs %s %s" % (h, g.body(s["do"])))
     out = ["# PAD-2039 blocks, read by the runtime's interpreter (tools/spooky_emu/modes/spkblocks.py)"]
     if prog["vars"]:
-        out.append("bvars %s" % " ".join("1" if v["reset"] == "kept" else "0" for v in prog["vars"][:VARS_MAX]))
+        if _engine(port) in SAVED_ENGINES:        # PAD-2133: 2 saved, 3 saved for everyone, and their keys
+            out.append("bvars %s" % " ".join("%d" % J.RESETS.index(v["reset"]) for v in prog["vars"][:VARS_MAX]))
+            out += ["bsave %d %s" % (i, k) for i, k, _all in J.saved_vars(prog, slug) if i < VARS_MAX]
+        else:                                     # parity: pinHeck has no file system: a saved variable is kept
+            out.append("bvars %s" % " ".join("0" if v["reset"] == "mode" else "1" for v in prog["vars"][:VARS_MAX]))
     if prog.get("timers"):
         out.append("btimers %d" % min(J.MAX_TIMERS, len(prog["timers"])))
     out += ["bfile %s" % P.text(f) for f in files]
@@ -327,11 +361,11 @@ def blk_lines(program, port):
     return out + scripts
 
 
-def blk_text(program, port):
-    return "\n".join(blk_lines(program, port)) + "\n"
+def blk_text(program, port, slug="mode"):
+    return "\n".join(blk_lines(program, port, slug)) + "\n"
 
 
-def problems(program, names, port):
+def problems(program, names, port, marks=None):
     """What stops this program playing on the game as it says: the Jersey Jack checks, then the runtime's."""
     P, J = pb(), jb()
     prog = J.normalize(program)
@@ -339,7 +373,9 @@ def problems(program, names, port):
     title = (port or {}).get("title", "this game")
     if not plays_blocks(port):
         return ["%s's runtime does not play modes made of blocks yet." % title]
-    out = [p for p in J.problems(prog, names) if "a block this game cannot run" not in p]
+    jm = []                                  # PAD-2223: the rows each line is about (core/row_marks.py)
+    out = [p for p in J.problems(prog, names, marks=jm) if "a block this game cannot run" not in p]
+    at = {}
     nm = _Names(port)
     placed = set()
     if len(prog["vars"]) > VARS_MAX:
@@ -349,6 +385,7 @@ def problems(program, names, port):
     if len(files_used(prog)) > FILES_MAX:
         out.append("A mode's blocks play up to %d files of its own." % FILES_MAX)
     for si, s in enumerate(prog["scripts"]):
+        n0 = len(out)
         h = s["hat"]
         where = "Script %d (%s)" % (si + 1, J.hat_words(h))
         if h["kind"] not in cat["hats"]:
@@ -366,8 +403,13 @@ def problems(program, names, port):
                            "each of the game's modes." % (where, n))
             elif n:
                 placed.add(n.lower())
+        J.RM.mark(at, out, n0, ["scripts", si, "hat"])
+        cur = []                             # (where its lines start, its path) of the block checked last
 
-        def stmt(b, _path, where=where):
+        def stmt(b, _path, where=where, cur=cur, si=si):
+            if cur:
+                J.RM.mark(at, out, *cur.pop())
+            cur.append((len(out), ["scripts", si, "do"] + _path))
             op = b.get("op")
             if op not in cat["ops"]:
                 out.append("%s: a block %s cannot run (%s)" % (where, title, J.stmt_words(b) if op in J.OPS else op))
@@ -396,6 +438,8 @@ def problems(program, names, port):
                 elif k == "played" and str(v.get("mode") or "").strip() and nm.game_mode(v.get("mode")) is None:
                     out.append("%s: %s is not one of %s's own modes" % (where, v.get("mode"), title))
         J._walk(s["do"], stmt, [])
+        if cur:
+            J.RM.mark(at, out, *cur.pop())
     try:
         lines = blk_lines(prog, port)
         if sum(len(x) for x in lines) > CODE_MAX:
@@ -404,6 +448,8 @@ def problems(program, names, port):
             out.append("A mode's blocks name up to %d switches, lamps, coils or sounds of each kind." % NAMES_MAX)
     except Exception:                                    # noqa: BLE001 - the problems above say why
         pass
+    if marks is not None:
+        marks.extend(J.RM.merge(J.RM.marks_of(out, at), jm))
     seen, uniq = set(), []
     for p in out:
         if p not in seen:

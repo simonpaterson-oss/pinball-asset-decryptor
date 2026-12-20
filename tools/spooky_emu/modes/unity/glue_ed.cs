@@ -161,6 +161,15 @@ public static class Glue {
         return i >= 0 && i < G.players.Count ? G.players[i] : null;
     }
     public static int BallsPerGame() { return G.balls_per_game; }
+    // PAD-2132: practice mode - this ball is the player's last; the game's own count back at the game's end
+    static int bpgWas = -1;
+    public static string LastBall() {
+        if (!HasPlayers()) return null;
+        if (bpgWas < 0) bpgWas = G.balls_per_game;
+        G.balls_per_game = Math.Max(1, G.ball);
+        return "balls per game " + bpgWas + " -> " + G.balls_per_game;
+    }
+    public static void LastBallUndo() { if (bpgWas >= 0) G.balls_per_game = bpgWas; bpgWas = -1; }
     public static int Ball() { return HasPlayers() ? G.ball : 0; }
     public static int Player() { return HasPlayers() ? G.getCurrentPlayerIndex() : 0; }
     public static int ExtraBallsLeft() { var p = Up(); return p == null ? 0 : p.extra_balls; }
@@ -206,6 +215,8 @@ public static class Glue {
     }
 
     public static bool HasPlayers() { var g = G; return g != null && g.players != null && g.players.Count > 0; }
+    // PAD-2137: the players in the game (co-op's team score and banner)
+    public static int NumPlayers() { return HasPlayers() ? G.players.Count : 0; }
     public static long PlayerScore() { return HasPlayers() ? G.getPlayerScore(G.getCurrentPlayer()) : 0; }
     public static void Award(long ask) { G.addScore((int)Math.Min(ask, int.MaxValue), false); }
     public static string ScoreNote() { return "addScore(amount, applyMux: false)"; }
@@ -246,6 +257,27 @@ public static class Glue {
     }
 
     public static AudioSource VoiceChannel() { return audio.getVoiceChannel(); }
+
+    // PAD-2138: the game's colour writes to its LED boards, remapped for the operator's Color Blind row (warden's
+    // four colour senders, Unity's main thread).
+    static readonly Dictionary<string, Detour> ac = new Dictionary<string, Detour>();
+    public static string AccessHook() {
+        Type B = typeof(byte);
+        var got = new List<string>();
+        Ac(got, "led_color_out", "AcSet", B, B, B, B);
+        Ac(got, "blink_light_out", "AcBlink", B, B, B, B, B);
+        Ac(got, "pulse_light_out", "AcPulse", B, B, B, B, B);
+        Ac(got, "set_all_leds", "AcAll", B, B, B);
+        return PadAccess.Got(got);
+    }
+    static void Ac(List<string> got, string name, string ours, params Type[] args) {
+        var d = PadAccess.Hook(typeof(warden), name, args, ours, got);
+        if (d != null) ac[name] = d;
+    }
+    static void AcSet(byte w, byte r, byte g, byte b) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["led_color_out"], () => warden.led_color_out(w, r, g, b)); }
+    static void AcBlink(byte w, byte r, byte g, byte b, byte sp) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["blink_light_out"], () => warden.blink_light_out(w, r, g, b, sp)); }
+    static void AcPulse(byte w, byte r, byte g, byte b, byte n) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["pulse_light_out"], () => warden.pulse_light_out(w, r, g, b, n)); }
+    static void AcAll(byte r, byte g, byte b) { PadAccess.Colour("all", ref r, ref g, ref b); PadAccess.Pass(ac["set_all_leds"], () => warden.set_all_leds(r, g, b)); }
     public static List<AudioSource> MusicSources() {
         var sm = soundMaster.Instance;
         return sm != null && sm.music_channel != null ? new List<AudioSource>(sm.music_channel) : new List<AudioSource>();

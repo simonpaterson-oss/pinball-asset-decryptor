@@ -66,9 +66,13 @@ that writes it reads a 64-bit program. Census against `ports/spike3/star_wars_el
 | random clips | clips.cfg, clips in the video bank | **goes on (PAD-1323)** | done: the clip v2 route asks for no `string_new` (the runtime builds the name), the name read as an 8-byte pointer, surfaces compared at full width. A port with the clip v2 lines: Star Wars ELG's today |
 | screen times | `stime` lines in clips.cfg | **goes on (PAD-1323)** | done: the slot read and written as 8 bytes, moved by the PIE's load address; screen_time.py reads 64-bit programs (Fallout LE, Pokemon LE, Transformers LE have the screens) |
 | music modes | sounds.cfg, bank records, MUSIC MODE row | **goes on (PAD-1324)** | done: the files appended to image.bin (a music-bank song's to its own bank, PAD-1358), the record key swapped at the lookup while the setting says the mode (`mswap`), MUSIC MODE on Audio Content (found by name) in game.pad, which the hook runs; Star Wars ELG 1.10, Fallout LE 0.82, Transformers LE 0.96 (PAD-1359), Pokemon LE 0.87 (PAD-1505), Pokemon Pro 0.87 (PAD-1553) and Pokemon LE / Pro 0.88 (PAD-2016) (below) |
+| sounds in turn, attract flipper sounds | sounds.cfg `turn` / `random` / `attract` lines, records appended to image.bin | **goes on (PAD-2145)** on all eleven ported programs | `spike3_sounds`: the files appended beside their sound's record; the runtime's `sndt` and `att` read the 8-byte record key; a music mode's own files in turn are keyed on its swapped record. No menu row, so the titles with no MUSIC MODE row take them too |
+| shot sounds, jukebox | sounds.cfg `shot` lines; JUKEBOX row | left out (PAD-2145 says why) | shots: no Spike 3 port names the game's mode objects, and the runtime's "is this mode running" call is 32-bit. Jukebox: Beatles 1.29 only, as on Spike 2 |
 | editions | EDITION row, codeselect's `edition=` | **goes on (PAD-1325)** | done: `spike3_menu` grows the 64-bit program's menu (Attract Mode, found by its name); `mks3multi --editions`; nvm.c reads the Spike 3 store (tools/spike3_emu/MULTIBOOT.md). ELG 1.10, Fallout 0.81/0.82, Transformers 0.96, Pokemon LE 0.87 (PAD-1505), Pokemon Pro 0.87 (PAD-1553), Pokemon LE / Pro 0.88 (PAD-2016) take it |
 | picture settings | picture.cfg, 3 menu rows | left out | 8-byte GOT writes in a PIE; menu rows; switched off for every card anyway (OFFERED False) |
+| image sets | scenes.cfg, scn_*.radium, IMAGE SET row | **goes on (PAD-2144)** on AC/DC Remastered 0.87, Fallout LE 0.82, Pokemon LE / Pro 0.88, Star Wars ELG 1.10 and Transformers LE 0.96 | the runtime's fopen64 and fopen (every Spike 3 program opens its scenes through them) open a listed scene as the picked set's file; it reads IMAGE SET at each drmModePageFlip and keeps the pick in `pad_imageset.state` for the next start; no GOT slots (`scene_variants.stage(arch="a64")`). Census 2026-12-15: every latest build has radium scenes and imports all three calls. Star Wars 2025 LE 0.96 / Pro 0.84 and Walking Dead Remastered LE 0.92 have no DEPRECATED adjustment to take, so IMAGE SET is refused there (as CO-OP PLAY and HANDICAP are) and the build says the themes are left out. THEMES (Simon, 2026-12-16: the whole theme, pictures, video look and music) stays Spike 2's: a Spike 3 card swaps the pictures only, so a THEMES-only tick leaves the themes off a Spike 3 card with a sentence saying to tick Image Set. Proof: rig, Pokemon LE 0.88, `artifacts/PAD-2144/rig` (again on the merged runtime, M_force2 / M_state2) |
 | co-op play | coop.cfg, CO-OP PLAY row, HUD screens, clips | **goes on** (PAD-1326 core; PAD-2002 start menu, awards, characters) on all eight library programs and Pokemon LE 0.87; beside the handicaps too (PAD-2003) | PAD-2015: the pick, view, style and award cards are drawn over the game's display (picture layer, `@coop.padgfx`); the intro and picked clips play; a character's own video and the ceremony video are drawn as films (frame sheets, up to 6 s looped). Still left out: the End of Ball Bonus character (it swaps the game's own bonus clip, unmapped on Spike 3); characters get the general powers only (ball saves, Action save, add a ball) |
+| co-op play | coop.cfg, CO-OP PLAY row, HUD screens, clips | **goes on** (PAD-1326 core; PAD-2002 start menu, awards, characters) on all eight library programs and Pokemon LE 0.87; beside the handicaps too (PAD-2003) | PAD-2015: the pick, view, style and award cards are drawn over the game's display (picture layer, `@coop.padgfx`); the intro and picked clips play; a character's own video and the ceremony video are drawn as films (PAD-2142: film files streamed at full quality, up to 2 minutes looped); PAD-2142: the End of Ball Bonus character card and the ONLINE CO-OP row. Still left out: characters get the general powers only (ball saves, Action save, add a ball) |
 | handicaps | handicap.cfg, HANDICAP row | **goes on (PAD-1326, PAD-2003)** | every latest build with a port: Fallout LE, Pokemon LE/Pro, Star Wars 2025 LE/Pro, ELG, Transformers LE, Walking Dead LE; beside co-op too (PAD-2003) |
 | Prolonged Competition | comp.cfg | **goes on (PAD-1327)** on every Spike 3 title with a port | done there: the 64-bit `hook_full`, the menu's sites in its Spike 3 port, an 8-byte entry name, comp.cfg read off 64-bit programs. The newer titles' menus are of game-mode indices (Spike 2's Godzilla shape): their round is next |
 | records on the high scores | records.cfg | **goes on (PAD-1327)** on every Spike 3 title with a port | points records (the whole game or a mode of the owner's); the champion in attract on ELG and WDR (round 5); counts wait on 64-bit readers |
@@ -1161,6 +1165,39 @@ EDITION and MUSIC MODE on 0.88 (PAD-2016, both cards, the rig walks of PAD-1505 
 A stock/custom dual-boot card (mks3multi) has no version gate and takes 0.88.
 Tests: tests/test_pad2016_pokemon_088_ports.py (with PAD_S3_PROGRAMS holding pokemon_*-0.88.game).
 
+### The Walking Dead Remastered LE 0.95 (PAD-2204)
+
+`ports/spike3/walking_dead_remastered_le-0.95.port` (the card `walking_dead_remastered_le-0_95_0_spike3`), Stern's
+December 2026 build, carried from the proven 0.92 port: `s3port.py` drafted it, and every line is 0.92's with 0.95's
+addresses. `titles/walking_dead_remastered_le.env` now defaults to the 0.95 card and port (CARD and PORTNAME can still
+be set to run 0.92). Its start menu opens on both flippers held in attract, the right one let go first, so the
+challenge proof needs `MENU_OPEN=flippers MENU_STAGGER=1`.
+
+Proof (2026-12-18, Spike 3 rig, hidden and MUTED, this build's mode64.so, the card in the shared store):
+- SAVE TEST served the drain inside its save back, and SAVE CONTROL ended the ball on its first drain; MB TEST served
+  its balls and its clock ended it.
+- Switch shots and their edges scored as on 0.92.
+- Spare I/O: 90 switches in the switch struct; spare input 8:12 came as the mode's shot, output 9:1 as the pulse, the
+  held command and its OFF.
+- Screen game 16/16; its control 15/16, the control's timing as on Pokemon 0.88.
+- PAD CHALLENGE: on the start menu after the game's own two entries, picked, START as the ball started, launched,
+  its 30 s clock ended the ball, one ball, the extra ball refused, its own high score filed and shown in attract.
+- CLIP TEST (`proofs/clipproof.sh`): the new bank f7602695 played, 41.5% of the glass from 1 s after the mode
+  started, 0% before.
+- Spoken scores: see docs/plans/pad1589_accessibility.md (carriers 651 830 110 251 104).
+
+0.95 newly takes EDITION (Attract Mode, id 31) and MUSIC MODE (Audio Content, id 29); 0.92 could not.
+
+EDITION and MUSIC MODE on 0.95 (`proofs/edmusproof.sh`, slot 8): MUSIC MODE set to 3, 1 and 2, each read back
+from the game's store; mode 3 played the 1100 Hz tone and mode 2 the 700 Hz tone (100% of the sound each, carried on
+request 651), and mode 1 the game's own sound. EDITION set to 2 and read back 2. Both are in `editions.SPIKE3_PROVEN`
+and `spike3_music.PROVEN`. The walk boots the grown program on the stock card, not a multi-boot Write.
+The walk found two things the app got wrong, both fixed here: the Try it staging copied the grown program without
+its execute bit (`spike3_modes.stage_try_it_scenes` now sets it), and the Service menu tab's Machine Settings list
+left out the pages a Spike 3 game fills as it runs, Device Enables, Coil Settings and Audio Content, which the
+machine lists though the table gives them no rows (`service_menu.RUNTIME_PAGES`; Wireless Audio Devices, empty too,
+is not listed). The game plays at 44.1 kHz, as the app assumes; the walk reads the rate off s3alsa's line.
+
 ### Star Wars 2025 LE 0.96 (PAD-1290)
 
 `ports/spike3/star_wars_2025_le-0.96.port` (program sha1 91fb0281...), drafted from ELG's Spike 3 port: every core site
@@ -1181,6 +1218,121 @@ and Top vuk), so STACK_BALLS_PROVEN leaves it out and the tab says so. A card Wr
 read back through the card's key: `/games/game -> pad/padmode/padmode.sh`, `game.target = star_wars_2025_le/game`,
 root-owned 0755 / 0644, mode.cfg with the census bits, game.port this port byte for byte.
 Tests: tests/test_pad1290_spike3_star_wars_2025_le.py.
+
+### Star Wars 2025 LE 0.98 (PAD-2204)
+
+`ports/spike3/star_wars_2025_le-0.98.port` (the card `star_wars_2025_le-0_98_0_spike3`, program sha1 61ab788c...),
+Stern's December 2026 build, carried from the proven 0.96 port. `s3port.py` drafted it and the draft was merged into
+0.96's layout. The switch, lamp, cabinet-light and event lines are 0.96's: the census found the same 27 switch ids
+(`titles/star_wars_2025_le-0.96.switch_ids` still holds). 0.98 added TOURNAMENT to the start menu, so the menu's list
+moved to sp+440 and holds 12 entries, COMPETITION is index 3, and the message ids moved (BALL %d 1256, STANDARD 1915,
+NORMAL PLAY 1916, COMPETITION 1920, CHALLENGE 1922). Ten lines needed placing by hand: coil_off,
+challenge_scores_gate, challenge_end_ball, flipper_query_call, device_fire_0 to 3, the message table and
+challenge_scores_table. All 73 sites match the program's words. `titles/star_wars_2025_le.env` now defaults to the
+0.98 card and port.
+
+Proof (2026-12-19, Spike 3 rig, hidden and MUTED, this build's mode64.so, the card in the shared store):
+- CLOCK TEST started on Right spinner opto x3, scored 6 shots (+21,000,000) on Left orbit, At-at target and Right
+  orbit, and ended on its clock.
+- MB TEST served its balls; "ours is over" at one ball.
+- Ball save: SAVE TEST's 15 s save, the game saving; SAVE CONTROL ended its ball at its first drain.
+- Spare I/O: 87 switches in the switch struct; spare input 9:15 came as the mode's shot, outputs 1:1, 8:6, 9:0 and
+  13:0 fired and were let go, as on 0.96.
+- PAD CHALLENGE: MODE CHALLENGE appended as entry 8 of 8, shown and picked, its 30 s clock ended the ball through the
+  game's own call, its own high score kept. The rig opens this menu with the flippers.
+- CLIP TEST: the video bank is 0.96's (f4eba4ba); the clip covered 53% of the glass after the mode started, 0% before.
+- EDITION and MUSIC MODE: new on this title. 0.96's menu had no setting to spare; 0.98's has one. MUSIC MODE set to
+  3, 1 and 2 (mode 2's tone played) and EDITION to 2, each read back from the store.
+- Spoken scores: carriers 233 282 624 703 99, each 0.96's + 1 or + 2 (the rig census).
+- Screen game: 16 of 16, the control included (a coin first: the game is not on free play, so the coins that
+  started the game left no credit for player 2).
+
+### Star Wars 2025 Pro 0.98 (PAD-2204)
+
+`ports/spike3/star_wars_2025_pro-0.98.port` (the card `star_wars_2025_pro-0_98_0_spike3`, program sha1 7baea3b4...).
+Pro 0.98 runs LE 0.98's code, not Pro 0.84's. `s3port.py` paired 14,485 of its functions with the LE 0.98 program
+(10,891 with Pro 0.84's, 16 sites left unplaced), `fuzzy.py` placed all ten of LE 0.98's hand-placed sites at 32 of 32
+words, and the start menu's frame and the challenge scores gate match LE 0.98's word for word. So the port's sites,
+data, values and events are LE 0.98's at Pro 0.98's own addresses (message table 0x00902058, BALL %d 1256, challenge
+scores table 0x008f42b0), and its switch, lamp and cabinet-light lines are Pro 0.84's: the census found the same 27
+switch ids. The cabinet buttons are the LE's (Action is LOCKDOWN BUTTON, 26). `titles/star_wars_2025_pro.env` now
+defaults to the 0.98 card and port.
+
+Proof (2026-12-19, Spike 3 rig, hidden and MUTED, this build's mode64.so, the card in the shared store):
+- CLOCK TEST scored 6 shots (+21,000,000) and ended on its clock.
+- MB TEST asked for 3 balls, 3 in play, scored 3 shots (+6,000,000); "ours is over" at one ball. A stacked multiball
+  was held back while it ran (a multiball is running), then started on its trigger and ended on its clock.
+- Ball save: SAVE TEST's 15 s save, the game saving; the drain inside it was served back and the drain after it ended
+  the ball. SAVE CONTROL ended its ball at its first drain.
+- Spare I/O: 84 switches in the switch struct; spare input 9:13 closed and opened, outputs 1:1, 8:6 and 9:5 took one
+  command each, as on 0.84.
+- PAD CHALLENGE: MODE CHALLENGE appended as entry 8 of 8 (caption CHALLENGE, entry PAD CHALLENGE), picked, its clock
+  ended it, and its own high score went in category 1's place. The rig opens this menu with the flippers.
+- CLIP TEST: the video bank is 0.84's (4b0834cc); the clip covered 53% of the glass after the mode started, 0% before.
+- EDITION and MUSIC MODE: new on the Pro. 0.84's menu had no setting to spare; 0.98's (the LE 0.98's) has one. MUSIC
+  MODE set to 3, 1 and 2 (mode 2's tone played) and EDITION to 2, each read back from the store.
+- Spoken scores: carriers 233 282 624 703 99, the LE 0.98's (the rig census).
+- Screen game: 16 of 16, the control included (a coin first: the game is not on free play).
+
+### Fallout LE 0.83 (PAD-2204)
+
+`ports/spike3/fallout_le-0.83.port` (the card `fallout_le-0_83_0_spike3`, program sha1 47f13be3...), Stern's
+December 2026 build, carried from the proven 0.82 port. `s3port.py` drafted it and the draft was merged into 0.82's
+layout. The switch, lamp and cabinet-light lines are 0.82's. Every event moved up 2 (ball start 0x27, ball end 0x36,
+game over 0x49) and the menu's message ids moved up 2 (MODE CHALLENGE's caption 1924, the co-op ball message 1258).
+Five lines needed placing by hand: switch_hit2, challenge_scores_gate, flipper_query_call, the message table and
+challenge_scores_table. All 73 sites match the program's words, and the same rules give 0.82's addresses back.
+`titles/fallout_le.env` now defaults to the 0.83 card and port.
+
+Proof (2026-12-18, Spike 3 rig, hidden and MUTED, this build's mode64.so, the card in the shared store):
+- CLOCK TEST scored 6 shots (+21,000,000) and ended on its clock.
+- MB TEST served its balls; "ours is over" at one ball.
+- Ball save: SAVE TEST's drain inside the save was served back and auto-plunged; SAVE CONTROL ended its ball at its
+  first drain.
+- Spare I/O: 110 switches in the switch struct; spare input 8:15 came as the mode's shot (twice), output 9:1 as the
+  pulse, the hold and OFF, as on 0.82.
+- PAD CHALLENGE: MODE CHALLENGE appended as entry 9 of 9, picked, its 30 s clock ended the mode, one ball, game over,
+  its own high score filed. The rig opens this menu with the flippers.
+- CLIP TEST: 0.83 rewrote its video bank (4ccd1a8c, now c1e46596); the clip covered 74% of the glass after the mode
+  started, 0% before. `clipproof.py` now skips a frame cut short when the run's cap stops the game.
+- EDITION and MUSIC MODE: MUSIC MODE set to 3, 1 and 2 and EDITION to 2, each read back from the store.
+- Spoken scores: carriers 1336 1330 1328 1333 1334, each 0.82's + 40 (the rig census).
+
+### Transformers LE 1.00 (PAD-2204)
+
+`ports/spike3/transformers_mtmte_le-1.00.port` (the card `transformers_mtmte_le-1_00_0_spike3`, program sha1
+a7343255...), Stern's December 2026 build, carried from the proven 0.96 port. `s3port.py` drafted it and the draft
+was merged into 0.96's layout. The switch, lamp and cabinet-light lines are 0.96's: the census found the same 37
+switch ids, and the lamp table gives all 89 lamps the same ids. Every event moved up 2 (game start 0x4f, ball end
+0x36) and the menu's message ids moved up 2 (MODE CHALLENGE's caption 1924). Four lines needed placing by hand:
+surface_set_video by its callers, challenge_scores_gate, the message table and challenge_scores_table (the pointer
+just before challenge_scores_count). The same rules give 0.96's addresses back.
+`titles/transformers_mtmte_le.env` now defaults to the 1.00 card and port.
+
+Proof (2026-12-18, Spike 3 rig, hidden and MUTED, this build's mode64.so, the card in the shared store):
+- CLOCK TEST started on the third Megatron target left hit, scored 6 shots (+21,000,000) and ended on its clock.
+- MB TEST served its balls; "ours is over" at one ball.
+- Ball save: not proven, so the tab greys it. SAVE TEST's drain inside its 15 s save was served back and the drain
+  after it ended the ball, but SAVE CONTROL (no ball save) had every drain served back too: after a 40 s or 100 s
+  wait, and with a playfield switch every 3 s. The game's own save never ran out in the rig, as on Godzilla 1.16.
+- Switch shots and their edges: the census pressed all 37 switch lines.
+- Spare I/O: 96 switches in the switch struct; spare input 9:14 came as the mode's shot, output 9:0 as the pulse.
+- PAD CHALLENGE: MODE CHALLENGE appended as entry 7 of 7 (its caption CHALLENGE), picked, START as the ball started,
+  launched after its start clip, its 30 s clock ended the mode, one ball, the extra ball refused, its own high score
+  filed (106650).
+- CLIP TEST (`proofs/clipproof.sh`): 1.00 rewrote its one video bank (60ed7e50, now af660787); the clip covered 38.9%
+  of the glass after the mode started, 0% before.
+- EDITION and MUSIC MODE (`proofs/edmusproof.sh`): MUSIC MODE set to 3, 1 and 2 and EDITION to 2, each read back from
+  the store; the Music Mode request played the 700 Hz tone.
+- Spoken scores: see docs/plans/pad1589_accessibility.md (carriers 900 898 874 907 1091).
+
+Two proof-tool bugs turned up, both fixed here. `s3proof.sh` rewrote every mode file's trigger and shot bits from the
+title's env, including the clip proof's staged set, which carries the app's own bits; it now copies the staged set
+after that rewrite (Walking Dead 0.95 passed only because its env's bits matched its example shot). `play.sh
+ballsave` waited a fixed 40 s for the game's own save; GAME_SAVE_WAIT sets it, and SAVE_TICK=1 presses a playfield switch
+every 3 s while it waits (Stern's save timers pause with no switch hit).
+Tests: tests/test_pad2204_tf_100_ports.py.
+
 
 ### Transformers LE 0.96 (PAD-1293)
 
@@ -1436,6 +1588,8 @@ RHYTHM, IF YOU WANT BLOOD ...), so every press of the pick changes the song too,
 BALL n, so the pick never shows. Its message table (the draft could not place it) is 0x04578d38, 3683 lines, BALL %d
 line 1258, the songs 3620-3639 (the walk from "BALL %d" back over the group pointers lands on Fallout 0.82's own
 0x065fbdb8). A handicap for AC/DC needs a pick of its own (other buttons, its own line), not this one.
+AC/DC now has a port (PAD-2150, `ac_dc_remastered-0.87.port`) for its cabinet lights and song shows; it refuses
+handicaps for the reason above and co-op (no start-menu work for it yet).
 
 ## Music modes on Spike 3 (PAD-1324)
 
@@ -1470,7 +1624,9 @@ file under a 26 s carrier looped past it), so no descriptor of the game's is nee
   game stopped using; Transformers LE 0.96 joined PROVEN with PAD-1359 once PAD-1293 gave it its port. Before, a Spike 3 ELG project passed
   the Spike 2 gate by its shared `star_wars_elg-1.10` key and the Write then dropped the modes; Fallout's was refused
   with Spike 2's "update the machine's code". The rest of the sound pane that rides sounds.cfg (sounds in turn, attract
-  and shot sounds, the jukebox) says it is Spike 2's on a Spike 3 title, and a Write logs each one asked as left out.
+  and shot sounds, the jukebox) said it was Spike 2's on a Spike 3 title until PAD-2145: sounds in turn and attract
+  flipper sounds now go on every Spike 3 title with a port; shot sounds and the jukebox still say why not
+  (docs/plans/pad2145_spike3_sounds.md).
 
 Proof (2026-11-16, Spike 3 rig slot 1, hidden and MUTED, `PAD_S3_AUDIO_OUT=1` keeping the PCM; Star Wars ELG 1.10 from
 the library): a project giving 42 music beds (every stereo sound of 20 s or more) a 700 Hz tone for mode 2 and an
@@ -1738,6 +1894,25 @@ shows: the song timing, the app's Spike 3 side and the family line above.
   at 127.0 s, red at 137.0, green at 146.5 and back to the game at 156.6 (`over (its steps are over) after 30003
   ms`). The strips take G, R, B per pixel.
 
+### The game's own light shows on Spike 3 (PAD-2150)
+
+Of the nine Spike 3 programs, only AC/DC Remastered 0.87 keeps song shows of its own; Fallout keeps operator colour
+settings only, the rest hardware and brightness rows, so `cab_stock.read` gives None for them and the tab says so.
+AC/DC's rows (aarch64 PIE): 22 rows of 24 bytes `{u32 period, u32 frames, u64 original, u64 remix}` at 0x89b2b8
+(row 0 empty, period 50 ms), the requests in a list of `{u16 request, u16 0, s32 row}` at 0x752390 (21 songs,
+requests 90..110), 96 RGB pixels a frame, the frame pointers filled by the static constructor (read under unicorn).
+40 speakers take frame pixels through a fixed map (L1..L20 then R1..R20). The runtime's line is
+`songs <table> <rows> <pixels> <ids> <n>` with 64-bit rows.
+
+Rig proof (Spike 3 slot 7, AC/DC library card, hidden, muted with `PAD_S3_AUDIO_OUT=1`; kit C:/tmp/PAD-2150/rig):
+padled node 2 has 432 channels (144 pixels, G,R,B), node 7 120 (the 40 speakers). In play and attract the game's own
+painting matched the read frames exactly (request 110 original; attract songs 91, 95, 97, 104). The game copies inner
+pixels onto the outer strips: L-OUT 97..120 shows pixels 0..23, R-OUT 121..144 pixels 95 down to 72; the runtime, the
+editor and `cab_stock.pixel_of` map them the same way. A card show of request 110's remix followed its song 13 ms
+after the request and handed back after 7996 ms; a show playing request 102's frames on song 101 matched them on 156
+of 156 samples, outer strips included. Setup: fresh AC/DC settings are not free play (COINS=4, ATTRACT_WAIT=90), and
+padled needs its own folder (`PAD_S3_PADLED`), as the dump folder is made after the bridge opens it.
+
 ## Co-op and team games on the Spike 3 start menu (PAD-2002)
 
 PAD-1326 put co-op's core on four Spike 3 programs (a teammate joins with the right flipper button held and Start).
@@ -1890,3 +2065,37 @@ the game's frames at the page flip:
   ended it mid-ceremony). Pokemon LE 0.87's card is no longer on D: (0.88 replaced it), so it was not rerun; its
   0.82 pick card was drawn in the first run. A 119 MB set (films before the budget) was refused by the runtime's 96 MB
   cap - that is why the films now share the set's room with the cards.
+
+### PAD-2142: online co-op, the bonus card and full-quality films on Spike 3
+
+- **ONLINE CO-OP row.** `spike3_menu` grows the row as it does on Spike 2 (`online_row_asked`), and the score feed's
+  `online_row` reads it; 0 is Off.
+- **Films streamed.** PAD-2015's frame sheets (10 frames a second, at most 6 s, sharing the 96 MB picture set) are
+  gone. `coop_play.film_file` has ffmpeg write each video's first 2 minutes as a FILM FILE beside mode.so:
+  `PADFILM1`, width, height, frames a second, count, then an index of (offset, size) and the JPEG frames, each followed
+  by 64 zero bytes (the decoder's padding). A character's film is its card's window times 1920/1360 (the glass's
+  pixels, not the stage's); the ceremony's is 960x540. coop.cfg gets `drawn_video NAME x y w h FILE`. The runtime
+  (`gfx_stream_*`, a64 only) maps the file, decodes the frames on a thread with the game's own FFmpeg (libavcodec.so.59
+  MJPEG, libswscale to RGBA; no copy of FFmpeg ships), keeps three frames and uploads the newest with
+  glTexSubImage2D each display frame. A film shown twice (a character's pick card and bonus card) is one stream. On
+  take-off it logs frames decoded, drawn, skipped (late) and bad.
+- **End of Ball Bonus.** Spike 2 swaps the game's bonus clip; on Spike 3 the clips are not mapped, but every port names
+  the bus events `bonus_start` (0x27) and `bonus_end` (0x28). With the bonus option on, each character with a picture
+  or video gets a drawn card (`coop_play.bonus_card`, kept at twice its 360x290 and drawn at half, in `bonus_strip`'s
+  bottom-right place) and `bonus_card N SCREEN @FILM|-`; a video plays in its portrait (`bonus_film_window`, the same
+  film file). The runtime (`bcard_*`) shows the card of the teammate whose ball ended (`coop_pick_of[coop.turn]`) on
+  `bonus_start` and takes it off on `bonus_end`, the next ball start, game over or the awards ceremony.
+- **Room.** `DRAWN_MAX` 96 (16 characters' cards come to 70) and `DRAWN_FILMS` 36 (pick and bonus films and the
+  ceremony); `GFX_STREAMS` 20 files.
+- **Rig proof** (scripts/proof_pad2142_rig.py stages the card; muted, hidden; coop.cfg `hold on` so the held right
+  flipper adds the teammate): Fallout LE 0.82, two teammates, three characters. Teammate 1's pick played SAVER's
+  40 s 1280x720 test video in its card ("813 frames decoded, 785 on the glass, 0 skipped (late), 0 bad" over 32.5 s;
+  the frame counter on the glass matched 25 a second); each of SAVER's End of Ball Bonuses drew its card bottom-right
+  with the video playing (0 late, 0 bad) and took it off at `bonus_end`; GUARD, with no picture, got none; at game
+  over the ceremony video played behind the award cards (171 frames in 7 s). The films and cards were staged for
+  Star Wars ELG 1.10, Pokemon LE 0.88 and Pokemon Pro 0.88 too (every port names `bonus_start` / `bonus_end`).
+- **Menu room.** Spike 3 programs have three spare settings and no shared rows (`_shared_after` skips wide
+  tables). Grown on the real programs of those four cards: CO-OP PLAY, GAME DIFFICULTY and ONLINE CO-OP all go on;
+  with SAVED PROGRESS ticked as well, ONLINE CO-OP is the one left out (the plan says so) and online co-op then runs
+  as set up, always on, as with no row.
+- The added-ball save power's words no longer say "Anguirus's included" on games other than Godzilla.

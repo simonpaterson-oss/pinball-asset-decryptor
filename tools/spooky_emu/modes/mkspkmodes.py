@@ -127,6 +127,8 @@ KEYS = collections.OrderedDict([
     ("start_count_reset", ("game", "ball")), ("start_once", ("no", "ball", "game")),
     # PAD-1623: a challenge of its own on the game's START BUTTON HOLD setting (glue_pc.cs)
     ("start_hold", ("no", "yes")),
+    ("use_handicap", ("yes", "no")),                 # PAD-2130
+    ("online", "online"),                            # PAD-2137: online co-op counts (MODES.md "Online co-op")
     # PAD-1424: the game's lamps on a layer of ours, its coils, its balls (MODES.md "Balls and coils")
     ("lamps", "lamps"), ("lamp_color", "rgb"), ("lamp_blink", "int"),
     ("multiball", "multiball"), ("multiball_on", "switches"), ("add_ball", "add_ball"), ("ball_save", "ball_save"),
@@ -164,10 +166,26 @@ LIBPADVM_PB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.pa
 #: PAD-1508: Spike 2's rules, and the engines whose runtime runs them so far
 SPIKE2_KEYS = ("shot_points", "points_ladder", "end_shots", "penalty", "start_max", "cooldown", "start_also",
                "start_needs", "sound_at", "sound_shot_every", "lamp_pattern")
-SPIKE2_ENGINES = ("proc", "unity", "godot", "pinheck")
+SPIKE2_ENGINES = ("proc", "unity", "godot", "pinheck", "padrules")
 #: penalty takes points away through the game's own score call: SkeletonGame's game.score does; the
 #: other engines' award calls are not known to (Unity's titles each have their own)
 PENALTY_ENGINES = ("proc",)
+#: engines whose runtime scales the modes by the player's handicap and the difficulty (PAD-2130)
+LEVEL_ENGINES = ("proc", "freewpc", "unity", "godot", "pinheck", "padrules")
+LEVEL_KEYS = ("handicap", "difficulty", "use_handicap")
+#: PAD-2137: engines whose runtime plays co-op and team games (title.cfg's coop), and those that post online co-op
+#: counts with the score feed (pinHeck's game runs on a board with no network connection)
+COOP_ENGINES = ("proc", "freewpc", "unity", "godot", "pinheck", "padrules")
+ONLINE_ENGINES = ("proc", "freewpc", "unity", "godot")
+#: PAD-2131: engines whose runtime has the Prolonged Competition row (title.cfg's competition) on PAD's page
+COMP_ENGINES = ("proc", "freewpc", "unity", "godot")
+#: PAD-2132: engines whose runtime plays practice games (title.cfg's practice). pinHeck's game has no menu of PAD's to
+#: pick a mode on and no settings page for the rows (its levels and co-op come fixed from title.cfg)
+PRACTICE_ENGINES = ("proc", "freewpc", "unity", "godot")
+#: PAD-2138: engines whose runtime recolours inserts and says scores (title.cfg's colour_blind, spoken_scores). pinHeck's
+#: lamps are one colour each, and its game plays only its own sounds (it has no settings page for the rows either)
+ACCESS_ENGINES = ("proc", "freewpc", "unity", "godot")
+ACCESS_KEYS = ("colour_blind", "spoken_scores")
 #: in_place_of needs the game's own mode starts to pass through the runtime first: SkeletonGame's
 #: mode queue does (game.modes.add), and (PAD-2042) Looney Tunes' mode controller and the Unity
 #: titles' start calls (spkblocks.place_ok); pinHeck's runtime only sees a game mode once it runs
@@ -203,9 +221,26 @@ MEDIA = {
 MEDIA_KEYS = ("sound_start", "sound_shot", "sound_complete", "sound_end", "music", "picture", "video")
 #: title.cfg: every mode's defaults (the panel), and the title it is for; coil_holds = on lets the
 #: title's modes hold coils (after a look at it on the machine, as on JJP)
-TITLE_KEYS = collections.OrderedDict([("game", "text"), ("coil_holds", ("on", "off"))])
+TITLE_KEYS = collections.OrderedDict([("game", "text"), ("coil_holds", ("on", "off")),
+                                      ("handicap", "handicap"), ("difficulty", "difficulty"),
+                                      ("coop", "coop"),                                     # PAD-2137
+                                      ("competition", "competition"),                       # PAD-2131
+                                      ("practice", "practice"),                             # PAD-2132
+                                      ("colour_blind", "colour_blind"),                     # PAD-2138
+                                      ("spoken_scores", "spoken_scores"),                   # PAD-2138
+                                      # PAD-2136: the owner's pictures, clips and text cards in attract
+                                      ("attract_item", "attract_item"), ("attract_every", "attract_every"),
+                                      ("attract_champions", ("on", "off")),
+                                      # PAD-2134: the music mode a pinHeck game plays (it has no menu of PAD's)
+                                      ("musicmode", "musicmode")])
+#: title.cfg keys given on several lines, a line each (PAD-2136)
+TITLE_REPEATABLE = ("attract_item",)
+#: engines whose runtime shows attract items (PAD-2136): pinHeck's dot-matrix display is run by a chip of
+#: its own and its game has no files; only JJP has challenge score tables for attract_champions to keep out
+ATTRACT_ENGINES = ("proc", "freewpc", "unity", "godot")
+ATTRACT_KEYS = ("attract_item", "attract_every")
 #: what the build writes into the staged title.cfg (never the person's)
-BUILD_TITLE_KEYS = ("points_scale", "trace_game", "trace_version")
+BUILD_TITLE_KEYS = ("points_scale", "trace_game", "trace_version", "saved")    # saved: PAD-2133
 #: JJP keys the Spooky runtime does not run yet (docs/plans/spooky_modes.md ticket 8)
 NOT_YET = tuple(k for k in MJ.KEYS if k not in KEYS)
 
@@ -273,6 +308,11 @@ def runtime_files(port):
         if not os.path.isfile(py):
             raise Refused("no mode runtime for %s (%s)" % (port.get("title", "this title"), py))
         return (py,)
+    if engine(port) == "padrules":                      # PAD-2162: compiled into the game's own runtime
+        h = os.path.join(os.path.dirname(os.path.dirname(HERE)), "padvm", "padrules.h")
+        if not os.path.isfile(h):
+            raise Refused("no mode runtime for %s (%s)" % (port.get("title", "this title"), h))
+        return (h,)
     if engine(port) != "unity":
         raise Refused("no mode runtime for %s's engine (%s) yet" % (port.get("title", "this title"), engine(port)))
     so = os.path.join(PREBUILT, "padunity_dllmap.so" if load_of(port) == "dllmap" else "padunity.so")
@@ -307,6 +347,22 @@ def keys_not_here(port):
         out.update(SPIKE2_KEYS)                  # PAD-1508: not in this engine's runtime yet
     if port is not None and engine(port) not in PENALTY_ENGINES:
         out.add("penalty")
+    if port is not None and engine(port) not in LEVEL_ENGINES:
+        out.update(LEVEL_KEYS)                   # PAD-2130
+    if port is not None and engine(port) not in COOP_ENGINES:
+        out.add("coop")                          # PAD-2137
+    if port is not None and engine(port) not in COMP_ENGINES:   # parity: pinHeck has no operator page of PAD's for the row
+        out.add("competition")                   # PAD-2131
+    if port is not None and engine(port) not in PRACTICE_ENGINES:
+        out.add("practice")                      # PAD-2132
+    if port is not None and engine(port) not in ACCESS_ENGINES:  # parity: pinHeck's lamps are mono and it plays only its own sounds
+        out.update(ACCESS_KEYS)                  # PAD-2138
+    if port is not None and engine(port) not in ONLINE_ENGINES:
+        out.add("online")
+    if port is not None and (engine(port) not in ATTRACT_ENGINES or port.get("screen") == "unity_player"):
+        out.update(ATTRACT_KEYS)                 # PAD-2136
+    if port is not None:
+        out.add("attract_champions")             # PAD-2136: JJP's challenge score tables only
     if port is not None and not (engine(port) in IN_PLACE_ENGINES and _place_ok(port)) \
             and not (engine(port) == "freewpc" and port.get("place_calls")):    # PAD-2038: PB's found mode starts
         out.add("in_place_of")
@@ -327,15 +383,83 @@ def _pb_not_here(k, t):
     return "%s is not on %s yet" % (k, t)
 
 
+#: PAD-2162: why a Spike 1 or Chicago Gaming game's modes (tools/padvm/padrules.h) cannot do a key, by group
+_PR_WHY = (
+    (("start_after", "in_place_of", "start_all", "start_all_count", "game_modes", "hold_multiballs",
+      "allow_game_modes"), "a mode there cannot see the game's own modes, so it cannot start after one, in its "
+                           "place or at the same time"),
+    (("game_type", "game_over", "start_at", "start_hold"), "a mode starts during a game, from a switch or a score"),
+    (("inside",), "one mode runs at a time, so a mode cannot run inside another"),
+    (("multiball", "multiball_until", "multiball_on", "add_ball", "hold_ball"),
+     "the game's own program runs its balls, so a mode cannot add, hold or serve one"),
+    (("penalty",), "a mode can only add points"),
+    (("music", "music_files", "sound_files", "sound_channel", "sound_like", "music_like", "game_sounds",
+      "music_duck"), "a mode plays the game's own sounds by number, with no sound files or music of its own"),
+    (("setting", "competition", "practice", "saved_progress", "musicmode"),
+     "the game's operator menu has no rows of PAD's, so the modes take title.cfg's values as written"),
+    (("online", "attract_item", "attract_every", "attract_champions"),
+     "its game has no network connection or attract of PAD's"),
+    (("code",), "a code mode needs a game whose runtime runs PAD's blocks"),
+    (("ball_save",), "its program has no ball save that a mode can start"),
+    (("start_on",), "a mode starts from its start switches, as the game's own ball starts are not seen"),
+    (("panel",), "the game draws its display itself, so a mode cannot put a panel on it"),
+    (("sound_start", "sound_shot", "sound_shot_every", "sound_complete", "sound_end", "sound_at"),
+     "its program plays sounds only from the game's own code, so a mode cannot play one"),
+)
+
+
+def _pr_not_here(k, t):
+    """Why a Spike 1 or Chicago Gaming game's modes (PAD-2162) cannot do *k*."""
+    for keys, why in _PR_WHY:
+        if k in keys:
+            return "%s is not on %s: %s" % (k, t, why)
+    return ("%s is not on %s: the mode's panel is drawn in dots on the game's DMD, with no pictures, video, fonts or "
+            "colours" % (k, t))
+
+
 def _not_here(k, port, v=""):
     """Why the title's runtime cannot do *k* (= *v*), or None."""
     if k not in keys_not_here(port):
         return None
     if k == "start_hold" and (v or "").strip().lower() != "yes":
         return None                               # "no" is every title's
+    if k in LEVEL_KEYS and (v or "").strip().lower() in ("off", "yes", ""):
+        return None                               # PAD-2130: asks for nothing
+    if k == "coop" and (v or "").strip().lower() in ("off", ""):
+        return None                               # PAD-2137: asks for nothing
+    if k == "competition" and (v or "").strip().lower() in ("off", "no", ""):
+        return None                               # PAD-2131: asks for nothing
+    if k == "practice":                           # PAD-2132
+        if (v or "").strip().lower() in ("off", "no", ""):
+            return None
+        return ("practice is not on %s: its game has no menu of the app's to pick a mode on and no settings page "
+                "for the practice rows" % port.get("title", "this game"))
+    if k in ACCESS_KEYS:                          # PAD-2138
+        if (v or "").strip().lower() in ("off", "no", ""):
+            return None
+        return ("%s is not on %s: its inserts are one color each, it plays only its own sounds, and it has no settings "
+                "page for the rows" % (k, port.get("title", "this game")))
+    if k == "musicmode" and engine(port) != "pinheck":  # parity: the others pick it on the MUSIC MODE menu row
+        return ("musicmode is for the pinHeck games only: %s picks its music mode on the MUSIC MODE row of the "
+                "operator menu" % port.get("title", "this game"))
+    if k == "online" and engine(port) == "pinheck":
+        return ("online is not on %s: its game runs on a board with no network connection, so it has no score feed "
+                "to send the counts with" % port.get("title", "this game"))
     t = port.get("title", "this game")
+    if k == "attract_champions":                  # PAD-2136
+        if (v or "").strip().lower() in ("on", ""):
+            return None
+        return "attract_champions is not on %s: it has no champion score tables of ours to leave out of attract" % t
+    if k in ATTRACT_KEYS:
+        if engine(port) == "pinheck":
+            return ("%s is not on %s: its screen is a dot-matrix display run by a chip of its own, and the game "
+                    "has no files of yours to show, so your pictures and cards cannot go in its attract" % (k, t))
+        return ("%s is not on %s: its screen is a separate player the game sends commands to, so your pictures "
+                "and cards cannot go in its attract" % (k, t))
     if engine(port) == "freewpc":                 # PAD-2032: Pinball Brothers (tools/padvm/pbmodes.h)
         return _pb_not_here(k, t)
+    if engine(port) == "padrules":                # PAD-2162: Spike 1 and Chicago Gaming (tools/padvm/padrules.h)
+        return _pr_not_here(k, t)
     if k == "video_mode":
         if engine(port) == "pinheck":
             return ("video_mode is not on %s: its screen is a dot-matrix display run by a chip of its own, which "
@@ -402,8 +526,19 @@ def media_exts(port, kind):
     return MEDIA.get(engine(port or {}), MEDIA["unity"]).get(kind, ())
 
 
+def attract_exts(port):
+    """{picture_file, video_file: endings} this title's runtime shows as an attract item (PAD-2136)."""
+    return {k: media_exts(port, k) for k in ("picture_file", "video_file")} if port is not None else None
+
+
 def check_value(kind, v, port):
     words = MJ._names(v)
+    if kind == "attract_item":                    # PAD-2136
+        return MJ.parse_attract_item(v, attract_exts(port))[0]
+    if kind == "attract_every":
+        return MJ.check_value(kind, v)
+    if kind == "musicmode":                       # PAD-2134
+        return None if (v or "").strip() in [str(n) for n in range(1, 9)] else "must be a music mode, 1 to 8"
     if kind == "sound_or_file":
         if "." in v and v.rsplit(".", 1)[1].lower() in MJ.MEDIA_EXTS["sound_file"] + ("mp3",):
             return check_value("sound_file", v, port)
@@ -459,7 +594,8 @@ def check_value(kind, v, port):
         bad = [p for p in parts if known and key(p) not in known and any(key(w) not in known for w in p.split())]
         if bad:
             return "not a game mode of %s: %s" % (port.get("title", "this game"), ", ".join(bad))
-        never = [(p, IN_PLACE_NEVER.get(port.get("framework"), {}).get(key(p))) for p in parts]
+        never = [(p, (port.get("place_never") or {}).get(key(p))            # PAD-2156: a port's own list (BoF)
+                  or IN_PLACE_NEVER.get(port.get("framework"), {}).get(key(p))) for p in parts]
         never = [(p, why) for p, why in never if why]
         return None if not never else "nothing can take the place of %s's %s: %s" % (
             port.get("title", "this game"), never[0][0], never[0][1])
@@ -492,6 +628,67 @@ def not_on_screen(k, port, v=""):
     return None
 
 
+# ============================================================================ .stock (PAD-2155)
+#: a P-ROC game's .stock keys (padmodes_proc.load_stock); JJP's other two need its engine's own hooks
+STOCK_KEYS = ("mode", "points", "points_x", "shots_off")
+STOCK_JJP_ONLY = ("seconds", "shots_add")
+MAX_STOCK = 32
+
+
+def stock_files(mode_dir, port):
+    """The folder's .stock files the runtime reads (P-ROC games only; other engines leave them be)."""
+    if engine(port or {}) != "proc" or not os.path.isdir(mode_dir):
+        return []
+    return sorted(f for f in os.listdir(mode_dir) if f.endswith(".stock"))
+
+
+def check_stock(mode_dir, port):
+    """[problem] in the folder's .stock files, as padmodes_proc.load_stock reads them."""
+    port = port or {}
+    files = stock_files(mode_dir, port)
+    out = []
+    if len(files) > MAX_STOCK:
+        out.append("%d .stock files: the runtime takes %d" % (len(files), MAX_STOCK))
+    classes = set(port.get("game_modes") or ())
+    sws = set(port.get("switches") or ())
+    title = port.get("title", "this game")
+    for fn in files:
+        with open(os.path.join(mode_dir, fn), encoding="utf-8", errors="replace") as f:
+            rows = MJ.parse_cfg(f.read())
+        seen = {}
+        for n, k, v in rows:
+            if k in STOCK_JJP_ONLY:
+                out.append("%s:%d: %s works on Jersey Jack games only; take the line out" % (fn, n, k))
+            elif k not in STOCK_KEYS:
+                out.append("%s:%d: %s is not a .stock key (%s)" % (fn, n, k, ", ".join(STOCK_KEYS)))
+            else:
+                seen[k] = (n, v.strip())
+        if "mode" not in seen:
+            out.append("%s: no mode = line: name one of the game's modes" % fn)
+        elif classes and seen["mode"][1] not in classes:
+            out.append("%s:%d: %s is not one of %s's modes (%s)" % (fn, seen["mode"][0], seen["mode"][1], title,
+                                                                 ", ".join(sorted(classes)[:12]) + ", ..."))
+        if "points" in seen:
+            n, v = seen["points"]
+            if not v.replace(",", "").replace("_", "").isdigit() or int(v.replace(",", "").replace("_", "")) <= 0:
+                out.append("%s:%d: points must be a whole number above 0" % (fn, n))
+        if "points_x" in seen:
+            n, v = seen["points_x"]
+            try:
+                if float(v) <= 0:
+                    raise ValueError
+            except ValueError:
+                out.append("%s:%d: points_x must be a number above 0 (2, 1.5, 0.5)" % (fn, n))
+        if "shots_off" in seen:
+            n, v = seen["shots_off"]
+            for w in v.replace(",", " ").split():
+                if sws and w not in sws:
+                    out.append("%s:%d: shots_off: %s is not one of %s's switches" % (fn, n, w, title))
+        if "mode" in seen and not any(k in seen for k in ("points", "points_x", "shots_off")):
+            out.append("%s: changes nothing: give points, points_x or shots_off" % fn)
+    return out
+
+
 def check_modes(mode_dir, port=None, blocks=True):
     """-> (modes, problems), as the runtime will read the folder.  ``blocks=False``: leave the modes made of blocks
     to the caller (PB checks them with its own compiler, PAD-2035)."""
@@ -499,7 +696,7 @@ def check_modes(mode_dir, port=None, blocks=True):
     if not os.path.isdir(mode_dir):
         raise Refused("%s is not a folder" % mode_dir)
     title_name = (port or {}).get("title", "this game")
-    title = {}
+    title, attract = {}, []
     tpath = os.path.join(mode_dir, "title.cfg")
     if os.path.isfile(tpath):
         with open(tpath, encoding="utf-8", errors="replace") as f:
@@ -507,6 +704,10 @@ def check_modes(mode_dir, port=None, blocks=True):
                 kind = TITLE_KEYS.get(k) or KEYS.get(k)
                 if _not_here(k, port, v):
                     problems.append("title.cfg:%d: %s" % (n, _not_here(k, port, v)))
+                    continue
+                if k == "saved":                         # PAD-2133
+                    problems.append("title.cfg:%d: the build turns on the Saved Progress row itself when a mode "
+                                    "keeps a saved variable; take the line out" % n)
                     continue
                 if k in BUILD_TITLE_KEYS:
                     problems.append("title.cfg:%d: %s is the game's own (its port report says it); take "
@@ -521,9 +722,19 @@ def check_modes(mode_dir, port=None, blocks=True):
                 p = check_value(kind, v, port)
                 if p:
                     problems.append("title.cfg:%d: %s %s" % (n, k, p))
+                if k == "attract_item":               # PAD-2136: a line an item, in order
+                    attract.append((n, v))
+                    if len(attract) == MJ.ATTRACT_MAX_ITEMS + 1:
+                        problems.append("title.cfg:%d: more than %d attract_item lines; the runtime takes %d"
+                                        % (n, MJ.ATTRACT_MAX_ITEMS, MJ.ATTRACT_MAX_ITEMS))
+                    continue
                 title[k] = v
+    problems.extend(MJ.attract_file_problems(mode_dir, attract, attract_exts(port)))
     files = sorted(f for f in os.listdir(mode_dir) if f.endswith(".mode"))
-    if not files:
+    stocks = stock_files(mode_dir, port)                 # PAD-2155: the game's own modes, changed (P-ROC)
+    problems.extend(check_stock(mode_dir, port))
+    if not files and not stocks and not attract and not MJ.access_on(mode_dir) and not any(os.path.isfile(os.path.join(mode_dir, n))   # PAD-2101 / PAD-2135 / PAD-2139:
+                                            for n in (FEED_CFG, CLIPS_CFG, LIGHTS_FILE, SOUNDS_CFG)):   # feed, clips or light shows alone
         problems.append("no .mode files in %s" % mode_dir)
     if len(files) > MAX_MODES:
         problems.append("%d modes: the runtime takes %d" % (len(files), MAX_MODES))
@@ -619,6 +830,9 @@ def check_modes(mode_dir, port=None, blocks=True):
         modes.append(m)
     problems.extend(MJ.start_needs_problems(modes))
     problems.extend(MJ.inside_problems(modes))
+    if engine(port) in ("pinheck", "padrules"):         # PAD-2130/2162: the build works the levels out
+        for m in modes:
+            m["_title"] = title
     return modes, problems
 
 
@@ -681,8 +895,9 @@ def start_text(m):
 
 
 # ============================================================================ stage and build
-def title_cfg_text(mode_dir, port):
-    """The staged title.cfg: the person's, plus what the runtime needs from the port report."""
+def title_cfg_text(mode_dir, port, modes=()):
+    """The staged title.cfg: the person's, plus what the runtime needs from the port report (and, PAD-2133, from
+    *modes*: ``saved = 1`` puts the Saved Progress row on the settings page)."""
     text = ""
     p = os.path.join(mode_dir, "title.cfg")
     if os.path.isfile(p):
@@ -694,7 +909,16 @@ def title_cfg_text(mode_dir, port):
     text += "# written by mkspkmodes.py from the port report\npoints_scale = %d\n" % int(port.get("points_scale") or 1)
     if port.get("game"):        # the input trace's title and version (PAD-1806)
         text += "trace_game = %s\ntrace_version = %s\n" % (port["game"], port.get("version", ""))
+    text += "".join("%s\n" % l for l in saved_lines(modes, port))       # PAD-2133
     return text
+
+
+def saved_lines(modes, port):
+    """PAD-2133: ``saved = 1`` (the settings page's Saved Progress row, Keep / Clear) when a mode keeps a variable
+    on the machine; none on pinHeck, which has no settings page and no storage."""
+    if engine(port) not in spk().SAVED_ENGINES:          # parity: pinHeck's board has no file system or page
+        return []
+    return ["saved = 1"] if any(m.get("_blocks") and spk().uses_saved(m["_blocks"]) for m in modes or ()) else []
 
 
 def video_files(mode_dir, slug):
@@ -727,6 +951,42 @@ def video_problems(mode_dir, slug, port=None):
     return []
 
 
+#: the Network tab's Score feed (PAD-2101, pinball_decryptor/plugins/mode_feed.py): the runtime posts each game's
+#: scores to the owner's server
+FEED_CFG = "scorefeed.cfg"
+LIGHTS_FILE = "lights.show"                    # PAD-2139: the light shows (pinball_decryptor/plugins/maker_lights.py)
+#: PAD-2135: random clips (pinball_decryptor/plugins/mode_clips.py): clips.cfg and the extra clips in clips/
+CLIPS_CFG = "clips.cfg"
+CLIPS_DIR = "clips"
+#: PAD-2134: music modes and sounds (pinball_decryptor/plugins/mode_sounds.py): sounds.cfg and the files in sounds/
+SOUNDS_CFG = "sounds.cfg"
+SOUNDS_DIR = "sounds"
+
+
+def sound_files(mode_dir):
+    """[(path in the mode folder, file)]: the music modes' and sounds' files the runtime reads beside the modes."""
+    if not os.path.isfile(os.path.join(mode_dir, SOUNDS_CFG)):
+        return []
+    out = [(SOUNDS_CFG, os.path.join(mode_dir, SOUNDS_CFG))]
+    d = os.path.join(mode_dir, SOUNDS_DIR)
+    if os.path.isdir(d):
+        out += [(SOUNDS_DIR + "/" + fn, os.path.join(d, fn)) for fn in sorted(os.listdir(d))
+                if os.path.isfile(os.path.join(d, fn))]
+    return out
+
+
+def clip_files(mode_dir):
+    """[(path in the mode folder, file)]: the random clips the runtime reads beside the modes."""
+    if not os.path.isfile(os.path.join(mode_dir, CLIPS_CFG)):
+        return []
+    out = [(CLIPS_CFG, os.path.join(mode_dir, CLIPS_CFG))]
+    d = os.path.join(mode_dir, CLIPS_DIR)
+    if os.path.isdir(d):
+        out += [(CLIPS_DIR + "/" + fn, os.path.join(d, fn)) for fn in sorted(os.listdir(d))
+                if os.path.isfile(os.path.join(d, fn))]
+    return out
+
+
 def pad_files(mode_dir, port):
     """[(path in pad/, bytes or a file path, mode)] - the update's pad/ folder."""
     modes, problems = check_modes(mode_dir, port)
@@ -749,10 +1009,21 @@ def pad_files(mode_dir, port):
                ("padblocks_proc.py", os.path.join(PROC, "padblocks_proc.py"), 0o644),   # PAD-2039: blocks
                # PAD-1796: the health counts and crash record, the other makers' Python games' own
                ("padvm_proc.py", os.path.join(PADVM, "padvm_proc.py"), 0o644),
-               ("padvm_py.so", os.path.join(PADVM, "padvm_py.so"), 0o755)]
+               ("padvm_py.so", os.path.join(PADVM, "padvm_py.so"), 0o755),
+               ("lightshow.py", os.path.join(PROC, "lightshow.py"), 0o644)]                # PAD-2139: light shows
     else:
         out = [("padunity.so", rt[0], 0o755), ("PadModes.dll", rt[1], 0o644)]
-    out.append(("modes/title.cfg", title_cfg_text(mode_dir, port).encode("utf-8"), 0o644))
+    out.append(("modes/title.cfg", title_cfg_text(mode_dir, port, modes).encode("utf-8"), 0o644))
+    if os.path.isfile(os.path.join(mode_dir, FEED_CFG)):      # PAD-2101: the score feed, read beside the modes
+        out.append(("modes/" + FEED_CFG, os.path.join(mode_dir, FEED_CFG), 0o644))
+    if os.path.isfile(os.path.join(mode_dir, LIGHTS_FILE)):   # PAD-2139: the title's light shows
+        out.append(("modes/" + LIGHTS_FILE, os.path.join(mode_dir, LIGHTS_FILE), 0o644))
+    if engine(port) != "pinheck":                        # PAD-2135: random clips, read beside the modes
+        out += [("modes/" + n, f, 0o644) for n, f in clip_files(mode_dir)]
+        out += [("modes/" + n, f, 0o644) for n, f in sound_files(mode_dir)]   # PAD-2134
+        out += [("modes/" + n, f, 0o644) for n, f in MJ.speak_files(mode_dir)]  # PAD-2138: the spoken scores' words
+    for n in stock_files(mode_dir, port):                # PAD-2155: the game's own modes, changed
+        out.append(("modes/" + n, os.path.join(mode_dir, n), 0o644))
     sent = set()
     if any(m.get("video_mode") for m in modes) and engine(port) != "godot":   # PAD-1675: the engine it loads
         out.append(("libpadvm.so", LIBPADVM, 0o755))
@@ -760,7 +1031,7 @@ def pad_files(mode_dir, port):
         out.append(("modes/" + m["file"], os.path.join(mode_dir, m["file"]), 0o644))
         if m.get("_blocks"):                           # PAD-2039: its program as the runtime reads it
             out.append(("modes/" + m["file"][:-5] + spk().BLK,
-                        spk().blk_text(m["_blocks"], port).encode("utf-8"), 0o644))
+                        spk().blk_text(m["_blocks"], port, spk().mode_slug(m["file"])).encode("utf-8"), 0o644))
             for n in spk().files_used(m["_blocks"]):
                 if n not in sent and os.path.isfile(os.path.join(mode_dir, n)):
                     sent.add(n)
@@ -775,6 +1046,12 @@ def pad_files(mode_dir, port):
             if v and v not in sent and os.path.isfile(os.path.join(mode_dir, v)):
                 sent.add(v)
                 out.append(("modes/" + v, os.path.join(mode_dir, v), 0o644))
+    for v in MJ.attract_items(mode_dir):                # PAD-2136: the attract items' pictures and clips
+        _p, it = MJ.parse_attract_item(v, attract_exts(port))
+        n = (it or {}).get("file")
+        if n and n not in sent and os.path.isfile(os.path.join(mode_dir, n)):
+            sent.add(n)
+            out.append(("modes/" + n, os.path.join(mode_dir, n), 0o644))
     stamp = "PAD custom modes (mkspkmodes.py, runtime %s) for %s: %s\n" % (
         port.get("runtime", "?"), port.get("title", "?"), ", ".join(m["name"] for m in modes))
     out.append(("README.txt", stamp.encode("utf-8"), 0o644))
@@ -833,17 +1110,54 @@ def build_prg(stock, mode_dir, port):
     modes, problems = check_modes(mode_dir, port)
     if problems:
         raise Refused("the modes have problems:\n  " + "\n  ".join(problems))
-    return build_prg_of(stock_prg(stock, port), modes, port)
+    return build_prg_of(stock_prg(stock, port), modes, port, mode_dir)
 
 
-def build_prg_of(prg, modes, port):
+def _title_of(mode_dir):
+    path = os.path.join(mode_dir, "title.cfg")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return {k: v for _n, k, v in MJ.parse_cfg(f.read())}
+
+
+def _sounds_cfg(mode_dir):
+    path = os.path.join(mode_dir or "", SOUNDS_CFG)
+    if not mode_dir or not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def build_prg_of(prg, modes, port, mode_dir=None):
+    """The modes PRG of *prg* (a stock or modes PRG); *mode_dir*: the folder's sounds.cfg and title.cfg's
+    musicmode go in too (PAD-2134)."""
     for m in modes:                                     # PAD-2039: its program as padblocks.c reads it
         if m.get("_blocks"):
-            m["_blk"] = spk().blk_text(m["_blocks"], port)
+            m["_blk"] = spk().blk_text(m["_blocks"], port, spk().mode_slug(m.get("file")))
+    sounds = _sounds_cfg(mode_dir)
+    title = None
+    if sounds is not None:
+        title = next((m["_title"] for m in modes if m.get("_title") is not None), None) or _title_of(mode_dir)
     try:
-        return ph().build_prg(ph().stock_of(prg), modes, port)
+        return ph().build_prg(ph().stock_of(prg), modes, port, title=title, sounds=sounds)
     except ph().Refused as e:
         raise Refused(str(e))
+
+
+def pinheck_card_files(mode_dir, port):
+    """[(path on the card, file)]: the sounds a pinHeck modes build plays that the card does not have, as
+    SFX/_F<f>/<name>.wav beside the PRG (PAD-2134); [] with no sounds.cfg.  Refused for a file the sound board
+    cannot play (it plays .wav only)."""
+    text = _sounds_cfg(mode_dir)
+    if text is None:
+        return []
+    out = ph().card_files(text, os.path.join(mode_dir, SOUNDS_DIR), port)
+    for arc, src in out:
+        if not src.lower().endswith(".wav") or not os.path.isfile(src):
+            raise Refused("%s: the sound board plays only .wav files, and %s is not one in %s"
+                          % (port.get("title", "this game"), os.path.basename(src), SOUNDS_DIR))
+    return out
 
 
 def stage(mode_dir, pad_dir, port, stock=None):
@@ -1015,9 +1329,18 @@ def build_prg_zip(stock, mode_dir, out, port, log=print, progress=None, cancelle
     n_modes = len(check_modes(mode_dir, port)[0])
     want = port["prg"].upper() + ".PRG"
     tmp, t0, done, replaced = out + ".partial", time.time(), 0, False
+    cards = pinheck_card_files(mode_dir, port)          # PAD-2134: the person's sounds, beside the PRG
     try:
         with zipfile.ZipFile(stock) as src, zipfile.ZipFile(tmp, "w") as dst:
             infos = src.infolist()
+            prg_dir = next((i.filename.rsplit("/", 1)[0] + "/" for i in infos
+                            if _base_name(i.filename).upper() == want and "/" in i.filename), "")
+            ours = {(prg_dir + arc).upper(): (prg_dir + arc, f) for arc, f in cards}
+            infos = [i for i in infos if i.filename.upper() not in ours]
+            for arc, f in ours.values():
+                dst.write(f, arc)
+            if ours:
+                log("%d sound file(s) of yours added to the card" % len(ours))
             total = sum(i.file_size for i in infos) or 1
             for info in infos:
                 if cancelled():

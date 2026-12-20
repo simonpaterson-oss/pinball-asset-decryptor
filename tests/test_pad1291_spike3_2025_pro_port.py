@@ -125,7 +125,8 @@ def test_the_title_file_names_the_ports_own_bits():
     lines = {n.upper(): m for _, m, n in _switch_lines(PRO_PORT.read_text(encoding="utf-8"))}
     assert int(env["TRIGGER_BITS"], 16) == lines[env["TRIGGER_SW"]]
     assert int(env["SHOT_BITS"], 16) == sum(lines[s] for s in env["SHOT_SWS"].split("|"))
-    assert env["PORTNAME"] == PRO_PORT.name
+    # PAD-2204: the title file runs the newest Pro build, 0.98, whose switch lines are 0.84's (the bits above hold)
+    assert env["PORTNAME"] in (PRO_PORT.name, "star_wars_2025_pro-0.98.port")
 
 
 def test_the_app_takes_the_pro_port_and_offers_what_the_rig_proved():
@@ -142,7 +143,8 @@ def test_the_app_takes_the_pro_port_and_offers_what_the_rig_proved():
     cannot = {c[0] for c in prof_p.cannot}
     assert not cannot & {"multiball", "ball_save", "stack"}
     # never proven here: the Spike 2 tables' other rows stay off the Spike 3 build
-    assert {"place", "done", "coils", "lights", "screen"} <= cannot
+    assert {"place", "done", "coils", "lights"} <= cannot
+    assert "screen" not in cannot           # PAD-2152: the runtime draws the modes' screens
 
 
 # ---- on the real programs ---------------------------------------------------------------------------------------

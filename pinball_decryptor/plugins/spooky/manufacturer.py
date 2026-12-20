@@ -29,19 +29,52 @@ _GAMES = tuple(sorted(
 ))
 
 
+
+# PAD-2134: why a pinHeck game has no attract flipper sounds
+PINHECK_NO_ATTRACT = ("This game reads its flipper buttons in a way PAD cannot follow in attract mode, so it cannot "
+                      "play sounds on them there.")
+
 class SpookyManufacturer(Manufacturer):
     key = "spooky"
     display = "Spooky Pinball"
     games = _GAMES
     capabilities = Capabilities(
         extract=True, write=True, modpack=True, apply_delta=False, iso=True,
+        # PAD-2125: Looney Tunes' Godot screens as a Godot editor project
+        # (off by default: recovering the pack adds minutes)
+        extract_categories=(("godot", "Godot project", False),),
+        extract_categories_extra=True,
+        # PAD-2159: the Text tab.  Looney Tunes: its Godot scenes and
+        # scripts (plugins/stern/godot_text.py).  The Unity titles: the text
+        # boxes in their scenes, and the lines their code puts on screen
+        # (spooky/unity_text.py).  A scene line may grow; a code line is
+        # edited in place, so it is marked fixed.  The pinHeck DMD titles
+        # (Rob Zombie, AMH, Domino's, Jetsons) get no rows: their text is
+        # drawn by PIC32 firmware Write cannot rebuild.
+        replace_text=True,
+        # PAD-2160: the Scenes tab lays out Looney Tunes' Godot scenes
+        godot_scenes=True,
         replace_audio=True,
+        audio_level_offset=True, audio_level_at_staging=True,  # PAD-2124
         # Spooky games ship their video as loose files inside the archive,
         # and Write re-packs the folder as it finds it, so those round-trip
         # as-is (the same loose-file path Replace-Audio already uses).  What
         # doesn't is the engine derivatives Extract generates — see
         # video_slot_dirs().
         replace_video=True,
+        # PAD-2158: pictures.  The loose ones a game ships round-trip like
+        # its video.  A Unity title's textures live inside its .assets
+        # files: Extract writes each out as a PNG under
+        # _extracted_assets/textures/ and Write puts an edited one back
+        # into its Texture2D (unity.apply_texture_edits).  A Godot title's
+        # (Looney Tunes) are .ctex files in the PCK inside main.x86_64,
+        # put back by godot.apply_pck_texture_edits.  See
+        # image_slot_dirs() for what stays out.
+        replace_image=True,
+        # PAD-2127: "Check card…" and "Best quality…" on the Video tab read
+        # the shipped clips with a clips-only Extract (extract_videos).
+        video_quality_report=True,
+        video_source_search=True,
         # Emulate tab (PAD-266): run a game's update on this PC against the
         # emulated Warden board in tools/spooky_emu.  Beetlejuice only so
         # far; the tab lists the games it runs.
@@ -55,6 +88,15 @@ class SpookyManufacturer(Manufacturer):
         # Custom modes (PAD-1417): the Modes tab's Spooky editor - mode files PAD's runtime
         # runs inside the Unity titles (tools/spooky_emu/modes), built into the update.
         spooky_modes=True,
+        # Default Settings tab (PAD-2140): Rick and Morty and Alice Cooper keep
+        # their factory settings and high-score names in SkeletonGame's YAML
+        # templates, as American Pinball's games do (plugins/spooky/settings.py).
+        settings_editor=True,
+        # PAD-2126: Auto-name music.  Rob Zombie's songs come out code-named
+        # (SFX/_FZ/ZAA.wav ... ZAJ.wav) and AcoustID knows several of them;
+        # Alice Cooper's file names already say the song, so those get no
+        # comment (musicid._name_has_title).
+        music_id=True,
     )
     input_spec = InputSpec(
         label="Spooky game files",
@@ -90,17 +132,62 @@ class SpookyManufacturer(Manufacturer):
                      install_hint="apt-get install zstd python3-zstandard (in WSL)"),
     )
 
+    # PAD-2159: Looney Tunes' text comes from the Godot project, which
+    # Extract writes only when its box is ticked
+    text_empty_hint = ("Extract again to read the game's text. For Looney "
+                       "Tunes, tick Godot project first.")
+
+    def ensure_text_manifest(self, assets_dir, log_cb=None):
+        from . import unity_text
+        if unity_text.find_data_dir(assets_dir):
+            return unity_text.ensure_manifest(assets_dir, log_cb)
+        from ..stern import godot_text
+        return godot_text.ensure_manifest(assets_dir, log_cb)
+
+    def video_variants_offer(self, assets_dir, rels):
+        # PAD-2135: random clips, kept with the title's modes (plugins/mode_clips.py); the runtimes of Unity,
+        # Godot and Rick and Morty pick one each time the game plays the clip
+        from .. import mode_clips as MC
+        from . import custom_modes as SM
+        try:
+            why = SM.clips_refusal(SM.label_for_extract(assets_dir))
+        except Exception:                                   # noqa: BLE001 - a project the reader cannot place
+            why = SM.CLIPS_NO_TITLE
+        return MC.offer(rels, why, _unity_clip_why)
+
+    def sound_modes_offer(self, assets_dir, rels):
+        # PAD-2134: music modes and the sound options, kept with the title's modes (plugins/mode_sounds.py);
+        # the Unity, Godot and P-ROC runtimes swap the sound the game plays
+        from .. import mode_sounds as MS
+        from . import custom_modes as SM
+        try:
+            label = SM.label_for_extract(assets_dir)
+        except Exception:                                   # noqa: BLE001 - a project the reader cannot place
+            label = ""
+        why = SM.sounds_refusal(label)
+        port = SM.load_port(label) if label and not why else None
+        if port and SM.mk().engine(port) == "pinheck":
+            # parity: pinHeck has no operator page and reads its cabinet buttons off a shift register
+            o = MS.offer(rels, why, port=port, project=assets_dir,
+                         attract_why=PINHECK_NO_ATTRACT,
+                         picks="the musicmode line in the title's title.cfg (your first mode unless you change it)")
+            o["shot_modes"] = [MS.ANY_MODE] if o.get("shot_modes") else []
+            return o
+        return MS.offer(rels, why, port=port, project=assets_dir,
+                        picks="the MUSIC MODE row on PAD's page of the operator menu")
+
     def video_slot_dirs(self, assets_dir):
         """Scan the tree the game shipped, not the scratch Extract generated.
 
         Every video a Spooky game ships is a loose file inside the archive,
         and Write re-packs the folder as it finds it, so all of them
         round-trip: Halloween alone carries 242 loose ``.webm`` under
-        ``assets/dmd/animations/``.  What can't round-trip is what *we* wrote
-        into the folder on Extract — the Unity / Godot / P3 derivatives in
-        ``_extracted_assets/`` and the raw PCK dump in ``_pck_contents/``.
-        Nothing feeds those back into their container, so they are scoped out
-        of the scan here.
+        ``assets/dmd/animations/``.  What we wrote into the folder on Extract
+        (``_extracted_assets/``, the raw PCK dump in ``_pck_contents/``) is
+        scoped out, with one exception: a Unity title's own clips
+        (``_extracted_assets/video/``, Scooby-Doo's 458 VideoClips), which
+        Write puts back through ``unity.apply_video_edits`` (PAD-2203).  The
+        Godot / P3 derivatives still have no way back.
 
         This replaces an extension filter (``.ogv`` only) that had it exactly
         backwards: the only ``.ogv`` in an extract is a *derivative* Godot
@@ -116,9 +203,49 @@ class SpookyManufacturer(Manufacturer):
             return None
         if not any(n in GENERATED_DIRS for n in names):
             return None            # nothing of ours in there — scan it all
+        roots = self._shipped_dirs(assets_dir, names)
+        # PAD-2203: a Unity title's clips live inside its .assets files
+        # (Scooby-Doo: 458 of them, none loose).  Extract writes each out
+        # under _extracted_assets/video/ and Write puts a replaced one back
+        # (unity.apply_video_edits), so those are slots too.
+        from . import unity, unity_text
+        vid = os.path.join(assets_dir, "_extracted_assets", unity.VIDEOS_DIR)
+        if os.path.isdir(vid) and unity.has_video_slots(
+                assets_dir, unity_text.find_data_dir(assets_dir)):
+            roots.append(vid)
+        return roots
+
+    @staticmethod
+    def _shipped_dirs(assets_dir, names):
         return [os.path.join(assets_dir, n) for n in names
                 if n not in GENERATED_DIRS
                 and os.path.isdir(os.path.join(assets_dir, n))]
+
+    def image_slot_dirs(self, assets_dir):
+        """The shipped tree, as for video, plus the textures folder.
+
+        The texture pictures are the one derivative Write feeds back
+        (PAD-2158): into their .assets file on a Unity title, into the PCK
+        inside main.x86_64 on a Godot one (Looney Tunes).  Everything else
+        Extract writes (decoded audio and video, P3 derivatives, the raw
+        PCK dump) has no way back, so it stays out of the list.
+        """
+        if not assets_dir or not os.path.isdir(assets_dir):
+            return None
+        try:
+            names = sorted(os.listdir(assets_dir))
+        except OSError:
+            return None
+        if not any(n in GENERATED_DIRS for n in names):
+            return None
+        roots = self._shipped_dirs(assets_dir, names)
+        from .unity import TEXTURES_DIR
+        tex = os.path.join(assets_dir, "_extracted_assets", TEXTURES_DIR)
+        if os.path.isdir(tex):
+            roots.append(tex)
+        # an empty list would mean "scan everything"; a missing folder
+        # lists nothing
+        return roots or [tex]
 
     def detect(self, path):
         gf = _detect_game(path)
@@ -154,11 +281,22 @@ class SpookyManufacturer(Manufacturer):
                     manufacturer_key="spooky", notes=notes)
 
     def make_extract_pipeline(self, input_path, output_dir,
-                              log_cb, phase_cb, progress_cb, done_cb):
+                              log_cb, phase_cb, progress_cb, done_cb,
+                              extract_categories=None):
         return ExtractPipeline(
             input_path, output_dir,
             log_cb, phase_cb, progress_cb, done_cb,
+            extract_categories=extract_categories,
         )
+
+    def extract_videos(self, image_path, out_dir, log=None, progress=None,
+                       cancel=None):
+        """The Extract with only the shipped clips (PAD-2127)."""
+        from ...core.image_videos import run_extract
+        return run_extract(
+            lambda *cbs: ExtractPipeline(image_path, out_dir, *cbs,
+                                         videos_only=True),
+            log=log, progress=progress, cancel=cancel)
 
     def make_write_pipeline(self, original_path, assets_dir, output_path,
                             log_cb, phase_cb, progress_cb, done_cb):
@@ -179,3 +317,29 @@ class SpookyManufacturer(Manufacturer):
                 "log (e.g. rm-gamecode-YYYYMMDD.pkg, vYYYY.MM.DD.HH.scooby).\n"
                 "3. Insert USB into the machine and follow on-screen prompts.\n"
                 "\n" + PINHECK_INSTALL)
+
+
+# My machines (PAD-2128): a Spooky machine is the code file or base image it
+# runs, and Spooky's game-support page says when a newer build is out.
+#: PAD-2203: why a clip stored inside a Unity title's data cannot take random clips
+UNITY_CLIP_NO_RANDOM = ("Random clips work only on the game's own clip files. This clip is stored inside the "
+                        "game's data, so it takes one replacement.")
+
+
+def _unity_clip_why(rel):
+    """Random clips pick a file each time the game opens one; a Unity
+    VideoClip is read out of resources.resource, never opened by name."""
+    return UNITY_CLIP_NO_RANDOM if rel.replace("\\", "/").startswith("_extracted_assets/") else ""
+
+
+from ...core import machine_kinds as _machine_kinds  # noqa: E402
+from . import machine_info as _machine_info  # noqa: E402
+_machine_kinds.register(
+    "spooky", "Spooky Pinball", _machine_info.identify, _machine_info.titles(),
+    _machine_info.version_words, "code file",
+    [("Spooky code and images",
+      "*.pkg *.ed *.scooby *.beetlejuice *.looney *.iso *.zip")],
+    "a Spooky code file or base image", "spooky-file",
+    stock=_machine_info.STOCK, page=_machine_info.PAGE,
+    parse=_machine_info.parse_code_page,
+    page_words="Spooky's game-support page")

@@ -11,6 +11,7 @@ disturbing anything else, the Write's overlay is folded into the validator bypas
 and a row put back to stock writes the stock words back byte for byte.
 """
 
+from tests import stern_cards
 from pinball_decryptor.core import sparse_card
 import hashlib
 import json
@@ -738,7 +739,8 @@ def test_revert_all_clears_the_values_but_keeps_the_project_managing_its_modes()
 #: the stock cards the programs are read from (read-only, through CardImage): a folder named by
 #: PAD_STOCK_MODES_CARDS, the repo's images folder, or D:\Pinball\images\Stern\spike2
 REAL_CARDS = {"godzilla_pro 1.15": "godzilla_pro-1_15_0_spike2.Release.8G.sdcard.raw",
-              "godzilla_le 1.16": "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw"}
+              "godzilla_le 1.16": "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw",
+              "godzilla_le 1.17": "godzilla_le-1_17_0_spike2.Release.8G.sdcard.raw"}   # PAD-2185
 REAL = REAL_CARDS
 
 
@@ -748,7 +750,7 @@ def _real_game_program(build_id):
     for folder in (os.environ.get("PAD_STOCK_MODES_CARDS"),
                    os.path.join(here, "images", "Stern", "spike2"),
                    r"D:\Pinball\images\Stern\spike2"):
-        card_path = os.path.join(folder, REAL_CARDS[build_id]) if folder else None
+        card_path = stern_cards.in_library(folder, REAL_CARDS[build_id]) if folder else None
         if card_path and os.path.isfile(card_path):
             from pinball_decryptor.plugins.stern.explorer import CardImage
             with CardImage(card_path) as c:
@@ -1417,7 +1419,7 @@ def test_an_inert_rows_stale_value_is_never_written_but_the_card_still_goes_back
     assert n == 1 and _word(overlay, MASK_VA) == MOV_R0_800
 
 
-@pytest.mark.parametrize("build_id", ["godzilla_pro 1.15", "godzilla_le 1.16"])
+@pytest.mark.parametrize("build_id", ["godzilla_pro 1.15", "godzilla_le 1.16", "godzilla_le 1.17"])
 def test_the_shipped_tables_carry_the_tank_path_and_the_spin_counts(build_id):
     b = next(x for x in S.tables() if x.id == build_id)
     rows = S.path_rows(b, 4)
@@ -1453,7 +1455,7 @@ def test_shot_labels_are_unique_on_both_builds():
     tank path holds its first bit 0x800, so the two must read differently in the picker, the Value
     and Stock columns and the Write log (the merge of the port's spinner shots and the path family
     once listed "Top spinner" twice)."""
-    for build_id in ("godzilla_le 1.16", "godzilla_pro 1.15"):
+    for build_id in ("godzilla_le 1.16", "godzilla_le 1.17", "godzilla_pro 1.15"):
         b = next(x for x in S.tables() if x.id == build_id)
         names = S.shot_names(b)
         labels = list(names.values())

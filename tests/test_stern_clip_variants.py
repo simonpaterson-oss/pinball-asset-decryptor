@@ -96,6 +96,8 @@ def test_clips_cfg_is_one_tab_separated_line_per_slot():
 
 #: PAD-723: the shipped builds whose port gives the runtime no way to hook the game's ask for a clip
 NO_ROUTE = {"turtles_pro-1.58"}
+# PAD-2150: AC/DC Remastered's port carries its cabinet lights and song shows, no clip lines
+NO_ROUTE_A64 = {"ac_dc_remastered-0.87"}
 
 
 def test_every_build_with_a_route_offers_random_clips():
@@ -104,6 +106,10 @@ def test_every_build_with_a_route_offers_random_clips():
     seen = set()
     for prof in MP.profiles().values():
         key = CV.title_key(prof)
+        if prof.arch == "a64" and key in NO_ROUTE_A64:
+            assert CV.title_refusal(prof) == CV.NO_ROUTE % prof.label
+            seen.add(key)
+            continue
         if prof.arch == "a64":
             # PAD-1323: a Spike 3 port with the clip v2 lines (Star Wars ELG's, PAD-1284) has the surface
             # route with no string_new (the 64-bit runtime builds the name); PAD-1380: every drafted Spike 3 port
@@ -116,7 +122,7 @@ def test_every_build_with_a_route_offers_random_clips():
         else:
             assert CV.route_of(prof) in ("clip_play", "surface", "layer"), key
             assert CV.title_refusal(prof) == "", key
-    assert seen == NO_ROUTE
+    assert seen == NO_ROUTE | NO_ROUTE_A64
     assert CV.route_of(MP.profile_for_card("godzilla_pro", "1.16")) == "clip_play"
     assert CV.route_of(MP.profile_for_card("venom_pro", "1.07")) == "surface"
 
@@ -856,12 +862,13 @@ def clipv_reader(tmp_path_factory):
              + rd + struct + "\nstatic const char *CLIPV_FILES_0;\n"
              "static char clipv_raw[CLIPV_FILE_MAX + 1];\nstatic struct clipv clipv[CLIPV_SLOTS];\n"
              "static unsigned n_clipv;\nstatic int clipv_only, clipv_dropped;\n")
-    funcs = [_c_function(src, r) for r in (r"static void clipv_line\(", r"static int clipv_read\(void\)",
+    funcs = [_c_function(src, r) for r in (r"static int hexval\(", r"static uint64_t number\(",
+                                            r"static void clipv_line\(", r"static int clipv_read\(void\)",
                                             r"static struct clipv \*clipv_find\(",
                                             r"static unsigned bag_pick\(",
                                             r"static unsigned clipv_pick\(")]
-    funcs.insert(3, rand)
-    funcs[1] = funcs[1].replace("sizeof CLIPV_FILES / sizeof CLIPV_FILES[0]", "1") \
+    funcs.insert(5, rand)
+    funcs[3] = funcs[3].replace("sizeof CLIPV_FILES / sizeof CLIPV_FILES[0]", "1") \
                        .replace("CLIPV_FILES[k]", "CLIPV_FILES_0")
     d = tmp_path_factory.mktemp("clipv")
     (d / "h.c").write_text(_HARNESS.replace("@DEFINES@", defines + "\n" + state)

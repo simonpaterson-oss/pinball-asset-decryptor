@@ -85,14 +85,15 @@ def offered(game):
     return [s for s in BUTTON_SHOTS if not (no_action and "action" in s[2])]
 
 
-def with_button_shots(shots, game, arch="arm", reserved=0):
+def with_button_shots(shots, game, arch="arm", reserved=0, proven=False):
     """``(shots + button shots, button shot names)``: *shots* (``[(name, mask)]``: the port's shots and switch
     shots) with each button shot :func:`offered` for *game* that is not a shot already (Godzilla's ports name the
     Action and flipper buttons' presses as `switch` lines, PAD-228), on the highest bits none of *shots* uses (bit 0
-    is the game's "a playfield switch was hit"). A Spike 3 port (*arch* ``a64``) gets none: its edges carry the
-    switch shots (PAD-1322), but a button shot was never run there."""
+    is the game's "a playfield switch was hit"). A Spike 3 port (*arch* ``a64``) gets them only when *proven* (PAD-2074:
+    its edge point feeds the buttons as Spike 2's does, run on Pokemon 0.88); the others get none."""
     shots = list(shots)
-    if arch == "a64":
+    # parity: Spike 3 gets button shots only once its edge hook is proven on the emulator
+    if arch == "a64" and not proven:
         return tuple(shots), ()
     used = 1 | int(reserved)
     for _n, m in shots:
@@ -108,6 +109,10 @@ def with_button_shots(shots, game, arch="arm", reserved=0):
         shots.append((name, free.pop(0)))
         names.append(name)
     return tuple(shots), tuple(names)
+
+
+#: PAD-2193: the coin door's interlock switch (held while the door is shut), by the names the titles give it
+DOOR_NAMES = ("COIN DOOR INTERLOCK", "COIN DOOR CLOSED", "COIN DOOR POWER INTERLOCK")
 
 
 def switch_ids(game_elf):
@@ -129,6 +134,11 @@ def switch_ids(game_elf):
     service = HC.named_switch(game_elf, "SERVICE SELECT")   # PAD-1660: the service menu asked for in a game
     if service:
         out["service"] = int(service)
+    for name in DOOR_NAMES:   # PAD-2193: the coin door, so the practice menu gives way to it
+        door = HC.named_switch(game_elf, name)
+        if door:
+            out["door"] = int(door)
+            break
     return out
 
 
@@ -149,7 +159,8 @@ def cfg_lines(shots, ids):
 
 
 #: PAD-1656: the buttons the runtime reads as levels (pad_mode.h pm_input), in its order
-INPUT_BUTTONS = ("left", "right", "action", "start", "service")   # PAD-1660: service = the coin door's Select
+#: PAD-1660: service = the coin door's Select; PAD-2193: door = its interlock (the practice menu ends when it opens)
+INPUT_BUTTONS = ("left", "right", "action", "start", "service", "door")
 
 
 def input_lines(ids):

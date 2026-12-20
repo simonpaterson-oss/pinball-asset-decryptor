@@ -228,12 +228,26 @@ Source: "{#ProjectDir}\tools\pbio_emu\*"; DestDir: "{app}\tools\pbio_emu"; \
 Source: "{#ProjectDir}\tools\pb_modes\*"; DestDir: "{app}\tools\pb_modes"; \
     Flags: recursesubdirs ignoreversion; \
     Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*.png,*.upd"
+; PAD-2155: the American Pinball / Dutch Pinball custom modes (the Modes tab): the build
+; (mkprocmodes.py), the launcher loader, every game's port (ports/*.json) and the example
+; modes the Modes tab seeds a game's folder with.  The runtime is tools/spooky_emu's proc/.
+Source: "{#ProjectDir}\tools\proc_modes\*"; DestDir: "{app}\tools\proc_modes"; \
+    Flags: recursesubdirs ignoreversion; \
+    Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*.png,*.pkg"
+; PAD-2162: the Chicago Gaming custom modes (the Modes tab): the port maker and
+; checker (mkcgcmodes.py), every game's port (ports/*.json) and the example modes.
+; The rules host the Write tab compiles is plugins\cgc\padrules_cgc.c.
+Source: "{#ProjectDir}\tools\cgc_emu\modes\*"; DestDir: "{app}\tools\cgc_emu\modes"; \
+    Flags: recursesubdirs ignoreversion; \
+    Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*.png"
 ; The video-mode player (tools/padvm, PAD-1677): runs the custom video modes
 ; of Spike 1, AP, BoF, DP, PB and Spooky games.  It carries BUILT files - padvm_fast.so,
 ; padvm_pbio.so, padvm_py.so - so .so must never join the excludes.
 Source: "{#ProjectDir}\tools\padvm\*"; DestDir: "{app}\tools\padvm"; \
     Flags: recursesubdirs ignoreversion; \
     Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*.png"
+; PAD-2107: the one picture tools\padvm ships, the MODE SELECT list's frame (the line above leaves PNGs out)
+Source: "{#ProjectDir}\tools\padvm\select_panel.png"; DestDir: "{app}\tools\padvm"; Flags: ignoreversion
 ; The rig board helper every rig above sources from its parent folder
 ; (PAD-296): each run posts itself where the triage dashboard can see it.
 Source: "{#ProjectDir}\tools\rigboard.sh"; DestDir: "{app}\tools"; Flags: ignoreversion
@@ -364,6 +378,7 @@ Type: filesandordirs; Name: "{app}\pinball_decryptor\core\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\gui\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\pb\__pycache__"
+Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\pedretti\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\spooky\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\bof\__pycache__"
 Type: filesandordirs; Name: "{app}\pinball_decryptor\plugins\jjp\__pycache__"

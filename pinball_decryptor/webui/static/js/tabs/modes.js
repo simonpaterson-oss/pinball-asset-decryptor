@@ -24,7 +24,8 @@ import { useShowNumber } from "./modes_shownum.js";   // PAD-1475 reopened
 import { RuleCardsView, StoryView, ShotTableView, TimelineView, NodeGraphView } from "./modes_rules.js";
 import { ScriptView, CodeView, CEditor } from "./modes_script.js";
 import { RulesSheetDialog } from "./modes_sheet.js";
-import { JjpModes, SpookyModes, PbModes } from "./modes_jjp.js";   // PAD-1350: the tab on a JJP game; PAD-1417 Spooky
+import { NotesPage, NOTES_TIP } from "./modes_notes.js";   // PAD-2221
+import { JjpModes, SpookyModes, PbModes, BofModes, ApModes, DpModes, S1Modes, CgModes } from "./modes_jjp.js";   // PAD-1350: the tab on a JJP game; PAD-1417 Spooky
 
 export const css = true;
 
@@ -33,6 +34,8 @@ const T = {
   name: "What the mode is called. It is the title on its screen and clip unless you give those their own.",
   startShot: "The shot that starts the mode.",
   itsShot: "The mode starts when its shot is made that many times in one ball.",
+  select: "Its shot opens Mode Select instead of starting it: a list of modes on the screen. The list holds every mode set this way whose shot was just made. The flippers move up and down the list, and Action or Start picks. The mode picked starts. If the player picks nothing in 10 seconds, the highlighted mode starts. On games with a scoop, the ball waits in the scoop while the player chooses.",
+  selectTitle: "The heading at the top of Mode Select. CHOOSE A MODE by default. Modes that share a shot share one list, under the heading of the first of them.",
   startOr: "Another shot whose hits count toward starting the mode, together with its shot's: pick the three pop bumpers and 120 starts it on the 120th hit of any of them.",
   alsoShot: "Another shot the player has to make as well, that many times in the same ball, before the mode starts. The shots can be made in any order.",
   sequence: "The mode starts when the player makes these shots in this order, in one ball: a combo of your own. A shot of the sequence made out of turn sends the player back to the start (it counts as the first shot again if it is the first). Pick a shot in the next list to add one; up to 8.",
@@ -63,6 +66,7 @@ const T = {
   ballSave: "For this many seconds after the balls are served, a drained ball is served back.",
   startSave: "When the mode starts, the game's own ball saver is on for this many seconds: a ball that drains in that time is served back, and the ball does not end. A multiball uses its own ball save instead.",
   coilWait: "The mode's seconds stand still while this holds, and its clock starts when it lets go. Hold the ball at a post as the mode starts (James Bond's right return up post when the mode starts at the Right ramp, as the game's own mini-wizards do) and the start clip plays with the ball held, then the ball is let go and the clock starts. Not when the mode starts as a challenge: that ball starts in the shooter lane, so it does not hold and the clock runs.",
+  toys: "Moves this toy the way the game itself does: as the mode starts, or on every hit of a shot while it runs. When the mode ends, the ball drains or the game tilts, the game puts the toy back where it wants it.",
   coils: "Holds this mechanism the same way as the magnet: one command at the power the game itself uses for it, for this long (0.1 to 5 seconds; a post the game keeps up itself as long as the game's own longest hold there), then it is let go. As the mode starts, or on every hit of a shot while it runs. The same limits as the magnet: one hold at a time, 3 seconds between holds, at most 6 a minute, never while the game is using it, and let go when the mode or the ball ends or the game tilts.",
   online: "Online co-op (the Network tab): numbers this mode adds to the game's online counts, sent with each game's report to the campaign's server - a campaign that counts one of these names (like rescued) takes its regions as every machine's add up. Won is its end shot made, or its clock run out when it has none. A name is letters, digits and _ - . (no spaces). With online co-op off nothing is counted.",
   shaker: "Shakes the cabinet's shaker motor: as the mode starts, on every hit of a shot while it runs, or as it ends (that one runs out after the mode). A shake is one of the game's own (on Godzilla its jackpot shake, its multiball start...; on the other games the one it plays most of each length) or one of the mode's own at a strength the game itself shakes at (some games have one only), never longer than the game's own longest at that strength (shown beside the time). It goes the way the game shakes, so the operator's Shaker Motor setting always applies: switched off (or no shaker fitted), nothing shakes. The limits are the app's and cannot be changed: one shake at a time (a longer one takes over, a shorter one is skipped, as in the game), never over one of the game's own, the motor running at most 30 seconds a minute (the game's own shakes count too); it runs out when the mode ends and stops when the ball or the game ends.",
@@ -108,8 +112,9 @@ const T = {
 const MORE_PREFIX = "A new monster, in ";
 const MORE_FORM_NOTE = "This mode is a new monster on the battle selection screen: the card build adds its tile and portrait to the game's screen beside the seven battles, and picking it there starts this mode. It stands in the place of the battle picked here and counts as that battle, won or lost. Its picture is monster.png in the mode's folder (else its screen's picture, else a tile lettered with its name).";
 
+const DRAWN_PLACED = "On this game the app places the screen itself.";   // PAD-2152: drawn screens, no HUD scene
 const LAYOUT_TIP = "Opens the Scenes editor on the game's HUD with this screen in it: drag it, size it, move its words on their own, or send it to the back to put it under the HUD's own pictures. Saved into the mode as you go; without it the app places the screen itself.";
-const PAGES = [["mode", "Mode"], ["show", "Show"], ["lights", "Lights"], ["sounds", "Sounds"], ["scoring", "Scoring"]];
+const PAGES = [["mode", "Mode"], ["show", "Show"], ["lights", "Lights"], ["sounds", "Sounds"], ["scoring", "Scoring"], ["notes", "Notes"]];   // PAD-2221: Notes
 const PATTERNS = ["Solid", "Blink", "Pulse", "Chase"];
 // PAD-436: a mode that is the game's own mini-wizard runs nothing of its own, so only its Mode page is used
 const WIZ_NONE = "(none)";
@@ -466,6 +471,8 @@ function ModePage({ s, f, off, dis, rs, lim }) {
   const withOff = off || dis.with || !follows.length;
   const withOpts = withValue([{ value: "", label: "(choose one of its modes)", disabled: true }, ...follows.map((x) => ({ value: x.name, label: x.name }))], f.with_mode);
   const withEnds = (follows.find((x) => x.name === f.with_mode) || {}).ends;
+  const selectOn = f.starts_kind === "select";                                    // PAD-2107
+  const selectOff = off || dis.screen;
   const END_PICK = "(these shots)";
   const endOpts = withValue((prof.end_shots || ["(no shot)"]).map((x) => ({ value: x, label: x })), f.end_shot);
   const endOn = new Set(s.end_shots_on || []);
@@ -502,7 +509,7 @@ function ModePage({ s, f, off, dis, rs, lim }) {
       <//>`;
   const startsSec = html`<${Sec} title="Starts on" reason=${rs.events}>
         <div class="row wrap">
-          <${Radio} name="m-starts" value="shot" label="its shot" checked=${f.starts_kind !== "event" && !seqOn && !battleOn && !challengeOn && !placeOn && !doneOn} disabled=${off} title=${T.itsShot} onChange=${(v) => setF("starts_kind", v, true)} />
+          <${Radio} name="m-starts" value="shot" label="its shot" checked=${!["event", "sequence", "battle", "challenge", "game_mode", "completed", "with_game", "select"].includes(f.starts_kind)} disabled=${off} title=${T.itsShot} onChange=${(v) => setF("starts_kind", v, true)} />
           <${Select} value=${f.start_shot} options=${shotOpts} ns="modes" k="f:start_shot" disabled=${off || !shots.length} width=${180} title=${T.startShot} />
         </div>
         <div class="row wrap" style="padding-left:26px">
@@ -513,6 +520,14 @@ function ModePage({ s, f, off, dis, rs, lim }) {
           <span class="row nw" style="gap:8px"><${Num} k="start_count" value=${f.start_count} disabled=${off} width=${64} />
           <span class="dim nw">${orSet ? "hits in one ball, all of them together" : "times in one ball"}</span></span>
         </div>
+        <div class="row wrap">
+          <${Radio} name="m-starts" value="select" label="the player picking it on Mode Select, which that shot opens" checked=${selectOn} disabled=${selectOff && !selectOn} title=${T.select} onChange=${(v) => setF("starts_kind", v, true)} />
+        </div>
+        ${selectOn ? html`<div class="row wrap" style="padding-left:26px">
+          <span class="dim nw" title=${T.selectTitle}>its heading</span>
+          <${Field} ns="modes" k="f:select_title" value=${f.select_title} disabled=${selectOff} title=${T.selectTitle} placeholder="CHOOSE A MODE" width=${260} maxLength=${32} />
+        </div>
+        <div class="small muted wrap" style="padding-left:26px">Give each mode on the list the same shot and count. When the player makes it, Mode Select lists them all and the player picks one with the flippers and Action or Start. With no pick in 10 seconds, the highlighted mode starts.</div>` : null}
         <div class="row wrap">
           <${Radio} name="m-starts" value="event" label="an event" checked=${f.starts_kind === "event"} disabled=${evOff} onChange=${(v) => setF("starts_kind", v, true)} />
           <${Select} value=${f.start_event} options=${withBlank(events, f.start_event)} ns="modes" k="f:start_event" disabled=${evOff} width=${230} title=${T.startEvent} />
@@ -717,7 +732,25 @@ function ModePage({ s, f, off, dis, rs, lim }) {
           <div style="padding-left:26px">
             <${Check} label="Its clock waits until it lets go" checked=${f["coil_wait_" + i]} disabled=${coilsOff || !f["coil_on_" + i]} title=${T.coilWait} ns="modes" k=${"f:coil_wait_" + i} />
           </div>
-        </div>`) : html`<div class="small muted">This game has no other mechanism a mode can hold.</div>`}
+        </div>`) : null}
+        ${(prof.mode_toys || []).slice(0, 1).map((t) => {
+          const moves = (t.actions || []).map((a) => ({ value: a, label: a }));
+          const toyShots = withValue([{ value: "", label: "(choose a shot)", disabled: true }, ...shots.map((x) => ({ value: x, label: x }))], f.toy_shot);
+          return html`<div key=${"toy:" + t.name}>
+          <div class="row wrap">
+            <${Check} label=${`Move the ${t.label}`} checked=${f.toy_on_start} disabled=${coilsOff} title=${T.toys} ns="modes" k="f:toy_on_start" />
+            <${Select} value=${f.toy_move_start} options=${withValue(moves, f.toy_move_start)} ns="modes" k="f:toy_move_start" disabled=${coilsOff || !f.toy_on_start} width=${90} title=${T.toys} />
+            <span class="dim nw">as it starts</span>
+          </div>
+          <div class="row wrap">
+            <${Check} label=${`Move the ${t.label}`} checked=${f.toy_on_shot} disabled=${coilsOff} title=${T.toys} ns="modes" k="f:toy_on_shot" />
+            <${Select} value=${f.toy_move_shot} options=${withValue(moves, f.toy_move_shot)} ns="modes" k="f:toy_move_shot" disabled=${coilsOff || !f.toy_on_shot} width=${90} title=${T.toys} />
+            <span class="dim nw">on every hit of</span>
+            <${Select} value=${f.toy_shot || ""} options=${toyShots} ns="modes" k="f:toy_shot" disabled=${coilsOff || !f.toy_on_shot} width=${170} title=${T.toys} />
+          </div>
+          ${!coilsOff ? html`<div class="small muted">The game puts it back when the mode ends.</div>` : null}
+        </div>`; })}
+        ${(prof.held_coils || []).length || (prof.mode_toys || []).length ? null : html`<div class="small muted">This game has no other mechanism a mode can hold.</div>`}
       <//>`}
       ${hide.shield ? null : html`<${Sec} title="Shield targets" reason=${rs.shield}>
         <${Check} label="Turn the shield targets toward the player while it runs" checked=${f.shield} disabled=${shieldOff} title=${T.shield} ns="modes" k="f:shield" />
@@ -803,9 +836,10 @@ function ShowPage({ s, f, off, dis, rs, labels, files, showClip }) {
       <div class="thumb modes-preview">${pv && pv.path ? html`<img src=${mediaUrl(pv.path)} alt="The mode's screen" />`
         : pv && pv.text ? html`<span class="small">${pv.text}</span>` : html`<span class="small muted">${f.screen ? "" : "No screen of its own"}</span>`}</div>
       <div class="row small modes-layout">
-        <${Button} size="xs" disabled=${scrOff || !f.screen} title=${LAYOUT_TIP}
+        <${Button} size="xs" disabled=${scrOff || !f.screen || (s.profile || {}).drawn_screens} title=${LAYOUT_TIP}
           onClick=${() => call("modes.lay_out_screen")}>Lay out on the screen…<//>
-        <span class="dim">${s.screen_laid_out ? "Where you put it in the Scenes editor" : "Placed automatically"}</span>
+        <span class="dim">${(s.profile || {}).drawn_screens ? DRAWN_PLACED
+          : s.screen_laid_out ? "Where you put it in the Scenes editor" : "Placed automatically"}</span>
       </div>
     <//>
     <div class="stack" style="gap:14px">
@@ -1086,7 +1120,7 @@ function Editor({ s, showClip }) {
   const handOff = handsOver(f, dis);                                           // PAD-436
   const offPages = new Set(handOff ? ["show", "lights", "sounds", "scoring"] : dis.show_order ? ["show"] : []);
   const props = { s, f, off, dis, rs, lim, labels, files, showClip };
-  const P = { mode: ModePage, show: ShowPage, lights: LightsPage, sounds: SoundsPage, scoring: ScoringPage }[page] || ModePage;
+  const P = { mode: ModePage, show: ShowPage, lights: LightsPage, sounds: SoundsPage, scoring: ScoringPage, notes: SternNotes }[page] || ModePage;
   const offTip = handOff ? "This mode is the game's own mini-wizard: nothing on this page is used."
     : "Nothing on this page works on this game yet: the page says why.";
   return html`<section class="card modes-editor">
@@ -1101,7 +1135,7 @@ function Editor({ s, showClip }) {
       ${PAGES.map(([k, l]) => html`<button type="button" role="tab" aria-selected=${page === k} class=${cx(page === k && "on", offPages.has(k) && "off")} onClick=${() => setPage(k)}
         ...${tip(fixPages.has(k) ? "What the line above says to fix is on this page." : offPages.has(k) ? offTip : "")}>${l}${fixPages.has(k) ? html`<span class="m" aria-label="to fix">•</span>` : null}</button>`)}
     </div>
-    <div class="bd modes-editor-bd">${handOff && page !== "mode"
+    <div class="bd modes-editor-bd">${handOff && page !== "mode" && page !== "notes"
       ? html`<div class="modes-show-off"><${Reason} text=${`This mode is the game's own ${f.game_wizard}: when it starts, the player gets the game's mode, with its own screens, lights, sounds and award, so nothing on this page is used. The Mode page sets it.`} /></div>`
       : html`<${P} ...${props} />`}</div>
   </section>`;
@@ -1120,7 +1154,14 @@ const BLOCKS_PAGES = [["blocks", "Blocks", "The mode's rules as snapped blocks, 
   ["timeline", "Timeline", "The mode's clock as a track: what happens at its start, at each moment and at its end.", TimelineView],
   ["graph", "Node graph", "Every rule wired to the variables and timers it shares with the others.", NodeGraphView],
   ["script", "Script", "The same mode as text, to type: it goes to blocks and back with nothing lost.", ScriptView],
-  ["c", "C it makes", "What Try it and Write build: the C the blocks make, to read.", null]];
+  ["c", "C it makes", "What Try it and Write build: the C the blocks make, to read.", null],
+  ["notes", "Notes", NOTES_TIP, SternNotes]];   // PAD-2221
+
+// PAD-2221: the open mode's own notes (notes.md in its folder), on every kind of mode's tab strip
+function SternNotes({ s }) {
+  const n = s.notes || {};
+  return html`<${NotesPage} id=${n.slug || ""} text=${n.text || ""} save=${(text, slug) => call("modes.notes_save", text, slug || "")} />`;
+}
 
 function BlocksPane({ s }) {
   const c = s.code || {};
@@ -1168,10 +1209,10 @@ function CodePane({ s }) {
     ${c.status && !ready ? html`<div class="modes-status warn">${c.status}</div>` : null}
     ${c.error ? html`<div class="modes-status warn">${c.error}</div>` : null}
     <div class="pages" role="tablist">
-      ${[["code", "Code"], ["assets", "Assets"]].map(([k, l]) => html`<button type="button" role="tab" aria-selected=${page === k} class=${page === k ? "on" : ""} onClick=${() => setPage(k)}>${l}</button>`)}
+      ${[["code", "Code", ""], ["assets", "Assets", ""], ["notes", "Notes", NOTES_TIP]].map(([k, l, t]) => html`<button type="button" role="tab" aria-selected=${page === k} class=${page === k ? "on" : ""} title=${t || undefined} onClick=${() => setPage(k)}>${l}</button>`)}
     </div>
     <div class="bd modes-editor-bd">
-      ${page === "code" ? html`
+      ${page === "notes" ? html`<${SternNotes} s=${s} />` : page === "code" ? html`
         <div class="kv">
           <span class="k">Source</span><span class="mono small ellip" title=${c.source}>${c.source}</span>
           <span class="k">Test trigger</span><span class="mono small">${c.trigger || "(none: its folder name is not a trigger name; use letters, digits and _)"}</span>
@@ -1195,8 +1236,10 @@ function CodePane({ s }) {
         </div>
         ${c.files && c.files.art ? html`<div class="thumb modes-preview"><img src=${mediaUrl(c.files.art)} alt="The mode's picture" /></div>` : null}
         ${c.screen ? html`<div class="row small modes-layout">
-          <${Button} size="xs" title=${LAYOUT_TIP} onClick=${() => call("modes.lay_out_screen", c.slug)}>Lay out on the screen…<//>
-          <span class="dim">${c.laid_out ? "Where you put it in the Scenes editor" : "Placed automatically"}</span></div>` : null}
+          <${Button} size="xs" title=${LAYOUT_TIP} disabled=${(s.profile || {}).drawn_screens}
+            onClick=${() => call("modes.lay_out_screen", c.slug)}>Lay out on the screen…<//>
+          <span class="dim">${(s.profile || {}).drawn_screens ? DRAWN_PLACED
+            : c.laid_out ? "Where you put it in the Scenes editor" : "Placed automatically"}</span></div>` : null}
         ${(c.calls || []).length ? html`<div class="stack" style="gap:2px"><span class="lbl">Calls</span>
           ${c.calls.map((x) => html`<div class="row small" key=${x.cue}><span class="mono">${x.cue}</span><span class="dim">${x.wav}</span><span class="muted">priority ${x.priority}</span><${PlayButton} path=${x.path} /></div>`)}</div>` : null}
         ${c.describe ? html`<div class="small muted wrap">${c.describe}</div>` : null}`}
@@ -1533,6 +1576,11 @@ export default function ModesTab() {
   if (s.jjp && s.jjp.on) return html`<${JjpModes} s=${s} />`;
   if (s.spk && s.spk.on) return html`<${SpookyModes} s=${s} />`;
   if (s.pb && s.pb.on) return html`<${PbModes} s=${s} />`;   // PAD-2032
+  if (s.bof && s.bof.on) return html`<${BofModes} s=${s} />`;   // PAD-2156
+  if (s.apm && s.apm.on) return html`<${ApModes} s=${s} />`;  // PAD-2155
+  if (s.dpm && s.dpm.on) return html`<${DpModes} s=${s} />`;
+  if (s.s1m && s.s1m.on) return html`<${S1Modes} s=${s} />`;   // PAD-2162
+  if (s.cgm && s.cgm.on) return html`<${CgModes} s=${s} />`;
   return html`<div class="page modes-page">
     <${Head} s=${s} />
     <${ReadingPanel} r=${s.reading} />

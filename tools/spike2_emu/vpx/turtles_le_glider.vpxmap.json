@@ -12,8 +12,7 @@
  "table": {
   "name": "Teenage Mutant Ninja Turtles LE with Glider",
   "by": "Msaint30, on Bigus / Cheese3075's mash-up",
-  "where": "Google Drive",
-  "url": "https://drive.google.com/drive/folders/17p9HrFV7oylfsAd0utpbHML8y8a1g2EO",
+  "_where": "PAD-2102: no link, his copy sits in someone's personal Google Drive, which is not PAD's to share",
   "patched_from": {
    "name": "Teenage Mutant Ninja Turtles (Stern-Data East mash-up) v2.86d",
    "by": "Bigus / Cheese3075",
@@ -185,9 +184,7 @@
   "_": "edges the Data East script never sent, added by the patcher in the named sub",
   "LeftSlingShot_Slingshot": 71,
   "RightSlingShot_Slingshot": 70,
-  "portalentre_hit": 88,
-  "Trigger001_hit": 84,
-  "sw40a_Hit": 83
+  "portalentre_hit": 88
  },
  "switch_fakes": {
   "_": "mechs the table has no object for: none on this title (no motor end stops in its switch table)"
@@ -1161,7 +1158,8 @@
    ],
    "switch": 67,
    "why": "SKILL SHOT, high in the shooter lane below the wire (Ramp019): the game keeps the turtle select open, turtles cycling, until the launched ball crosses it (PAD-897)"
-  }
+  },
+  "PadRightRampExit": {"clone": "sw40a", "surface": "GL_RampR001", "at": [680, 97], "switch": 83, "why": "RAMP RIGHT EXIT, on the right ramp's run across the top, past the top of its climb: only a ball that made the whole ramp crosses it. It was a pulse 400 ms after RIGHT RAMP ENTER, so a ball that fell back down still counted as a ramp (PAD-2094)"}
  },
  "retrofit_timers": {
   "_": "PadTestTimer feeds %TEMP%\\padvpx_keys.txt to the table's key handlers: scripted keys for a test run",
@@ -1207,11 +1205,17 @@
   ]
  },
  "van_door": {
-  "_": "PAD-2027: on the machine the game fires VAN DOOR before each attract set of three auto plunges, and each plunged ball goes into the van (rig, turtles_le 1.59). For open_ms after VAN DOOR, a ball going up past `trigger` goes into the van's upper section, as a shot ball does. Without it the attract balls ran round the playfield, the van never fed the glider and the attract van cycle never ended, so Start rarely took (the game takes Start only while all its balls are home) PAD-2066: the game fires VAN DOOR only once its attract balls reach the van (rig: none in 330 s with them kept out), so in attract (flippers dead) every ball going up the lane goes into the van; the door window applies in a game.",
+  "_": "PAD-2027: on the machine the game fires VAN DOOR before each attract set of three auto plunges, and each plunged ball goes into the van (rig, turtles_le 1.59). For open_ms after VAN DOOR, a ball going up past `trigger` goes into the van's upper section, as a shot ball does. Without it the attract balls ran round the playfield, the van never fed the glider and the attract van cycle never ended, so Start rarely took (the game takes Start only while all its balls are home) PAD-2066: the game fires VAN DOOR only once its attract balls reach the van (rig: none in 330 s with them kept out), so in attract (flippers dead) every ball going up the lane goes into the van; the door window applies in a game. PAD-2094: the game fires VAN DOOR only in attract, 0.7 s before each auto plunge; never in play, van multiball, ball search or Training (rig, turtles_le 1.59). So a door opened in a game takes one ball, within open_ms.",
   "trigger": "PadUpperShooter",
-  "open_ms": 14000
+  "open_ms": 3000
  },
  "repatch": [
+  {"absent": "' PAD: a Pizza Parlor shot lands on the lock without crossing VAN ENTER", "why": "a Pizza Parlor shot in Training sends out an extra ball and the van lets the shot ball back out, so two balls are in play", "since": "PAD-2079: a Pizza Parlor shot in Training no longer adds a ball"},
+  {
+   "absent": "' PAD: the glider keeps the van's attract ball for good; the Action button only turns the glider",
+   "why": "the glider lets an extra ball onto the playfield the first time the Action button turns it, then stops following the Action button",
+   "since": "PAD-2075: the glider keeps the van's attract ball, so the Action button steers it all game"
+  },
   {
    "absent": "' PAD: in attract every auto plunge goes into the van; in a game only while VAN DOOR is open",
    "why": "the van never catches a ball, so attract keeps shooting balls round the playfield and Start rarely takes",
@@ -1296,14 +1300,23 @@
    "absent": "Sub PadUpperShooter_Hit",
    "why": "the turtle select keeps cycling after the ball is launched",
    "since": "PAD-897: the shooter lane's upper switch ends the turtle select"
+  },
+  {
+   "absent": "' PAD: the lock's lower section: a ball rolls over LOWER LOCK 2 onto LOWER LOCK 1, as on the machine",
+   "why": "a ball let into the lock's lower section can leave without ever closing LOWER LOCK 1",
+   "since": "PAD-2094: LOWER LOCK 2, then LOWER LOCK 1, in the machine's order"
+  },
+  {
+   "absent": "Sub PadRightRampExit_Hit",
+   "why": "a right ramp shot that falls back down still counts as a ramp",
+   "since": "PAD-2094: RAMP RIGHT EXIT only for a ball that made the whole ramp"
   }
  ],
  "preferred": false,
  "patcher_takes_map": true,
  "builds_on": {
   "_": "padvpx.patch: Patch again re-patches this table, kept in the tables folder under the output name; the title is not patched without it",
-  "what": "Msaint30's TMNT with Glider",
-  "url": "https://drive.google.com/drive/folders/17p9HrFV7oylfsAd0utpbHML8y8a1g2EO"
+  "what": "Msaint30's TMNT with Glider"
  },
  "raw_coil_rewrite": {
   "_": "GLIDER DIVERTER SERVO 9/0 is a position, not on/off: its drive level reads as lamp 990 (PAD-2023)",
@@ -1337,7 +1350,7 @@
   "left_at_most": 158,
   "right_at_least": 222,
   "feed": {
-   "_": "where the van's ball comes out for the glider: Msaint30's portal exit (his KickerX_Timer), which drops it onto the glider's ramp. PAD-2066: the van's attract ball no longer comes out here; it waits out of sight on GLIDER LOCK OPTO and comes out here when the game turns the glider to a side",
+   "_": "where the van's ball comes out for the glider: Msaint30's portal exit (his KickerX_Timer), which drops it onto the glider's ramp. PAD-2066: the van's attract ball no longer comes out here; it waits out of sight on GLIDER LOCK OPTO. PAD-2075: it stays there for good; letting it out when the glider turned gave an extra ball and stopped the Action button steering (rig, turtles_le 1.59)",
    "kicker": "Kicker2",
    "kick": [
     190,

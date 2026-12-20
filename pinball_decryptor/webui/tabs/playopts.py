@@ -12,6 +12,8 @@ The options' state and actions stay the Modes service's (``modes.set_handicap``,
 the project and its page draws them from the ``modes`` namespace."""
 
 import os
+import re
+import threading
 
 from .base import TabService, rpc
 
@@ -27,6 +29,12 @@ INTRO = "Options for how the game itself plays and what it reports. Tick what yo
 #: icon. Co-op & Teams holds Nathan Hestley's grid and ALTERNATIVE MODES; the two co-op pages show only with the
 #: preview switch that shows co-op play (the Modes tab's)
 SUBS = (("handicap", "Handicap", "handicap"), ("coop", "Co-op & Teams", "coop"), ("online", "Online co-op", "online"),
+        # PAD-2078 (DoomWalrus666): two players, one flipper each, fight as kaiju - a game with a battle preset only
+        ("battle", "Split Flipper Battle", "star"),
+        # PAD-2091 (PokeyCat): Insider Connected kept on the machine, no Stern servers (core/offline_insider.py)
+        ("insider", "Offline Insider", "globe"),
+        # PAD-2177 (PokeyCat): which Pokemon Discover meets in each place, and how often (plugins/stern/pokemon_dex.py)
+        ("encounters", "Encounters", "list"),
         ("flipper", "Flipper Techniques", "play"),   # Simon (2026-12-12): under PRACTICE on the start menu
         )   # Simon (2026-12-14): the Practice menu and Start menu pages are the Attract menu tab now (attractmenu.py)
 #: ... and the banner, which says Insider Connected keeps working, says what the co-op pages cost (a game played as one
@@ -46,7 +54,8 @@ class PlayOptionsTab(TabService):
         super().__init__(window)
         from ...plugins.stern import mode_project as MP
         self.set(intro=INTRO, keeps_ic=MP.KEEPS_IC_NOTE, keeps_ic_head=MP.KEEPS_IC_HEAD, project="", sub="", subs=[],
-                 online={}, startmenu={},
+                 online={}, battle={"offered": False}, insider={},
+                 encounters={"offered": False}, startmenu={},
                  none_why="Open or extract a Stern Spike 2 card project first (Extract tab): the options are the "
                           "project's.")
 
@@ -71,7 +80,8 @@ class PlayOptionsTab(TabService):
             sub = ""
         if sub and sub not in [x["key"] for x in subs]:
             sub = ""
-        self.set(project=project, subs=subs, sub=sub, online=self._online(project), flipper=self._flipper(project),
+        self.set(project=project, subs=subs, sub=sub, online=self._online(project), battle=self._battle(project),
+                 insider=self._insider(project), encounters=self._encounters(project), flipper=self._flipper(project),
                  practice=self._practice(project), startmenu=self._start_menu(project),
                  coop_ic=COOP_IC_NOTE if any(x["key"] != "handicap" for x in subs) else "")
 
@@ -93,6 +103,19 @@ class PlayOptionsTab(TabService):
                 if not st("hand_shown") and not st("diff_shown"):     # PAD-2061: the game difficulty is here too
                     continue
                 on = bool(st("hand_on")) or bool(st("diff_on"))
+            elif key == "battle":
+                b = self._battle_game(project)
+                if not b[0]:
+                    continue
+                from ...plugins.stern import split_battle as SB
+                on = SB.is_on(project)
+            elif key == "insider":
+                on = bool(self._insider(project).get("on"))
+            elif key == "encounters":
+                if not self._enc_card(project):
+                    continue
+                from ...plugins.stern import pokemon_dex as PD
+                on = PD.load(project) is not None
             elif key == "flipper":
                 if not st("hand_shown") and not st("diff_shown"):     # a Stern card's project, as Handicap
                     continue
@@ -131,6 +154,419 @@ class PlayOptionsTab(TabService):
                     "help": OC.MENU_HELP}
         except Exception:                                   # noqa: BLE001 - shown as not set up
             return {}
+
+    # ---- PAD-2091: the Offline Insider page
+    def _insider(self, project):
+        """The Offline Insider page: whether it is ticked, and the Home Team as the card will carry it."""
+        if not project:
+            return {}
+        try:
+            from ...core import offline_insider as OI
+            c = OI.load(project)
+            return {"on": c["on"], "team": c["team"], "tick": OI.TICK, "help": OI.TICK_HELP,
+                    "team_help": OI.TEAM_HELP, "max": OI.MAX_TEAM, "max_name": OI.MAX_NAME}
+        except Exception:                                   # noqa: BLE001 - shown as off
+            return {}
+
+    def _insider_done(self, project, words=""):
+        if words:
+            try:
+                self.window.service("modes")._say("offline insider: " + words)
+            except Exception:                               # noqa: BLE001 - no log line then
+                pass
+        self.set(insider=self._insider(project), subs=self._subs(project))
+        return True
+
+    @rpc
+    def insider_set_on(self, on):
+        """Tick or untick Offline Insider for the project (the Home Team stays either way)."""
+        from ...core import offline_insider as OI
+        project = self._project()
+        if not project:
+            return False
+        OI.set_on(project, bool(on))
+        return self._insider_done(project, "on" if on else "off")
+
+    @rpc
+    def insider_set_team(self, team):
+        """Set the Home Team: a list of ``{"name", "initials"}`` (a player already on it keeps their uuid)."""
+        from ...core import offline_insider as OI
+        project = self._project()
+        if not project or not isinstance(team, list):
+            return False
+        OI.set_team(project, team)
+        return self._insider_done(project)
+
+    # ---- PAD-2078: the Split Flipper Battle page
+    def _battle_game(self, project):
+        """(the card's game folder, its port's text) when the game has a battle preset, else ("", "")."""
+        if not project:
+            return "", ""
+        try:
+            from ...plugins.stern import coop_play as CP
+            from ...plugins.stern import mode_project as MP
+            from ...plugins.stern import split_battle as SB
+            prof = CP.project_title(project)
+            game = getattr(prof, "game_dir", "") or ""
+            if not prof or not SB.offered(game):
+                return "", ""
+            path = MP.port_path(prof)
+            text = ""
+            if path and os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            return game, text
+        except Exception:                                   # noqa: BLE001 - not offered then
+            return "", ""
+
+    def _battle(self, project):
+        game, port = self._battle_game(project)
+        if not game:
+            return {"offered": False}
+        from ...plugins.stern import split_battle as SB
+        try:
+            return SB.page_state(project, game, port)
+        except Exception as e:                              # noqa: BLE001 - shown on the page
+            return {"offered": True, "error": str(e)}
+
+    def _battle_cfg(self):
+        from ...plugins.stern import split_battle as SB
+        project = self._project()
+        game, port = self._battle_game(project)
+        return project, (SB.load(project, game, port) if game else None)
+
+    def _project(self):
+        modes = self._modes()
+        return modes.project() if modes is not None else ""
+
+    def _battle_done(self, project, words=""):
+        if words:
+            try:
+                self.window.service("modes")._say("split flipper battle: " + words)
+            except Exception:                               # noqa: BLE001 - no log line then
+                pass
+        self.set(battle=self._battle(project), subs=self._subs(project))
+        return True
+
+    @rpc
+    def battle_set_on(self, on):
+        """Put the battle on the card's Challenge menu, or take it off (its settings stay)."""
+        from ...plugins.stern import split_battle as SB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        if not cfg["on"] and on:                            # the first tick keeps the defaults as they are now
+            SB.save(project, dict(cfg, on=True))
+        else:
+            SB.set_on(project, bool(on))
+        return self._battle_done(project, "on" if on else "off")
+
+    @rpc
+    def battle_set(self, path, value):
+        """Set one of the battle's settings (a dotted path: ``rounds.1.seconds``); None at a list's place removes it."""
+        from ...plugins.stern import split_battle as SB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        try:
+            SB.save(project, SB.set_path(cfg, path, value))
+        except SB.BattleError as e:
+            return self._battle_done(project, str(e)) and False
+        return self._battle_done(project)
+
+    @rpc
+    def battle_shot(self, name, side):
+        """Give a shot to player 1 (0), player 2 (1) or no one (-1)."""
+        from ...plugins.stern import split_battle as SB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        SB.save(project, SB.move_shot(cfg, str(name), int(side)))
+        return self._battle_done(project)
+
+    @rpc
+    def battle_preview(self, side, index, rival=0, place=0, screen="fight"):
+        """Round 10: the fight screen with this fighter against a rival, their sizes as the battle shows them, or
+        (*screen* "select", round 11: "I need to preview the portrait") the fighter select screen with this fighter
+        chosen, its portrait as framed - ``{"png": data URL}``, or ``{"error": why}``."""
+        import base64
+        from ...plugins.stern import battle_build as BB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return {"error": "The battle is not offered for this card's game."}
+        try:
+            side, index = int(side), int(index)
+            cfg["fighters"][side][index]
+            if screen == "select":
+                png = BB.select_preview(project, cfg, side, index)
+            else:
+                png = BB.preview(project, cfg, side, index, int(rival or 0), int(place or 0))
+        except (IndexError, ValueError, TypeError):
+            return {"error": "That fighter is gone."}
+        except Exception as e:                              # noqa: BLE001 - a picture that does not draw
+            return {"error": "The preview could not be drawn: %s" % e}
+        return {"png": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+
+    @rpc
+    def battle_font_preview(self):
+        """Round 16 ("a preview of the fonts"): a sample line in each part's font, with the chosen outline -
+        ``{"png": data URL}``, or ``{"error": why}``."""
+        import base64
+        from ...plugins.stern import battle_build as BB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return {"error": "The battle is not offered for this card's game."}
+        try:
+            png = BB.font_preview(project, cfg)
+        except Exception as e:                              # noqa: BLE001 - a font that does not draw
+            return {"error": "The preview could not be drawn: %s" % e}
+        return {"png": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+
+    @rpc
+    def battle_reset(self):
+        """Back to the game's preset and the default rounds (whether it is on stays)."""
+        from ...plugins.stern import split_battle as SB
+        from ...core import staged_changes
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        data = staged_changes.load(project)
+        data[SB.STAGED_KEY] = {"on": cfg["on"]}
+        staged_changes.save(project, data)
+        return self._battle_done(project, "back to the preset")
+
+    @rpc
+    def battle_export(self):
+        """Save the battle settings, with the pictures, videos and music they use, to one file the owner names."""
+        from ...plugins.stern import split_battle as SB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        stem = re.sub(r"[^A-Za-z0-9 _-]+", "", cfg["title"].title()).strip() or "Battle"
+        dst = self.window.ask_save("battle_settings_file", "Save the battle settings to a file",
+                                   initialfile=stem + SB.FILE_EXT,
+                                   filetypes=[("Battle settings", "*" + SB.FILE_EXT)], defaultextension=SB.FILE_EXT)
+        if not dst:
+            return False
+        try:
+            n, gone = SB.export_file(project, cfg, dst)
+        except OSError as e:
+            return self._battle_done(project, "could not save: %s" % e) and False
+        words = "saved to %s with %d file%s" % (os.path.basename(dst), n, "" if n == 1 else "s")
+        if gone:
+            words += " (%d file%s missing from the project: %s)" % (len(gone), "" if len(gone) == 1 else "s",
+                                                                    ", ".join(gone))
+        return self._battle_done(project, words)
+
+    @rpc
+    def battle_import(self):
+        """Load battle settings saved from this or another project (they replace these; on or off stays)."""
+        from ...plugins.stern import split_battle as SB
+        project = self._project()
+        game, port = self._battle_game(project)
+        if not game:
+            return False
+        src = self.window.ask_open("battle_settings_file", "Load battle settings from a file",
+                                   [("Battle settings", "*" + SB.FILE_EXT)])
+        if not src:
+            return False
+        try:
+            got = SB.import_file(project, game, port, src)
+        except (SB.BattleError, OSError) as e:
+            return self._battle_done(project, str(e)) and False
+        words = "loaded %s with %d file%s" % (os.path.basename(src), got["files"], "" if got["files"] == 1 else "s")
+        if got["shots_dropped"]:
+            words += "; shots this game doesn't have were left out: " + ", ".join(got["shots_dropped"])
+        if got["gone"]:
+            words += "; files not in it were left unset: " + ", ".join(got["gone"])
+        return self._battle_done(project, words)
+
+    @rpc
+    def battle_file(self, path, kind, clear=False):
+        """Pick the owner's picture (kind "picture"), animation (kind "sprite": a picture, an animated picture or a
+        video clip), intro video (kind "video"), music (kind "music"), a fighter's sound (kind "sound", round 16) or font
+        (kind "font", PAD-2078 round 15: ``fonts.title``) for the setting at *path* (``fighters.0.2.picture``,
+        ``fighters.1.0.sprite.hit``, ``locations.1.picture``, ``music.intro``); *clear* takes it off."""
+        from ...plugins.stern import split_battle as SB
+        project, cfg = self._battle_cfg()
+        if cfg is None:
+            return False
+        if clear:
+            SB.save(project, SB.set_path(cfg, path, ""))
+            return self._battle_done(project)
+        exts, what, label = {"picture": (SB.PICTURE_EXTS, "picture", "Pictures"),
+                             "sprite": (SB.SPRITE_EXTS, "animation", "Pictures, animations and video"),
+                             "video": (SB.VIDEO_EXTS, "video", "Videos"),
+                             "font": (SB.FONT_EXTS, "font", "Fonts"),
+                             "sound": (SB.MUSIC_EXTS, "sound", "Sounds")}.get(
+            kind, (SB.MUSIC_EXTS, "music", "Sounds"))
+        src = self.window.ask_open("battle_file", "Choose the %s" % what, [(label, " ".join("*" + e for e in exts))])
+        if not src:
+            return False
+        try:
+            kept = SB.store_file(project, src, path.replace(".", "_"))
+            SB.save(project, SB.set_path(cfg, path, kept))
+        except (SB.BattleError, OSError) as e:
+            return self._battle_done(project, str(e)) and False
+        return self._battle_done(project, "%s now uses %s" % (path, os.path.basename(src)))
+
+    # ---- PAD-2177: the Encounters page (Pokemon on Spike 3)
+    def _enc_card(self, project):
+        """The project's card image when its game is Pokemon (LE or Pro), else ""."""
+        if not project:
+            return ""
+        try:
+            from ...plugins.stern import mode_project as MP
+            from ...plugins.stern import pokemon_dex as PD
+            c = MP.project_card(project)
+            if c is None or getattr(c, "game_dir", "") not in PD.TITLES:
+                return ""
+            return getattr(c, "image", "") or ""
+        except Exception:                                   # noqa: BLE001 - not offered then
+            return ""
+
+    def _encounters(self, project):
+        """The page's state. The game's species list is read off the card once, on a worker thread."""
+        card = self._enc_card(project)
+        if not card:
+            return {"offered": False}
+        from ...plugins.stern import pokemon_dex as PD
+        if not os.path.isfile(card):
+            return {"offered": True, "error": "The card this project was extracted from is not on this PC, so the "
+                                              "app cannot read the game's Pokemon. Point the project at its card "
+                                              "on the Extract tab."}
+        try:
+            st = os.stat(card)
+            key = (os.path.abspath(card), st.st_mtime_ns, st.st_size)
+        except OSError as e:
+            return {"offered": True, "error": str(e)}
+        if key in PD._CARD_DEX:
+            try:
+                return PD.page_state(project, PD.card_dex(card, project))
+            except Exception as e:                          # noqa: BLE001 - said on the page
+                return {"offered": True, "error": str(e)}
+        if getattr(self, "_enc_reading", None) != key:
+            self._enc_reading = key
+
+            def work():
+                err = ""
+                try:
+                    PD.card_dex(card)
+                except Exception as e:                      # noqa: BLE001 - said on the page
+                    err = "The game's Pokemon could not be read from the card: %s" % e
+                self.ctx.loop.post(lambda: self._enc_read_done(project, err))
+            threading.Thread(target=work, daemon=True, name="pokemon-dex").start()
+        return {"offered": True, "reading": True}
+
+    def _enc_read_done(self, project, err):
+        self._enc_reading = None
+        self.set(encounters={"offered": True, "error": err} if err else self._encounters(project))
+
+    def _enc(self):
+        """(project, Dex) when the page is ready, else (project, None)."""
+        from ...plugins.stern import pokemon_dex as PD
+        project = self._project()
+        card = self._enc_card(project)
+        try:
+            return project, (PD.card_dex(card, project) if card else None)
+        except Exception:                                   # noqa: BLE001 - the page says why
+            return project, None
+
+    def _enc_done(self, project, words=""):
+        if words:
+            try:
+                self.window.service("modes")._say("encounters: " + words)
+            except Exception:                               # noqa: BLE001 - no log line then
+                pass
+        self.set(encounters=self._encounters(project), subs=self._subs(project))
+        return True
+
+    @rpc
+    def enc_set_weight(self, biome, dex, weight):
+        """Change how often one species turns up in one place (0: never)."""
+        from ...plugins.stern import pokemon_dex as PD
+        project, d = self._enc()
+        if d is None:
+            return False
+        try:
+            PD.set_weight(project, d, biome, dex, weight)
+        except (PD.DexError, ValueError) as e:
+            return self._enc_done(project, str(e)) and False
+        return self._enc_done(project)
+
+    @rpc
+    def enc_import(self):
+        """Load the four places' species and weights from a CSV or TSV file (they replace the ones here)."""
+        from ...plugins.stern import pokemon_dex as PD
+        project, d = self._enc()
+        if d is None:
+            return False
+        src = self.window.ask_open("pokemon_pools_file", "Load encounters from a file",
+                                   [("CSV or TSV", "*.csv *.tsv *.txt")])
+        if not src:
+            return False
+        try:
+            pools = PD.import_file(project, d, src)
+        except (PD.DexError, OSError, UnicodeDecodeError) as e:
+            return self._enc_done(project, "%s: %s" % (os.path.basename(src), e)) and False
+        return self._enc_done(project, "loaded %s (%s)" % (
+            os.path.basename(src), ", ".join("%s %d" % (PD.BIOMES[b], len(pools[b])) for b in PD.ORDER)))
+
+    @rpc
+    def enc_export(self, what="pools"):
+        """Save the encounters ("pools") or the game's whole species list ("species") to a file the owner names."""
+        from ...plugins.stern import pokemon_dex as PD
+        project, d = self._enc()
+        if d is None:
+            return False
+        species = what == "species"
+        dst = self.window.ask_save("pokemon_pools_file",
+                                   "Save the species list" if species else "Save the encounters",
+                                   initialfile="pokemon_species.csv" if species else "pokemon_encounters.csv",
+                                   filetypes=[("CSV", "*.csv"), ("TSV", "*.tsv")], defaultextension=".csv")
+        if not dst:
+            return False
+        try:
+            PD.export_species(d, dst) if species else PD.export_pools(project, d, dst)
+        except OSError as e:
+            return self._enc_done(project, "could not save: %s" % e) and False
+        return self._enc_done(project, "saved to %s" % os.path.basename(dst))
+
+    @rpc
+    def enc_add(self, biome, who, weight=10):
+        """Put one more Pokemon (number or name) in one place."""
+        from ...plugins.stern import pokemon_dex as PD
+        project, d = self._enc()
+        if d is None:
+            return False
+        try:
+            PD.add_row(project, d, biome, who, weight)
+        except (PD.DexError, ValueError) as e:
+            return self._enc_done(project, str(e)) and False
+        return self._enc_done(project)
+
+    @rpc
+    def enc_remove(self, biome, dex):
+        """Take one Pokemon out of one place."""
+        from ...plugins.stern import pokemon_dex as PD
+        project, d = self._enc()
+        if d is None:
+            return False
+        try:
+            PD.remove_row(project, d, biome, dex)
+        except (PD.DexError, ValueError) as e:
+            return self._enc_done(project, str(e)) and False
+        return self._enc_done(project)
+
+    @rpc
+    def enc_reset(self):
+        """Put the game's own encounters back."""
+        from ...plugins.stern import pokemon_dex as PD
+        project = self._project()
+        if not self._enc_card(project):
+            return False
+        PD.save(project, None)
+        return self._enc_done(project, "back to the game's own")
 
     # ---- Simon (2026-12-14): the Start menu page
     def _spike2(self, project):
@@ -319,10 +755,6 @@ class PlayOptionsTab(TabService):
             with open(key, "w", encoding="utf-8") as f:
                 f.write(name)
         return path
-
-    def _project(self):
-        modes = self._modes()
-        return modes.project() if modes is not None else ""
 
     @rpc
     def set_flipper(self, on):

@@ -840,3 +840,205 @@ def make_spike1_card(out_path, game_dir="GAME_LE", game_elf=None,
         f.seek((16384 + 8) * 512)       # first logical partition
         f.write(fs)
     return out_path, expected, image_bin
+
+
+# ---------------------------------------------------------------------------
+# Pedretti Funhouse 2.0 kit .code (PAD-2105)
+# ---------------------------------------------------------------------------
+
+FH2_SOUND = "/voice/0047385396-0518_vo_gangway/vo_gangway.ogg"
+FH2_MUSIC = "/music/0000000001-0001_mus_main/mus_main.ogg"
+
+
+def make_pspack(name="Funhouse_20", key=0x40, sounds=None):
+    """A PinSound ``.pspack``: header, index, data, the whole file XOR'd
+    with *key*.  Each sound gets a ``__PREVIEW.ogg`` twin (XOR'd with the
+    key a second time, as the kit's are) and the pack carries an opaque
+    ``config.pinsound`` entry, as the real ones do."""
+    sounds = sounds or {FH2_SOUND: b"OggS-gangway-2.0",
+                        FH2_MUSIC: b"OggS-main-music"}
+    entries = [(3, 0, "config.pinsound", b"\x8a\x01secretbox-blob")]
+    for i, (path, blob) in enumerate(sounds.items()):
+        entries.append((1, 100 + i, path, blob))
+        entries.append((2, 100 + i, path[:-4] + "__PREVIEW.ogg",
+                        bytes(b ^ key for b in blob)))
+    data, index, off = b"", "", 0
+    for typ, addr, path, blob in entries:
+        index += (f"type\t{typ}|offset\t{off}|size\t{len(blob)}|addr\t{addr}"
+                  f"|filepath\t{path}|\n")
+        data += blob
+        off += len(blob)
+    head_len = len(f"PINSOUNDPSPACK\n2\n{name}\n1606000000\n{0:012d}\n"
+                   f"0.0\n0.0.0\n\nEOH\n")
+    body = index.encode() + b"\nEOM\n" + data
+    head = (f"PINSOUNDPSPACK\n2\n{name}\n1606000000\n"
+            f"{head_len + len(body):012d}\n0.0\n0.0.0\n\nEOH\n").encode()
+    return bytes(b ^ key for b in head + body)
+
+
+#: Funhouse 2.0 asset files in the synthetic update (PAD-2163): name ->
+#: (bytes, checked by the game program).  The font sheet's check is shared
+#: with a second sheet, as score_big/flare are in the real 1.0 program.
+FH2_ASSETS = {
+    "update/pinball/assets/fh2/videos/attract.mp4":
+        (b"\x00\x00\x00\x18ftypmp42-attract", True),
+    "update/pinball/assets/fh2/videos/amode/speedrun.mp4":
+        (b"\x00\x00\x00\x18ftypmp42-speedrun", False),
+    "update/pinball/assets/fh2/pictures/rudy.png":
+        (b"\x89PNG-rudy", True),
+    "update/pinball/assets/fh2/generated_fonts/score/score.png":
+        (b"\x89PNG-score", True),
+}
+
+
+def make_fh2_program(assets=None, extra_hashes=()):
+    """A stand-in for the kit's ``pinterface``: an ELF-ish blob holding each
+    checked asset's path and SHA-256 as plain strings, as the real one
+    does, padded between them."""
+    import hashlib
+    assets = FH2_ASSETS if assets is None else assets
+    out = b"\x7fELF-arm-game\0ASSET CHECK\0FAILED\0"
+    for name, (blob, hashed) in assets.items():
+        if hashed:
+            out += (name.split("pinball/", 1)[1].encode() + b"\0\0\0"
+                    + hashlib.sha256(blob).hexdigest().encode() + b"\0")
+    for h in extra_hashes:
+        out += h.encode() + b"\0"
+    return out + b"\0" * 16
+
+
+def make_fh2_code(out_path, packs=None, with_packs=True, assets=None,
+                  program=None, mtime=0):
+    """A Funhouse 2.0 kit update: gzip tar of ``update/`` holding the game
+    program, its asset files (*assets*, default :data:`FH2_ASSETS`) and
+    (unless *with_packs* is False, like the kit's 1.1 patch) the sound
+    packs ``{name: (key, sounds)}``.  *program* is the ``pinterface``
+    bytes (default: one checking *assets*), *mtime* every member's time."""
+    from pathlib import Path
+    out_path = Path(out_path)
+    packs = packs or {"Funhouse_20": (0x40, None)}
+    assets = FH2_ASSETS if assets is None else assets
+    if program is None:
+        program = make_fh2_program(assets)
+    files = [("update/pinball/pinterface", program, 0o755)]
+    files += [(n, b, 0o644) for n, (b, _) in assets.items()]
+    if with_packs:
+        files[:0] = [(f"update/{n}.pspack", make_pspack(n, k, s), 0o644)
+                     for n, (k, s) in packs.items()]
+    with tarfile.open(out_path, "w:gz", format=tarfile.GNU_FORMAT) as tar:
+        dirs = set()
+        for name, blob, mode in files:
+            parts = name.split("/")[:-1]
+            for i in range(1, len(parts) + 1):
+                d = "/".join(parts[:i])
+                if d not in dirs:
+                    dirs.add(d)
+                    ti = tarfile.TarInfo(d)
+                    ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+                    ti.uname = ti.gname = "janos"
+                    ti.mtime = mtime
+                    tar.addfile(ti)
+            ti = tarfile.TarInfo(name)
+            ti.size, ti.mode = len(blob), mode
+            ti.uname = ti.gname = "janos"
+            ti.mtime = mtime
+            tar.addfile(ti, io.BytesIO(blob))
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Pedretti Tales of the Arabian Nights Remake update zip (PAD-2106)
+# ---------------------------------------------------------------------------
+
+#: (name, w, h, extra0, pixels) of the synthetic TOTAN pictures: a 16-bit
+#: picture (0x0020 = see-through) and a 32-bit one (bytes B, G, R, A)
+TOTAN_PICTURES = (
+    ("genie", 4, 2, 0,
+     [0xF800, 0x07C0, 0x001F, 0x0020, 0xFFDF, 0x0000, 0x0020, 0x8410]),
+    ("spark", 2, 1, 0x80000, bytes([0, 0, 255, 255, 255, 0, 0, 128])),
+)
+TOTAN_SOUNDS = (("TUNE_GENIE", 4800), ("SD_LAMP", 2400))
+
+
+def make_cc_usb_so(sounds):
+    """An encrypted CGC sound bank (usb.so) holding *sounds* ([(name, pcm)])
+    laid out the way CGC's is: records in order, zero fill after each,
+    hdr[8]^hdr[0xc] = size."""
+    from pinball_decryptor.plugins.cgc import cc_usb_audio as U
+    dec = bytearray(16 + len(sounds) * 0x58)
+    struct.pack_into("<4I", dec, 0, len(sounds), 0x180A070A, 0, 0x6C84)
+    for i, (name, pcm) in enumerate(sounds):
+        o = 16 + i * 0x58
+        dec[o + 4:o + 4 + len(name)] = name.encode()
+        struct.pack_into("<4I", dec, o + 0x44, len(dec),
+                         U.frames_for(len(pcm) // 2), len(pcm), len(pcm) // 2)
+        dec += pcm + b"\x00" * 800
+    struct.pack_into("<I", dec, 8, len(dec) ^ 0x6C84)
+    return U._dcs_encrypt(bytes(dec))
+
+
+def _totan_pp(entries):
+    """A minimal aarch64 ELF holding the picture index as ``game_art``."""
+    table = b"".join(
+        name.encode().ljust(32, b"\x00")
+        + struct.pack("<5I", w, h, 0, doff, extra0) + b"\x00" * 8
+        for name, w, h, doff, extra0 in entries)
+    strtab = b"\x00game_art\x00"
+    sym = (b"\x00" * 24
+           + struct.pack("<IBBHQQ", 1, 0x11, 0, 1, 0x10000, len(table)))
+    data_off = 64
+    sym_off = data_off + len(table)
+    str_off = sym_off + len(sym)
+    sh_off = (str_off + len(strtab) + 7) & ~7
+    shdrs = b"\x00" * 64 + b"".join(
+        struct.pack("<IIQQQQIIQQ", 0, t, flags, addr, off, size, link, 0, 8,
+                    ent)
+        for t, flags, addr, off, size, link, ent in (
+            (1, 3, 0x10000, data_off, len(table), 0, 0),
+            (2, 0, 0, sym_off, len(sym), 3, 24),
+            (3, 0, 0, str_off, len(strtab), 0, 0)))
+    ehdr = (b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+            + struct.pack("<HHIQQQIHHHHHH", 2, 0xB7, 1, 0, 0, sh_off, 0, 64,
+                          0, 0, 64, 4, 0))
+    body = ehdr + table + sym + strtab
+    return body.ljust(sh_off, b"\x00") + shdrs
+
+
+def _totan_dtt(words):
+    """A ``NADP`` picture archive whose ``newimg.bin`` holds *words*."""
+    from pinball_decryptor.plugins.cgc import cc_art
+    member = words
+    body = (b"wmsimg.bin".ljust(16, b"\x00") + struct.pack("<I", 4)
+            + b"\x00" * 12 + b"\x00" * 4
+            + b"newimg.bin".ljust(16, b"\x00") + struct.pack("<I", len(member))
+            + b"\x00" * 12 + member)
+    payload = cc_art.cgc_reobfuscate(body)
+    crc = cc_art._pin_crc(b"NADP", 0xFFFFFFFF)
+    crc = cc_art._pin_crc(payload, crc)
+    return struct.pack("<I", crc) + b"NADP" + b"\x00" * 8 + payload
+
+
+def make_totan_zip(out_path, root=""):
+    """A TOTAN Remake update zip shaped like Pedretti's: ``update/pp``,
+    ``version.json``, ``andata/{dtt,i2c,usb}.so`` and an updater script,
+    all under *root* (``""`` or ``"<dir>/"``)."""
+    import zipfile
+    words, entries = b"", []
+    for name, w, h, extra0, px in TOTAN_PICTURES:
+        entries.append((name, w, h, len(words) // 2, extra0))
+        words += px if isinstance(px, bytes) else struct.pack(
+            f"<{len(px)}H", *px)
+    sounds = [(n, bytes((i * (k + 3)) & 0xFF for i in range(2 * k)))
+              for n, k in TOTAN_SOUNDS]
+    files = {
+        "update/pp": _totan_pp(entries),
+        "update/version.json": b'{"version":"0.9.92"}',
+        "update/andata/dtt.so": _totan_dtt(words),
+        "update/andata/i2c.so": b"\xff" * 0x4000,
+        "update/andata/usb.so": make_cc_usb_so(sounds),
+        "update/game-updater-v2/game-update.sh": b"#!/bin/sh\n",
+    }
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, blob in files.items():
+            z.writestr(root + name, blob)
+    return out_path

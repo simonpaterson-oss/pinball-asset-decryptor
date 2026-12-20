@@ -9,6 +9,7 @@
 * modes_views.js reads off the program what the Playfield draws: lit shots and lights in their colors, the rules
   that name a shot or a light, a rule's When in words.
 """
+from tests import stern_cards
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from pinball_decryptor.plugins.stern import playfield_art as PA
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _TABS = os.path.join(ROOT, "pinball_decryptor", "webui", "static", "js", "tabs")
-GODZILLA_PRO = r"D:\Pinball\images\Stern\spike2\godzilla_pro-1_15_0_spike2.Release.8G.sdcard.raw"
+GODZILLA_PRO = stern_cards.card(r"D:\Pinball\images\Stern\spike2\godzilla_pro-1_15_0_spike2.Release.8G.sdcard.raw")
 
 
 # ------------------------------------------------------------ which picture
@@ -171,7 +172,7 @@ console.log(JSON.stringify({ afterEdits, afterUndo, afterRedo: ui.saved.at(-1)[2
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
 def test_every_view_edits_one_program_with_one_history(tmp_path):
-    stubs = _stage(tmp_path, ("modes_blocks.js", "modes_shownum.js", "modes_playfield.js", "modes_views.js"))
+    stubs = _stage(tmp_path, ("modes_blocks.js", "modes_shownum.js", "modes_playfield.js", "modes_views.js", "modes_palette_help.js"))   # PAD-2195: the blocks' tooltips
     names = set().union(*stubs.values()) - {"useState", "useRef", "useEffect", "call", "html"}
     (tmp_path / "core" / "ui.js").write_text(_UI + "".join("export const %s = () => null;\n" % n for n in sorted(names)),
                                               encoding="utf-8")

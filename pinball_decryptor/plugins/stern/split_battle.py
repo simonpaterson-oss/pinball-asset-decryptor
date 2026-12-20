@@ -1,0 +1,1176 @@
+"""Split Flipper Battle on a Spike 2 card (PAD-2078; docs/plans/pad2078_split_flipper_battle.md).
+
+DoomWalrus666 (Godzilla; Stern's Transformers "Optimus vs Megatron" his reference): two players at one machine, player
+1 on the left flipper and player 2 on the right. Each picks a fighter, they pick a place, a head-to-head intro plays and
+three timed rounds follow, with a button-combo phase between rounds 2 and 3. A lit shot fills its owner's power bar and
+hurts the rival; a full bar gives the fighter's ability. More health left after round 3 wins.
+
+It is an entry of its own on the game's Challenge menu, played by the mode runtime (``battle.c``, in the prebuilt
+object), drawn with moving pictures. This module is the app's half: the project's settings (the sidecar's ``battle``,
+edited on Play options > Split Flipper Battle), the presets (``battle_presets/<title stem>.json``), the shots each
+player has by default (the port's insert places), and ``battle.cfg``, the runtime's file.
+"""
+import copy
+import json
+import os
+import re
+
+#: the project sidecar's key (core.staged_changes)
+STAGED_KEY = "battle"
+#: the presets beside this module, one per game: ``battle_presets/<title stem>.json``
+PRESET_DIR = "battle_presets"
+#: where the owner's pictures and music for the battle are kept in the project
+ASSET_DIR = "battle"
+
+#: the most fighters a side has (the select grid: two rows of five), and places
+MAX_FIGHTERS = 10
+MAX_LOCATIONS = 8
+#: the glass's lettering: names and words are kept to what fits
+NAME_MAX = 14
+TITLE_MAX = 28
+ABILITY_NAME_MAX = 16
+BIO_MAX = 180   # round 14: the select screen wraps it into a box under the portrait
+SUB_MAX = 60
+
+#: what a fighter's ability can do: kind -> (the Fighters dialog's label, what its value is, the value's
+#: range and default, what it does in the player's words with {v} the value). The runtime's battle.c knows each kind.
+ABILITIES = {
+    "blast": ("Blast", "% of health", (5, 50, 15), "The rival loses {v}% of their health at once."),
+    "freeze": ("Freeze a flipper", "seconds", (2, 10, 5), "The rival's flipper goes dead for {v} seconds."),
+    "steal": ("Steal shots", "seconds", (5, 20, 10), "For {v} seconds the rival's lit shots count for you."),
+    "shield": ("Shield", "seconds", (5, 20, 10), "For {v} seconds the rival's hits do you no harm."),
+    "heal": ("Heal", "% of health", (5, 50, 20), "You get back {v}% of your health."),
+    "double": ("Double damage", "seconds", (5, 20, 10), "For {v} seconds your hits do twice the harm."),
+    "drain": ("Drain power", "", (0, 0, 0), "The rival's power bar empties."),
+    "lightall": ("Light every shot", "seconds", (5, 20, 10), "For {v} seconds every one of your shots is lit."),
+    "addball": ("Add a ball", "balls", (1, 2, 1), "{v} more ball(s) join the fight."),
+    # round 18 (DoomWalrus666: "Mind Control: P2's flipper is controlled by P1's button presses")
+    "mind": ("Mind Control", "seconds", (3, 15, 6),
+             "For {v} seconds the rival's flipper flips when you press your button, and theirs does nothing."),
+}
+
+#: round 18: what an ally can do - every fighter ability, and one of its own
+ALLY_KINDS = dict(ABILITIES, power=("Power boost", "% of the bar", (10, 100, 50), "Fills your power bar by {v}%."))
+
+#: round 18 (DoomWalrus666: "a trigger the author chooses (time, health, the Action button, plus more)"): when an
+#: ally comes in. key -> (label, unit, (lo, hi, default) or None, when it comes, in a sentence)
+TRIGGERS = {
+    "time": ("After a set time", "seconds", (10, 90, 30), "Comes in every {v} seconds of a round."),
+    "health": ("Low health", "% of health", (10, 75, 30), "Comes in when your health drops below {v}%."),
+    "action": ("Action button", "", None, "Comes in when you hold your flipper and press Action."),
+    "hits": ("Every few hits", "hits", (3, 20, 8), "Comes in after every {v} hits you land."),
+    "behind": ("Falling behind", "% of health", (10, 60, 25), "Comes in when you fall {v}% of health behind."),
+    "ko": ("Knockout save", "", None, "Saves you from a knockout, with 1 health left."),
+}
+MAX_ALLIES = 3
+ALLY_USES = (1, 3, 2)
+#: the allies a battle starts with, when its preset names none
+ALLY_DEFAULTS = (
+    ({"name": "FIELD MEDIC", "color": "#40ff80", "kind": "heal", "value": 20, "trigger": "health", "tvalue": 30},
+     {"name": "TANK SQUAD", "color": "#c0c040", "kind": "blast", "value": 10, "trigger": "hits", "tvalue": 8},
+     {"name": "PSYCHIC", "color": "#c060ff", "kind": "mind", "value": 6, "trigger": "action", "uses": 1}),
+    ({"name": "REPAIR DRONE", "color": "#40c0ff", "kind": "heal", "value": 20, "trigger": "health", "tvalue": 30},
+     {"name": "CHARGER", "color": "#ffa020", "kind": "power", "value": 50, "trigger": "time", "tvalue": 30},
+     {"name": "GUARDIAN", "color": "#e0e0ff", "kind": "shield", "value": 8, "trigger": "ko", "uses": 1}),
+)
+
+#: how a round lights each player's shots: all of them, a few at a time moving on every few seconds, or a few at
+#: random
+LIT_KINDS = ("all", "rotate", "random")
+#: PAD-2078 round 6: a round's bonus shots (any round, the owner's number of them for each player): worth 2x or 3x,
+#: their lamps blinking or fading in and out, and how they move to another lit shot: never, once hit, every few
+#: seconds, or both. Round 7: a round has a 2x group ("bonus*") and a 3x group ("bonus3*"), each with its own count,
+#: look and movement, so both can be lit at once. Round 14 (DoomWalrus666: "please allow for 4x shots as well"): a 4x
+#: group too ("bonus4*"), given the lit shots first, then the 3x, then the 2x
+BONUS_MAX = 4
+#: round 15 (DoomWalrus666: "Besides blinking and fading what other animations can we do with the LEDs"): strobe (three
+#: quick flashes, then a rest), a heartbeat (two beats, then a rest), colour and white (the player's colour, then white,
+#: in turn) and a chase (one insert of the group at a time, stepping on)
+BONUS_LOOKS = ("blink", "fade", "strobe", "beat", "white", "chase")
+LOOK_LABELS = {"blink": "Blinking", "fade": "Fading", "strobe": "Strobe", "beat": "Heartbeat",
+               "white": "Color and white", "chase": "Chasing"}
+BONUS_MOVES = ("stay", "hit", "time", "both")
+#: PAD-2078 round 9 (DoomWalrus666: "some shots on the playfield to rotate between players"): a round's swap shots
+#: belong to one player for `swap_every` seconds, then to the other, back and forth, starting with player
+#: `swap_first`. They stay lit for whoever holds them (in that player's colour) and blink for the last 2 s before
+#: they change hands. Any shot can swap, whoever it belongs to in the other rounds. An empty list: no swapping
+SWAP_EVERY = (2, 120, 10)
+
+#: the three rounds DoomWalrus666 asked for: 75 s all lit; 60 s two at a time moving every 10 s, two balls added half
+#: way; 30 s at random with one worth double, multiball (three balls) all round
+_NO_BONUS = {"bonus": 0, "bonus_look": "blink", "bonus_move": "hit", "bonus_every": 10,
+             "bonus3": 0, "bonus3_look": "blink", "bonus3_move": "hit", "bonus3_every": 10,
+             "bonus4": 0, "bonus4_look": "blink", "bonus4_move": "hit", "bonus4_every": 10,
+             "swap": [], "swap_every": SWAP_EVERY[2], "swap_first": 1}
+#: the bonus groups: their key prefix and what a hit on one is worth
+BONUS_GROUPS = (("bonus", 2), ("bonus3", 3), ("bonus4", 4))
+ROUNDS = [
+    dict({"seconds": 75, "lit": "all", "count": 0, "every": 0, "balls": 1, "add_balls": 0, "add_at": 0}, **_NO_BONUS),
+    dict({"seconds": 60, "lit": "rotate", "count": 2, "every": 10, "balls": 1, "add_balls": 2, "add_at": 30},
+         **_NO_BONUS),
+    dict({"seconds": 30, "lit": "random", "count": 2, "every": 0, "balls": 3, "add_balls": 0, "add_at": 0},
+         **dict(_NO_BONUS, bonus=1)),
+]
+#: the combo phase between rounds 2 and 3: three combos a player, the first 3 buttons long and each pair one longer.
+#: Each is shown `show` s and hidden, then entered in `seconds` s; player 2's is never player 1's. Whoever makes more
+#: gets back `heal` % of full health. PAD-2078 round 6: `intro` s of both players' portraits first, and `pause` s
+#: before each turn showing whose it is, so the players can change places (0: none)
+COMBO = {"on": True, "count": 3, "first": 3, "grow": 1, "seconds": 3, "show": 3, "heal": 20, "intro": 4, "pause": 3}
+#: the numbers of the fight: health each starts with, a lit shot's harm to the rival (% of health), how much of the
+#: power bar a lit shot fills
+NUMBERS = {"health": 100, "damage": 5, "power": 20, "idle": 60}
+#: PAD-2078 round 6 (DoomWalrus666: "Add an option to have the mode automatically turn off after a certain amount of
+#: time if the flippers have not been pressed"): `idle` is the seconds with no flipper press after which the battle
+#: ends the game, 0 never, IDLE_MAX at most in steps of IDLE_STEP. The card's operator menu gets BATTLE AUTO QUIT
+#: (menu_settings.BATTLE_IDLE, stored as the seconds) starting at the owner's time; battleidle.cfg says where it keeps
+#: its value and the mode reads it (pm_cfg_setting); with no row the mode keeps the owner's time
+#: PAD-2078 round 10 ("make the on-screen characters much larger"): the fighters' height on the fight screen, in
+#: percent of the first build's 380 px. 200 is about the screen's full height (the mode keeps them on it).
+SIZE = (100, 200)
+SIZE_DEFAULT = 200
+#: PAD-2078 round 11 ("adjust different characters on-screen size ... Ghidorah bigger than Godzilla"): each
+#: fighter's own size, percent of SIZE; the mode keeps the tallest of them on the screen, the rest shrink with it
+FIGHTER_SIZE = (50, 150)
+FIGHTER_SIZE_DEFAULT = 100
+#: PAD-2078 round 14 (DoomWalrus666: "Please add a setting for how long to show the round objectives ... This goes by
+#: too quickly for most players to read"): the seconds each round's card shows before the round starts. A card built
+#: before it has no "card" line and the mode keeps its old 3 s.
+CARD = (2, 15)
+CARD_DEFAULT = 5
+#: PAD-2200 (DoomWalrus666: "a loading screen for the mode ... that the author can choose"): the owner's picture shown
+#: full screen from the pick on the Challenge list until the battle is ready (every picture on the screen's memory), and
+#: at least this many seconds. With no picture the fighter select comes up as soon as it can, as before.
+LOADING = (0, 10)
+LOADING_DEFAULT = 2
+#: round 15 (DoomWalrus666: "allow the author to choose the length of countdown of the victory screen"): the seconds the
+#: victory screen (and the auto quit's BATTLE OVER) stays up before the game ends. A card built before it has no "end"
+#: line and the mode keeps its old 8 s.
+VICTORY = (3, 30)
+VICTORY_DEFAULT = 8
+#: round 15 ("Although I tried to make two different blue colors ... pre-selected colors ... that will all appear very
+#: distinct from each other on the playfield. 12 minimum please"): colours far apart in hue, at full strength, so two
+#: of them side by side on the inserts never look alike. The colour wheel stays for any other colour.
+PRESET_COLOURS = (("#ff0000", "Red"), ("#ff6000", "Orange"), ("#ffc000", "Yellow"), ("#8cff00", "Lime"),
+                  ("#00ff30", "Green"), ("#00ffff", "Cyan"), ("#0078ff", "Sky blue"), ("#0000ff", "Blue"),
+                  ("#8000ff", "Purple"), ("#ff00ff", "Magenta"), ("#ff0070", "Pink"), ("#ffffff", "White"))
+#: round 15 ("Please add different font options for the authors for different parts of the mode"): each part of the
+#: screen has its own font, a face of the computer's (FONT_FACES, the first file of it found) or a font file of the
+#: owner's kept in the project (``battle/fonts_<part>.ttf``). Titles: the big words (VS, ROUND 1, X WINS!, COMBO
+#: BATTLE). Names: the fighters' names. Text: everything else (bios, abilities, the round's objectives, the hints).
+FONT_PARTS = (("title", "Titles"), ("name", "Names"), ("text", "Other text"))
+FONT_DEFAULTS = {"title": "impact", "name": "impact", "text": "standard"}
+FONT_EXTS = (".ttf", ".otf")
+#: round 16 ("Have black or white outlines on text, author's choice"): the rim round every word on the screen. Black by
+#: default (the reporter found it easier to read); a card built before it has no "outline" line and keeps white.
+OUTLINES = (("black", "Black", "000000"), ("white", "White", "ffffff"))
+OUTLINE_DEFAULT = "black"
+#: round 16 ("Have a sound for each character's special move and a sound for victory"): a fighter's own sounds, a
+#: .wav each, played as the code mode's calls (sharing the mode's calls with the intro videos' sounds)
+#: round 17 (the same ask: "... and when selected on the character select screen"): a third, when the fighter is picked
+FIGHTER_SOUNDS = ("sound_special", "sound_win", "sound_pick")
+_WIN = r"C:\Windows\Fonts" + "\\"
+_MAC = "/System/Library/Fonts/Supplemental/"
+_MS = "/usr/share/fonts/truetype/msttcorefonts/"
+FONT_FACES = (
+    ("standard", "Standard (Arial Bold)", (_WIN + "arialbd.ttf", _WIN + "segoeuib.ttf", _MAC + "Arial Bold.ttf",
+                                           "/Library/Fonts/Arial Bold.ttf", _MS + "Arial_Bold.ttf",
+                                           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                                           "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf")),
+    ("impact", "Impact (movie poster)", (_WIN + "impact.ttf", _MAC + "Impact.ttf", "/Library/Fonts/Impact.ttf",
+                                         _MS + "Impact.ttf")),
+    ("arial_black", "Arial Black", (_WIN + "ariblk.ttf", _MAC + "Arial Black.ttf", _MS + "Arial_Black.ttf")),
+    ("segoe_black", "Segoe UI Black", (_WIN + "seguibl.ttf",)),
+    ("bahnschrift", "Bahnschrift (narrow)", (_WIN + "bahnschrift.ttf",)),
+    ("franklin", "Franklin Gothic", (_WIN + "framd.ttf", _MAC + "Franklin Gothic Medium.ttf")),
+    ("stencil", "Stencil (army)", (_WIN + "STENCIL.TTF", _MAC + "Stencil.ttf")),
+    ("copperplate", "Copperplate", (_WIN + "COPRGTB.TTF", "/System/Library/Fonts/Supplemental/Copperplate.ttc")),
+    ("trebuchet", "Trebuchet Bold", (_WIN + "trebucbd.ttf", _MAC + "Trebuchet MS Bold.ttf", _MS + "Trebuchet_MS_Bold.ttf")),
+    ("georgia", "Georgia Bold (serif)", (_WIN + "georgiab.ttf", _MAC + "Georgia Bold.ttf", _MS + "Georgia_Bold.ttf")),
+    ("ink_free", "Ink Free (hand drawn)", (_WIN + "Inkfree.ttf",)),
+    ("comic", "Comic Sans Bold", (_WIN + "comicbd.ttf", _MAC + "Comic Sans MS Bold.ttf", _MS + "Comic_Sans_MS_Bold.ttf")),
+)
+_FACE_KEYS = {k for k, _l, _p in FONT_FACES}
+
+
+def face_file(key):
+    """The first file of face *key* on this computer, or ""."""
+    for k, _label, paths in FONT_FACES:
+        if k == key:
+            return next((p for p in paths if os.path.isfile(p)), "")
+    return ""
+
+
+def clean_fonts(v):
+    """Each part's font: a face key, or the owner's font file (``battle/<name>.ttf``); the default for anything else."""
+    v = v if isinstance(v, dict) else {}
+    out = {}
+    for part, _label in FONT_PARTS:
+        x = str(v.get(part) or "")
+        own = x.startswith(ASSET_DIR + "/") and os.path.splitext(x)[1].lower() in FONT_EXTS and ".." not in x
+        out[part] = x if (x in _FACE_KEYS or own) else FONT_DEFAULTS[part]
+    return out
+
+
+def clean_loading(v):
+    """The loading picture: the owner's kept picture (``battle/loading.png``), "" for anything else."""
+    x = str(v or "")
+    ok = x.startswith(ASSET_DIR + "/") and os.path.splitext(x)[1].lower() in PICTURE_EXTS and ".." not in x
+    return x if ok else ""
+
+
+def clean_building(v):
+    """Round 17: the victory screen's building, the owner's kept picture (``battle/building.png``), "" for the app's own
+    (the same rule as the loading picture)."""
+    return clean_loading(v)
+
+
+def font_file(project, choice):
+    """The font file for a part's *choice* (a face key or the owner's file), "" when there is none here (the build then
+    takes the standard face)."""
+    if choice in _FACE_KEYS:
+        return face_file(choice)
+    return asset_path(project, choice) if project and choice else ""
+IDLE_STEP = 5
+IDLE_MAX = 120
+IDLE_VALUES = IDLE_MAX // IDLE_STEP + 1
+IDLE_KEY = "battle_idle"
+IDLE_CFG = "battleidle.cfg"
+IDLE_HELP = "Ends the battle after this many seconds with no flipper. 0 Off"
+IDLE_WHERE = ("On the card when the project has the Split Flipper Battle. When nobody presses a flipper for this many "
+              "seconds, the battle ends the game and the machine goes back to attract mode. 0 turns it off. It "
+              "starts at the battle's own Auto quit time.")
+
+
+def idle_clean(v, dflt=NUMBERS["idle"]):
+    """*v* as the battle's idle seconds: 0 (never) to IDLE_MAX, to the nearest IDLE_STEP."""
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return dflt
+    v = max(0, min(IDLE_MAX, v))
+    return (v + IDLE_STEP // 2) // IDLE_STEP * IDLE_STEP
+
+
+def idle_of(project):
+    """The owner's idle seconds kept for *project*'s battle (the default when none)."""
+    if not project:
+        return NUMBERS["idle"]
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001
+        return NUMBERS["idle"]
+    return idle_clean(raw.get("idle", NUMBERS["idle"])) if isinstance(raw, dict) else NUMBERS["idle"]
+
+
+def idle_cfg_text(setting):
+    """``battleidle.cfg``: where BATTLE AUTO QUIT keeps its value *setting* (an address, or the runtime's word on the
+    shared MORE SETTINGS rows), for ``pm_cfg_setting``."""
+    return ("# PAD-2078: the service menu's BATTLE AUTO QUIT, in seconds (pad_mode_runtime.c pm_cfg_setting)\n"
+            "setting 0x%x\n" % int(setting))
+#: PAD-2169 (DoomWalrus666: "Please add a series of settings for split flipper battle in the service menu for the
+#: operator to adjust"): four more rows the card's operator menu gets with the battle, beside BATTLE AUTO QUIT. Each
+#: keeps its value where its cfg file beside the runtime says (``setting 0x<addr>``), and battle_mode.c reads it with
+#: pm_cfg_setting: the start menu's entry about once a second in attract, the other three as each fight starts. With
+#: no row the battle plays as the owner made it.
+#:   key: (caption, tab label, cfg file, values, default (1-based), menu options, help line on the machine, tooltip)
+ROWS = {
+    "battle_menu": ("SPLIT FLIPPER BATTLE", "Split Flipper Battle", "battlemenu.cfg", 2, 2, {"onoff": True},
+                    "On: the battle is on the start menu. Off: it is taken off",
+                    "Lets the operator take the Split Flipper Battle off the start menu. On by default. On the card "
+                    "when the project has the battle."),
+    "battle_rounds": ("BATTLE ROUNDS", "Battle Rounds", "battlerounds.cfg", 3, 3, {},
+                      "How many rounds a battle plays, 1 to 3. 3 by default",
+                      "How many rounds the Split Flipper Battle plays: 1, 2 or 3. 3 by default. With fewer, it plays "
+                      "its first rounds and the last one decides the winner."),
+    "battle_combo": ("BATTLE COMBO PHASE", "Battle Combo Phase", "battlecombo.cfg", 2, 2, {"onoff": True},
+                     "On: the button combos play before the last round",
+                     "Lets the operator switch off the button combo phase. On by default. It plays before the "
+                     "battle's last round, so a 1-round battle has none. On the card when the battle has a combo "
+                     "phase."),
+    "battle_power": ("BATTLE ABILITIES", "Battle Abilities", "battlepower.cfg", 2, 2, {"onoff": True},
+                     "On: lit shots fill the power bar and fire abilities",
+                     "Lets the operator switch off the power bars. On by default. Off: lit shots only do damage, and "
+                     "no fighter fires a special ability."),
+    "battle_allies": ("BATTLE ALLIES", "Battle Allies", "battleallies.cfg", 2, 2, {"onoff": True},
+                      "On: each player picks an ally that helps in the fight",
+                      "Lets the operator switch off the battle's allies. On by default. On: each player picks an "
+                      "ally, which comes in to help when its trigger happens. On the card when the battle has allies."),
+    "battle_tourney": ("BATTLE TOURNAMENT", "Battle Tournament", "battletourney.cfg", 2, 2, {"onoff": True},
+                       "On: the start menu also offers the 3 fighter tournament",
+                       "Lets the operator take the battle tournament off the start menu. On by default. In the "
+                       "tournament each player picks 3 fighters, one for each round, with full health every round. "
+                       "On the card when the battle has a tournament."),
+}
+ROW_KEYS = tuple(ROWS)
+
+
+def _staged_raw(project):
+    if not project:
+        return {}
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def allies_on_of(project):
+    """Round 18: whether the project's battle has allies (the BATTLE ALLIES row goes on only then)."""
+    return bool(_staged_raw(project).get("allies_on"))
+
+
+def tourney_on_of(project):
+    """Round 18: whether the project's battle has a tournament (the BATTLE TOURNAMENT row goes on only then)."""
+    return bool(_staged_raw(project).get("tournament"))
+
+
+def combo_on_of(project):
+    """PAD-2169: whether the project's battle has a combo phase (the BATTLE COMBO PHASE row goes on only then)."""
+    if not project:
+        return bool(COMBO["on"])
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001
+        return bool(COMBO["on"])
+    combo = raw.get("combo") if isinstance(raw, dict) and isinstance(raw.get("combo"), dict) else {}
+    return bool(combo.get("on", COMBO["on"]))
+
+
+def row_keys_of(project):
+    """PAD-2169: the :data:`ROWS` the card gets for *project*'s battle, in order (no combo row without combos)."""
+    return tuple(k for k in ROW_KEYS
+                 if (k != "battle_combo" or combo_on_of(project)) and (k != "battle_allies" or allies_on_of(project))
+                 and (k != "battle_tourney" or tourney_on_of(project)))
+
+
+def row_cfg_text(key, setting):
+    """PAD-2169: row *key*'s cfg file: where it keeps its value *setting*, for the battle's ``pm_cfg_setting``."""
+    return ("# PAD-2169: the service menu's %s (pad_mode_runtime.c pm_cfg_setting)\nsetting 0x%x\n"
+            % (ROWS[key][0], int(setting)))
+
+
+#: the music slots, in the order the fight plays them
+MUSIC_SLOTS = ("select", "intro", "round1", "round2", "combo", "round3", "ending")
+MUSIC_LABELS = {"select": "Fighter select", "intro": "Intro", "round1": "Round 1", "round2": "Round 2",
+                "combo": "Combo phase", "round3": "Round 3", "ending": "Ending"}
+#: round 7: the parts whose timing wants a word on the Music card
+MUSIC_TIPS = {"select": "Plays while the players pick their fighters and the place.",
+              "intro": "Plays from the intro videos and the VS screen until round 1. With no Fighter select music, "
+                       "it also plays while the fighters are picked."}
+#: PAD-2078 round 6: each part's music can differ in music modes 2.. (the card's MUSIC MODE setting), up to this one;
+#: kept as "<slot>@<mode>" beside the slot's own (music mode 1)
+MUSIC_MODES_MAX = 8                 # round 7: every music mode a card can have (sound_modes.MAX_MODES)
+
+
+def music_key(slot, mode):
+    """The settings' key of *slot*'s file in music mode *mode* (1: the slot's own)."""
+    return slot if int(mode) <= 1 else "%s@%d" % (slot, int(mode))
+
+
+MUSIC_KEYS = tuple(music_key(s, m) for m in range(1, MUSIC_MODES_MAX + 1) for s in MUSIC_SLOTS)
+
+#: shots that are no one's to light: the slings, lanes, pops and skill shot, and the cabinet's buttons
+_NOT_SIDES = re.compile(r"(?i)sling|return lane|outlane|pop bumper|skill shot|button|trough")
+#: round 10 (DoomWalrus666: "add the pop bumper as a shot option"): what the page's shot picker leaves out - the pops
+#: are offered (no one's by default; the battle counts a shot at most twice a second, so a pop's kicks count as one)
+_NOT_PICKED = re.compile(r"(?i)sling|return lane|outlane|skill shot|button|trough")
+
+
+class BattleError(ValueError):
+    """The battle settings cannot go on the card; the message says why."""
+
+
+# ---- presets ------------------------------------------------------------------------------------------------------
+
+def preset_path(game):
+    """The preset file for a game directory (``godzilla_le`` -> ``godzilla.json``), or "" when there is none."""
+    stem = (game or "").split("_")[0].lower()
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), PRESET_DIR, stem + ".json")
+    return p if stem and os.path.isfile(p) else ""
+
+
+def preset(game):
+    """The game's preset as a dict, or None."""
+    p = preset_path(game)
+    if not p:
+        return None
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def offered(game):
+    """True when the battle is offered on this game (it has a preset: Godzilla for now)."""
+    return bool(preset_path(game))
+
+
+# ---- the shots each player has ------------------------------------------------------------------------------------
+
+def port_shot_places(port_text):
+    """[(shot name, mean x of its inserts or None)] from a port's ``shot`` and ``lamp`` lines (x is 0-300 across the
+    playfield picture, 150 the middle)."""
+    shots = []
+    for line in port_text.splitlines():
+        m = re.match(r"shot\s+(0x[0-9a-fA-F]+)\s+(.+?)\s*$", line)
+        if m:
+            shots.append((m.group(2), int(m.group(1), 16)))
+    xs = {}
+    for line in port_text.splitlines():
+        m = re.match(r"lamp\s+\S+\s+(0x[0-9a-fA-F]+|0)\s+.*\bat (\d+),(\d+)", line)
+        if not m:
+            continue
+        mask, x, y = int(m.group(1), 16), int(m.group(2)), int(m.group(3))
+        if not mask or not (x or y):
+            continue
+        for name, bit in shots:
+            if mask & bit:
+                xs.setdefault(name, []).append(x)
+    return [(n, (sum(xs[n]) / len(xs[n])) if n in xs else None) for n, _b in shots]
+
+
+def one_colour_shots(port_text):
+    """Round 10: the shots whose inserts are all one-colour lamps (a ``lamp`` line with a single id): lit, they glow
+    in the colour of their own lens whatever the fighter's colour is (Godzilla's Shield ramp spinner, its Maser)."""
+    shots = {}
+    for line in port_text.splitlines():
+        m = re.match(r"shot\s+(0x[0-9a-fA-F]+)\s+(.+?)\s*$", line)
+        if m:
+            shots[m.group(2)] = int(m.group(1), 16)
+    rgb, mono = set(), set()
+    for line in port_text.splitlines():
+        m = re.match(r"lamp\s+(\S+)\s+(0x[0-9a-fA-F]+)\s", line)
+        if not m:
+            continue
+        mask = int(m.group(2), 16)
+        for name, bit in shots.items():
+            if mask & bit:
+                (rgb if "," in m.group(1) else mono).add(name)
+    return sorted(mono - rgb)
+
+
+def default_sides(port_text):
+    """The shots each player has by default: player 1 (the left flipper) the right side of the playfield, player 2 the
+    left, each shot by where its inserts are. Shots with no insert, and the slings, lanes, pops and buttons, are no
+    one's."""
+    p1, p2 = [], []
+    for name, x in port_shot_places(port_text):
+        if x is None or _NOT_SIDES.search(name):
+            continue
+        (p1 if x > 150 else p2).append(name)
+    return [p1, p2]
+
+
+# ---- the settings -------------------------------------------------------------------------------------------------
+
+def _clip(s, n):
+    return str(s or "").strip()[:n]
+
+
+def _int(v, lo, hi, dflt):
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return dflt
+    return max(lo, min(hi, v))
+
+
+def _colour(v, dflt="#ffffff"):
+    v = str(v or "").strip()
+    return v.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", v) else dflt
+
+
+#: a fighter's animations on the fight screen (PAD-2078 round 2): standing, a hit of theirs, their ability
+SPRITE_STATES = ("idle", "hit", "special", "hurt")     # round 10: "hurt", shown as the rival hits it
+SPRITE_FPS_MAX = 30
+#: round 11 (DoomWalrus666: "adjust how long the special attack image is held ... vibrated"): the seconds a fighter's
+#: special move stays on screen at the least (a longer animation plays out), and whether it shakes while it shows
+SPECIAL_HOLD = (1, 6)
+SPECIAL_HOLD_DEFAULT = 2
+
+
+def clean_sprite(sp):
+    """A fighter's own animation files (``idle``, ``hit``, ``special``, ``hurt``: a picture, an animated GIF / PNG / WebP or a
+    video clip), ``fps`` (0: each file's own speed), ``flip`` (mirror them), ``hold`` (the seconds its special move
+    shows at the least) and ``shake`` (the special move shakes)."""
+    sp = sp if isinstance(sp, dict) else {}
+    out = {k: str(sp.get(k) or "") for k in SPRITE_STATES}
+    out["fps"] = _int(sp.get("fps"), 0, SPRITE_FPS_MAX, 0)
+    out["flip"] = bool(sp.get("flip"))
+    out["hold"] = _int(sp.get("hold"), SPECIAL_HOLD[0], SPECIAL_HOLD[1], SPECIAL_HOLD_DEFAULT)
+    out["shake"] = bool(sp.get("shake", True))
+    return out
+
+
+#: round 10 (DoomWalrus666: "portraits are badly framed"): a portrait's framing - its zoom in percent, and the point of
+#: the picture (percent across, down) at the middle of its card. The default fills the card from the picture's middle
+FRAME_ZOOM = (100, 300)
+FRAME_DEFAULT = {"zoom": 100, "x": 50, "y": 50}
+
+
+def clean_frame(fr):
+    fr = fr if isinstance(fr, dict) else {}
+    return {"zoom": _int(fr.get("zoom"), FRAME_ZOOM[0], FRAME_ZOOM[1], 100),
+            "x": _int(fr.get("x"), 0, 100, 50), "y": _int(fr.get("y"), 0, 100, 50)}
+
+
+def does_text(kind, value):
+    """What a fighter's special ability does, in a sentence (the select screen shows it under the ability's name)."""
+    a = ABILITIES.get(kind) or ABILITIES["blast"]
+    if kind == "addball":
+        return "1 more ball joins the fight." if int(value) == 1 else "%d more balls join the fight." % int(value)
+    return a[3].replace("{v}", str(value))
+
+
+def ally_does_text(kind, value):
+    """Round 18: what an ally does when it comes in, in a sentence."""
+    if kind == "power":
+        return ALLY_KINDS["power"][3].replace("{v}", str(value))
+    return does_text(kind, value)
+
+
+def when_text(trigger, tvalue, uses=1):
+    """Round 18: when an ally comes in, in a sentence."""
+    t = TRIGGERS.get(trigger) or TRIGGERS["time"]
+    return t[3].replace("{v}", str(tvalue))
+
+
+def clean_ally(a):
+    """Round 18: one ally, every field there and in range."""
+    a = a if isinstance(a, dict) else {}
+    kind = a.get("kind") if a.get("kind") in ALLY_KINDS else "heal"
+    lo, hi, dflt = ALLY_KINDS[kind][2]
+    trig = a.get("trigger") if a.get("trigger") in TRIGGERS else "time"
+    tr = TRIGGERS[trig][2] or (0, 0, 0)
+    return {
+        "name": _clip(a.get("name"), NAME_MAX).upper() or "ALLY",
+        "color": _colour(a.get("color")),
+        "picture": str(a.get("picture") or ""),
+        "sound": str(a.get("sound") or ""),
+        "kind": kind, "value": _int(a.get("value"), lo, hi, dflt),
+        "trigger": trig, "tvalue": _int(a.get("tvalue"), tr[0], tr[1], tr[2]),
+        "uses": _int(a.get("uses"), ALLY_USES[0], ALLY_USES[1], ALLY_USES[2]),
+    }
+
+
+def clean_fighter(f):
+    """One fighter, every field there and in range."""
+    f = f if isinstance(f, dict) else {}
+    ab = f.get("ability") if isinstance(f.get("ability"), dict) else {}
+    kind = ab.get("kind") if ab.get("kind") in ABILITIES else "blast"
+    lo, hi, dflt = ABILITIES[kind][2]
+    return {
+        "name": _clip(f.get("name"), NAME_MAX).upper() or "FIGHTER",
+        "sub": _clip(f.get("sub"), SUB_MAX),
+        "bio": _clip(f.get("bio"), BIO_MAX),
+        "color": _colour(f.get("color")),
+        "picture": str(f.get("picture") or ""),
+        "sprite": clean_sprite(f.get("sprite")),
+        "intro": str(f.get("intro") or ""),
+        "sound_special": str(f.get("sound_special") or ""),
+        "sound_win": str(f.get("sound_win") or ""),
+        "sound_pick": str(f.get("sound_pick") or ""),
+        "size": _int(f.get("size"), FIGHTER_SIZE[0], FIGHTER_SIZE[1], FIGHTER_SIZE_DEFAULT),
+        "frame": clean_frame(f.get("frame")),
+        "ability": {"name": _clip(ab.get("name"), ABILITY_NAME_MAX).upper() or ABILITIES[kind][0].upper(),
+                    "kind": kind, "value": _int(ab.get("value"), lo, hi, dflt)},
+    }
+
+
+def clean_round(r, dflt):
+    r = r if isinstance(r, dict) else {}
+    out = dict(dflt)
+    out["seconds"] = _int(r.get("seconds"), 10, 300, dflt["seconds"])
+    out["lit"] = r.get("lit") if r.get("lit") in LIT_KINDS else dflt["lit"]
+    out["count"] = _int(r.get("count"), 1, 6, dflt["count"] or 2) if out["lit"] != "all" else 0
+    out["every"] = _int(r.get("every"), 3, 60, dflt["every"] or 10) if out["lit"] == "rotate" else 0
+    out.pop("double", None)
+    # PAD-2078 round 6: bonus shots in any round; a round saved with the old "one double" keeps one
+    old = r.get("double")
+    want = r.get("bonus", (1 if old else 0) if old is not None else dflt["bonus"])
+    out.pop("bonus_x", None)
+    src = dict(r, bonus=want)
+    if r.get("bonus_x") in (3, "3") and "bonus3" not in r:     # round 7: a round saved as one 3x group keeps it
+        src = dict(r, bonus=0, bonus3=want, bonus3_look=r.get("bonus_look"), bonus3_move=r.get("bonus_move"),
+                   bonus3_every=r.get("bonus_every"))
+    for g, _x in BONUS_GROUPS:
+        out[g] = _int(src.get(g), 0, BONUS_MAX, dflt[g])
+        out[g + "_look"] = src.get(g + "_look") if src.get(g + "_look") in BONUS_LOOKS else dflt[g + "_look"]
+        out[g + "_move"] = src.get(g + "_move") if src.get(g + "_move") in BONUS_MOVES else dflt[g + "_move"]
+        out[g + "_every"] = _int(src.get(g + "_every"), 2, 60, dflt[g + "_every"])
+    sw = r.get("swap") if isinstance(r.get("swap"), list) else dflt["swap"]
+    out["swap"] = list(dict.fromkeys(str(x) for x in sw if str(x)))
+    out["swap_every"] = _int(r.get("swap_every"), SWAP_EVERY[0], SWAP_EVERY[1], dflt["swap_every"])
+    out["swap_first"] = 2 if str(r.get("swap_first", dflt["swap_first"])) == "2" else 1
+    out["balls"] = _int(r.get("balls"), 1, 4, dflt["balls"])
+    out["add_balls"] = _int(r.get("add_balls"), 0, 3, dflt["add_balls"])
+    out["add_at"] = _int(r.get("add_at"), 0, out["seconds"], dflt["add_at"]) if out["add_balls"] else 0
+    return out
+
+
+def defaults(game, port_text=""):
+    """The whole battle as it starts for a game: its preset, the default rounds and numbers, and each player's shots
+    from the port. None when the game has no preset."""
+    p = preset(game)
+    if p is None:
+        return None
+    sides = default_sides(port_text) if port_text else [[], []]
+    return clean({
+        "on": False, "title": p.get("title") or "SPLIT FLIPPER BATTLE",
+        "sides": [dict(p["sides"][k], shots=sides[k]) for k in range(2)],
+        "fighters": p["fighters"], "locations": p["locations"],
+        "rounds": copy.deepcopy(ROUNDS), "combo": dict(COMBO), "music": {},
+        "allies": p.get("allies") or [list(x) for x in ALLY_DEFAULTS],
+        **NUMBERS,
+    })
+
+
+def clean(cfg):
+    """The settings with every field there and in range (what is saved and what the card gets)."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    sides = cfg.get("sides") if isinstance(cfg.get("sides"), list) else []
+    out_sides = []
+    for k in range(2):
+        s = sides[k] if k < len(sides) and isinstance(sides[k], dict) else {}
+        shots = [str(x) for x in s.get("shots") or [] if str(x)]
+        out_sides.append({"title": _clip(s.get("title"), 28).upper() or ("CHOOSE YOUR FIGHTER"),
+                          "shots": list(dict.fromkeys(shots))})
+    fighters = cfg.get("fighters") if isinstance(cfg.get("fighters"), list) else []
+    out_f = [[clean_fighter(f) for f in (fighters[k] if k < len(fighters) and isinstance(fighters[k], list)
+                                          else [])][:MAX_FIGHTERS] for k in range(2)]
+    locs = [{"name": _clip(x.get("name"), NAME_MAX + 6).upper(), "picture": str(x.get("picture") or "")}
+            for x in (cfg.get("locations") or []) if isinstance(x, dict) and _clip(x.get("name"), 20)]
+    rounds = cfg.get("rounds") if isinstance(cfg.get("rounds"), list) else []
+    out_r = [clean_round(rounds[k] if k < len(rounds) else {}, ROUNDS[k]) for k in range(3)]
+    combo = cfg.get("combo") if isinstance(cfg.get("combo"), dict) else {}
+    music = cfg.get("music") if isinstance(cfg.get("music"), dict) else {}
+    allies = cfg.get("allies") if isinstance(cfg.get("allies"), list) else []
+    out_a = [[clean_ally(a) for a in (allies[k] if k < len(allies) and isinstance(allies[k], list) else [])
+              ][:MAX_ALLIES] for k in range(2)]
+    return {
+        "on": bool(cfg.get("on")),
+        "title": _clip(cfg.get("title"), TITLE_MAX).upper() or "SPLIT FLIPPER BATTLE",
+        "sides": out_sides, "fighters": out_f, "locations": locs[:MAX_LOCATIONS],
+        "rounds": out_r,
+        "combo": {"on": bool(combo.get("on", COMBO["on"])), "count": _int(combo.get("count"), 1, 8, COMBO["count"]),
+                  "first": _int(combo.get("first"), 2, 8, COMBO["first"]),
+                  "grow": _int(combo.get("grow"), 0, 3, COMBO["grow"]),
+                  "seconds": _int(combo.get("seconds"), 2, 30, COMBO["seconds"]),
+                  "show": _int(combo.get("show"), 1, 10, COMBO["show"]),
+                  "heal": _int(combo.get("heal"), 0, 100, COMBO["heal"]),
+                  "intro": _int(combo.get("intro"), 0, 15, COMBO["intro"]),
+                  "pause": _int(combo.get("pause"), 0, 15, COMBO["pause"])},
+        "health": _int(cfg.get("health"), 20, 1000, NUMBERS["health"]),
+        "damage": _int(cfg.get("damage"), 1, 50, NUMBERS["damage"]),
+        "power": _int(cfg.get("power"), 5, 100, NUMBERS["power"]),
+        "idle": idle_clean(cfg.get("idle", NUMBERS["idle"])),
+        "size": _int(cfg.get("size"), SIZE[0], SIZE[1], SIZE_DEFAULT),
+        "card": _int(cfg.get("card"), CARD[0], CARD[1], CARD_DEFAULT),
+        "victory": _int(cfg.get("victory"), VICTORY[0], VICTORY[1], VICTORY_DEFAULT),
+        "loading": clean_loading(cfg.get("loading")),
+        "building": clean_building(cfg.get("building")),            # round 17
+        "loading_secs": _int(cfg.get("loading_secs"), LOADING[0], LOADING[1], LOADING_DEFAULT),
+        "fonts": clean_fonts(cfg.get("fonts")),
+        "outline": cfg.get("outline") if cfg.get("outline") in dict((k, 1) for k, _l, _h in OUTLINES)
+        else OUTLINE_DEFAULT,
+        "music": {k: str(music.get(k) or "") for k in MUSIC_KEYS if music.get(k)},
+        "allies_on": bool(cfg.get("allies_on")),                   # round 18
+        "allies": out_a,
+        "tournament": bool(cfg.get("tournament")),
+    }
+
+
+def load(project, game="", port_text=""):
+    """The project's battle: what its sidecar says over the game's defaults. None when the game has no preset."""
+    base = defaults(game, port_text)
+    if base is None:
+        return None
+    raw = {}
+    if project:
+        from ...core import staged_changes
+        try:
+            got = staged_changes.load(project).get(STAGED_KEY)
+            raw = got if isinstance(got, dict) else {}
+        except Exception:                               # noqa: BLE001 - an unreadable sidecar: the defaults
+            raw = {}
+    merged = dict(base)
+    merged.update({k: v for k, v in raw.items() if k in base})
+    if str(merged.get("title") or "").strip().upper() in (preset(game) or {}).get("old_titles", ()):
+        merged["title"] = base["title"]                 # the preset's own title from before it was renamed
+    return clean(merged)
+
+
+def is_on(project):
+    """Whether the project's sidecar asks for the battle."""
+    if not project:
+        return False
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(STAGED_KEY)
+    except Exception:                                   # noqa: BLE001
+        return False
+    return bool(isinstance(raw, dict) and raw.get("on"))
+
+
+def save(project, cfg):
+    """Keep the settings in the project's sidecar (cleaned). Returns what was saved."""
+    from ...core import staged_changes
+    data = staged_changes.load(project)
+    out = clean(cfg)
+    data[STAGED_KEY] = out
+    staged_changes.save(project, data)
+    return out
+
+
+def set_on(project, on):
+    """Tick or untick the battle, keeping everything else the owner set."""
+    from ...core import staged_changes
+    data = staged_changes.load(project)
+    raw = data.get(STAGED_KEY) if isinstance(data.get(STAGED_KEY), dict) else {}
+    was = bool(raw.get("on"))
+    raw = dict(raw, on=bool(on))
+    data[STAGED_KEY] = raw
+    staged_changes.save(project, data)
+    return was
+
+
+# ---- checks -------------------------------------------------------------------------------------------------------
+
+def problems(cfg, shot_names=None):
+    """What keeps these settings off a card, in the owner's words ([] = none)."""
+    out = []
+    names = set(shot_names) if shot_names is not None else None
+    for k in range(2):
+        who = "Player %d" % (k + 1)
+        if len(cfg["fighters"][k]) < 1:
+            out.append("%s has no fighters to pick from." % who)
+        if not cfg["sides"][k]["shots"]:
+            out.append("%s has no shots to light." % who)
+        if names is not None:
+            bad = [s for s in cfg["sides"][k]["shots"] if s not in names]
+            if bad:
+                out.append("%s's shot%s %s %s not on this game." % (who, "s" if len(bad) > 1 else "", ", ".join(bad),
+                                                                   "are" if len(bad) > 1 else "is"))
+    for k, r in enumerate(cfg["rounds"]):
+        bad = [s for s in r.get("swap") or [] if names is not None and s not in names]
+        if bad:
+            out.append("Round %d's swapping shot%s %s %s not on this game." % (
+                k + 1, "s" if len(bad) > 1 else "", ", ".join(bad), "are" if len(bad) > 1 else "is"))
+    both = set(cfg["sides"][0]["shots"]) & set(cfg["sides"][1]["shots"])
+    if both:
+        out.append("%s cannot belong to both players." % ", ".join(sorted(both)))
+    if not cfg["locations"]:
+        out.append("There is no place to fight.")
+    return out
+
+
+# ---- the card's battle.cfg ----------------------------------------------------------------------------------------
+
+def _rgb(c):
+    return c.lstrip("#").lower()
+
+
+def _words(s):
+    """Words for a cfg line's text: no line breaks, no '|' (the field separator)."""
+    return re.sub(r"[|\s]+", " ", str(s or "")).strip()
+
+
+def picture_name(side, index):
+    """The picture set's name for a fighter's portrait (side 0/1, index from 0)."""
+    return "f%d_%d" % (side + 1, index + 1)
+
+
+def sprite_picture_name(side, index, state):
+    """The picture set's name for a fighter's animation sheet (*state* one of :data:`SPRITE_STATES`)."""
+    return "s%d_%d_%s" % (side + 1, index + 1, state)
+
+
+def ally_picture_name(side, index):
+    """Round 18: the picture set's name for an ally's picture."""
+    return "a%d_%d" % (side + 1, index + 1)
+
+
+def ally_cue(side, index):
+    """Round 18: the call of an ally's sound on the code mode."""
+    return "a%d_%d" % (side + 1, index + 1)
+
+
+def place_picture_name(index):
+    return "place_%d" % (index + 1)
+
+
+def intro_cue(side, index):
+    """The cue of a fighter's intro video, its clip and its sound's call on the code mode (not "intro" / "start",
+    which play by themselves as the mode starts)."""
+    return "f%d_%d" % (side + 1, index + 1)
+
+
+def cfg_text(cfg, shot_masks, buttons=None, music=None, gfx="battle.padgfx", flippers=None, anims=(), intros=(),
+             sounds=(), ally_sounds=()):
+    """``battle.cfg``: the runtime's whole battle. *shot_masks* maps a shot's name to its mask (the title's profile);
+    *buttons* the cabinet's switch ids (``left``, ``right``, ``action``, ``start``, ``lane``), *music* maps a slot to
+    the name of the music bed the mode switches to for it (``music`` = its own first bed, else the slot's name: the
+    code mode's ``assets.json``, :mod:`.battle_build`) for the slots that have one. *flippers* is each player's
+    flipper mask (the game's flipper list: bit 0 its first flipper), the ones a freeze stops (the preset's
+    ``flippers``). *anims* are the fighters' animation sheets on the set: ``(side, index, state, picture, frame_w,
+    frame_h, columns, frames, fps, loop)`` (:func:`.battle_build.sprite_sheets`). *intros* are the ``(side, index)``
+    of the fighters whose intro video the code mode carries (as the clip of :func:`intro_cue`). *sounds* are the
+    ``(side, index, "special"|"win", cue)`` of the fighters' own sounds the code mode carries as calls;
+    *ally_sounds* the ``(side, index, cue)`` of the allies whose sound it carries (``(side, index)``: the call
+    :func:`ally_cue`)."""
+    cfg = clean(cfg)
+    bad = problems(cfg, list(shot_masks))
+    if bad:
+        raise BattleError(bad[0])
+    L = ["# PAD-2078: the split flipper battle (pinball_decryptor/plugins/stern/split_battle.py)",
+         "battle on", "title %s" % _words(cfg["title"]), "gfx %s" % gfx]
+    if flippers:
+        L.append("flippers %d %d" % (int(flippers[0]) & 0xff, int(flippers[1]) & 0xff))
+    for k, v in (buttons or {}).items():
+        if v:
+            L.append("button %s %d" % (k, int(v)))
+    L.append("numbers %d %d %d" % (cfg["health"], cfg["damage"], cfg["power"]))
+    L.append("idle %d" % cfg.get("idle", NUMBERS["idle"]))       # PAD-2078 round 6: 0 never
+    L.append("size %d" % cfg.get("size", SIZE_DEFAULT))           # round 10: the fighters' size, %
+    L.append("card %d" % cfg.get("card", CARD_DEFAULT))           # round 14: seconds a round's card shows
+    L.append("end %d" % cfg.get("victory", VICTORY_DEFAULT))       # round 15: seconds the victory screen stays up
+    if cfg.get("loading"):                                       # PAD-2200: the loading picture's least seconds
+        L.append("loading %d" % cfg.get("loading_secs", LOADING_DEFAULT))
+    L.append("outline %s" % dict((k, h) for k, _l, h in OUTLINES)[cfg["outline"]])   # round 16: the text's rim
+    for k, r in enumerate(cfg["rounds"]):
+        L.append("round %d %d %s %d %d %d %d %d %d 2 %s %s %d %d %s %s %d" % (     # round 7: the 2x group, the 3x
+            k + 1, r["seconds"], r["lit"], r["count"], r["every"], r["bonus"], r["balls"], r["add_balls"], r["add_at"],
+            r["bonus_look"], r["bonus_move"], r["bonus_every"],
+            r["bonus3"], r["bonus3_look"], r["bonus3_move"], r["bonus3_every"])
+            + " %d %s %s %d" % (r["bonus4"], r["bonus4_look"], r["bonus4_move"], r["bonus4_every"]))   # round 14: 4x
+        if r.get("swap"):                         # round 9: "swap <round> <mask> <seconds> <first player>"
+            mask = 0
+            for n in r["swap"]:
+                mask |= int(shot_masks[n])
+            L.append("swap %d 0x%x %d %d" % (k + 1, mask, r["swap_every"], r["swap_first"]))
+    c = cfg["combo"]
+    L.append("combo %d %d %d %d %d %d %d %d %d" % (int(c["on"]), c["count"], c["first"], c["grow"], c["seconds"],
+                                                    c["show"], c["heal"], c["intro"], c["pause"]))
+    for k, s in enumerate(cfg["sides"]):
+        mask = 0
+        for n in s["shots"]:
+            mask |= int(shot_masks[n])
+        L.append("side %d 0x%x %s" % (k + 1, mask, _words(s["title"])))
+    for k, side in enumerate(cfg["fighters"]):
+        for i, f in enumerate(side):
+            a = f["ability"]
+            L.append("fighter %d %s %s %d %d %s %s|%s|%s|%s|%s" % (      # round 16: what its ability does, last
+                k + 1, _rgb(f["color"]), a["kind"], a["value"], 1, picture_name(k, i),
+                _words(f["name"]), _words(f["sub"]), _words(a["name"]), _words(f["bio"]),
+                _words(does_text(a["kind"], a["value"]))))
+            if f.get("size", FIGHTER_SIZE_DEFAULT) != FIGHTER_SIZE_DEFAULT:   # round 11: its own size
+                L.append("fsize %d %d %d" % (k + 1, i + 1, f["size"]))
+            sp = clean_sprite(f.get("sprite"))           # round 11: how long its special move holds, and its shake
+            L.append("special %d %d %d %d" % (k + 1, i + 1, sp["hold"] * 1000, int(sp["shake"])))
+            if not f.get("picture"):                     # PAD-2169: the app draws its card; the battle writes
+                L.append("drawn %d %d" % (k + 1, i + 1))   # the ability on it while BATTLE ABILITIES is On
+    for a in anims:
+        L.append("anim %d %d %s %s %d %d %d %d %d %d" % (a[0] + 1, a[1] + 1, a[2], a[3], a[4], a[5], a[6], a[7],
+                                                        int(round(a[8])), int(bool(a[9]))))
+    for k, i in intros:
+        L.append("intro %d %d %s" % (k + 1, i + 1, intro_cue(k, i)))
+    for k, i, which, cue in sounds:              # round 16: "fsound <side> <fighter> special|win|pick <cue>"
+        L.append("fsound %d %d %s %s" % (k + 1, i + 1, which, cue))
+    L.append("allies %s" % ("on" if cfg["allies_on"] else "off"))      # round 18
+    L.append("tournament %s" % ("on" if cfg["tournament"] else "off"))
+    snd = dict(((int(a[0]), int(a[1])), a[2] if len(a) > 2 else ally_cue(int(a[0]), int(a[1]))) for a in ally_sounds)
+    for k, side in enumerate(cfg["allies"]):
+        for i, a in enumerate(side):        # "ally <side> <n> <rgb> <kind> <value> <trigger> <tvalue> <uses> <pic|->
+            L.append("ally %d %d %s %s %d %s %d %d %s %s %s|%s|%s" % (     # <sound|-> name|does|when"
+                k + 1, i + 1, _rgb(a["color"]), a["kind"], a["value"], a["trigger"], a["tvalue"], a["uses"],
+                ally_picture_name(k, i) if a["picture"] else "-", snd.get((k, i), "-"),
+                _words(a["name"]), _words(ally_does_text(a["kind"], a["value"])),
+                _words(when_text(a["trigger"], a["tvalue"]))))
+    for i, p in enumerate(cfg["locations"]):
+        L.append("place %s %s" % (place_picture_name(i), _words(p["name"])))
+    for key in MUSIC_KEYS:                        # "music round1 <bed>", "music round1@2 <bed>" (music mode 2's)
+        if music and music.get(key):
+            L.append("music %s %s" % (key, music[key]))
+    return "\n".join(L) + "\n"
+
+
+# ---- edits from the Play options page -----------------------------------------------------------------------------
+
+#: the picture files the owner may pick (portraits, places) and the music files
+PICTURE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+MUSIC_EXTS = (".wav",)           # the sounds pipeline reads WAV
+#: a fighter's animation: a picture, an animated picture or a video clip (the video modes' importer reads them all)
+VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".wmv", ".mpg", ".mpeg")
+SPRITE_EXTS = PICTURE_EXTS + (".apng",) + VIDEO_EXTS
+#: a fighter's intro video plays at most this long (its sound is a call, cut to this; film_cut.MAX_SECONDS)
+INTRO_MAX_S = 30
+
+
+def set_path(cfg, path, value):
+    """*cfg* with one field set: *path* is dotted (``title``, ``rounds.1.seconds``, ``fighters.0.3.ability.kind``,
+    ``combo.on``); the result is cleaned. A fighter or place added past the end is a new one (``fighters.1.10``)."""
+    out = copy.deepcopy(cfg)
+    keys = [int(k) if k.lstrip("-").isdigit() else k for k in str(path).split(".") if k != ""]
+    if not keys:
+        raise BattleError("Nothing to set.")
+    node = out
+    for i, k in enumerate(keys[:-1]):
+        nxt = keys[i + 1]
+        if isinstance(node, list):
+            if not isinstance(k, int) or k < 0 or k > len(node):
+                raise BattleError("No such field: %s" % path)
+            if k == len(node):
+                node.append([] if isinstance(nxt, int) else {})
+            node = node[k]
+        else:
+            if k not in node or not isinstance(node[k], (dict, list)):
+                node[k] = [] if isinstance(nxt, int) else {}
+            node = node[k]
+    last = keys[-1]
+    if isinstance(node, list):
+        if not isinstance(last, int) or last < 0 or last > len(node):
+            raise BattleError("No such field: %s" % path)
+        if value is None:
+            if last < len(node):
+                node.pop(last)
+        elif last == len(node):
+            node.append(value)
+        else:
+            node[last] = value
+    else:
+        node[last] = value
+    # a fighter whose ability kind changed takes that kind's default value
+    if len(keys) == 5 and keys[0] == "fighters" and keys[3:] == ["ability", "kind"] and value in ABILITIES:
+        node["value"] = ABILITIES[value][2][2]
+    # round 18: an ally's new kind or trigger takes its default number
+    if len(keys) == 4 and keys[0] == "allies" and keys[3] == "kind" and value in ALLY_KINDS:
+        node["value"] = ALLY_KINDS[value][2][2]
+    if len(keys) == 4 and keys[0] == "allies" and keys[3] == "trigger" and value in TRIGGERS:
+        node["tvalue"] = (TRIGGERS[value][2] or (0, 0, 0))[2]
+    return clean(out)
+
+
+def move_shot(cfg, name, side):
+    """*cfg* with the shot *name* given to player *side* + 1 (0 / 1), or to no one (-1)."""
+    out = copy.deepcopy(cfg)
+    for k in range(2):
+        out["sides"][k]["shots"] = [s for s in out["sides"][k]["shots"] if s != name]
+    if side in (0, 1):
+        out["sides"][side]["shots"].append(name)
+    return clean(out)
+
+
+def store_file(project, src, stem):
+    """Copy the owner's file into the project's ``battle`` folder as *stem* + its extension (any older one with that
+    stem goes) and return the name kept in the settings (``battle/<stem><ext>``)."""
+    import shutil
+    ext = os.path.splitext(src)[1].lower()
+    if ext not in SPRITE_EXTS + MUSIC_EXTS + FONT_EXTS:
+        raise BattleError("%s is not a picture, a sound or a font file." % os.path.basename(src))
+    folder = os.path.join(project, ASSET_DIR)
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        if os.path.splitext(old)[0] == stem:
+            os.remove(os.path.join(folder, old))
+    shutil.copyfile(src, os.path.join(folder, stem + ext))
+    return ASSET_DIR + "/" + stem + ext
+
+
+# ---- PAD-2078 round 8: the settings in a file, to take to another project ----------------------------------------
+
+#: the file the page saves: a zip of ``battle.json`` and the ``battle/`` files the settings use
+FILE_EXT = ".padbattle"
+FILE_FORMAT = 1
+_FILE_JSON = "battle.json"
+_FILE_MAX = 2 * 1024 ** 3                           # all the kept files unpacked; more is not a battle file
+
+
+def file_refs(cfg):
+    """Every kept file the settings name (``battle/f1_1.png``), once each, in order."""
+    refs = []
+    for side in cfg.get("fighters") or []:
+        for f in side:
+            refs += [f.get("picture"), f.get("intro"), f.get("sound_special"), f.get("sound_win"), f.get("sound_pick")]
+            refs += [(f.get("sprite") or {}).get(k) for k in SPRITE_STATES]
+    refs += [x.get("picture") for x in cfg.get("locations") or []]
+    for side in cfg.get("allies") or []:                          # round 18
+        refs += [a.get(k) for a in side if isinstance(a, dict) for k in ("picture", "sound")]
+    refs += list((cfg.get("music") or {}).values())
+    refs.append(cfg.get("loading"))                               # PAD-2200
+    refs.append(cfg.get("building"))                              # round 17
+    refs += [v for v in (cfg.get("fonts") or {}).values() if isinstance(v, str) and v.startswith(ASSET_DIR + "/")]
+    return list(dict.fromkeys(r for r in refs if isinstance(r, str) and r))
+
+
+def export_file(project, cfg, dst):
+    """Write the battle settings and the files they use to *dst*. Returns (files written, names whose file is gone)."""
+    import zipfile
+    cfg = clean(cfg)
+    body = {"format": FILE_FORMAT, "settings": {k: v for k, v in cfg.items() if k != "on"}}
+    done, gone = 0, []
+    tmp = dst + ".part"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(_FILE_JSON, json.dumps(body, indent=1))
+        for rel in file_refs(cfg):
+            src = asset_path(project, rel)
+            if src:
+                z.write(src, rel)
+                done += 1
+            else:
+                gone.append(rel)
+    os.replace(tmp, dst)
+    return done, gone
+
+
+def _member_name(name):
+    """The kept-file name a zip entry may land on (``battle/<file>`` with a picture, video or sound extension), or ""."""
+    parts = name.replace("\\", "/").split("/")
+    if len(parts) != 2 or parts[0] != ASSET_DIR or not parts[1] or parts[1].startswith("."):
+        return ""
+    if os.path.splitext(parts[1])[1].lower() not in SPRITE_EXTS + MUSIC_EXTS + FONT_EXTS:
+        return ""
+    return ASSET_DIR + "/" + parts[1]
+
+
+def import_file(project, game, port_text, src):
+    """Load a battle file into the project: its settings replace the project's (whether the battle is on stays as it
+    is), its files go into the project's ``battle`` folder. Shots the project's game doesn't have are dropped (a player
+    left with none gets the game's own). Returns {"files", "shots_dropped", "gone"}."""
+    import zipfile
+    base = load(project, game, port_text)
+    if base is None:
+        raise BattleError("This game has no Split Flipper Battle.")
+    try:
+        z = zipfile.ZipFile(src)
+    except (zipfile.BadZipFile, OSError):
+        raise BattleError("%s is not a battle settings file." % os.path.basename(src))
+    with z:
+        try:
+            body = json.loads(z.read(_FILE_JSON).decode("utf-8"))
+        except (KeyError, ValueError, UnicodeDecodeError):
+            raise BattleError("%s is not a battle settings file." % os.path.basename(src))
+        got = body.get("settings") if isinstance(body, dict) else None
+        if not isinstance(got, dict) or not isinstance(body.get("format"), int) or body["format"] > FILE_FORMAT:
+            raise BattleError("%s is not a battle settings file this version can read." % os.path.basename(src))
+        members = {}
+        for info in z.infolist():
+            rel = _member_name(info.filename)
+            if rel and not info.is_dir():
+                members[rel] = info
+        if sum(i.file_size for i in members.values()) > _FILE_MAX:
+            raise BattleError("%s is too big to be a battle settings file." % os.path.basename(src))
+        cfg = clean(dict(got, on=base["on"]))
+        wanted = [r for r in file_refs(cfg) if r in members]
+        if wanted:
+            folder = os.path.join(project, ASSET_DIR)
+            os.makedirs(folder, exist_ok=True)
+            for rel in wanted:
+                out = os.path.join(folder, rel.split("/", 1)[1])
+                with z.open(members[rel]) as fi, open(out + ".part", "wb") as fo:
+                    while True:
+                        chunk = fi.read(1 << 20)
+                        if not chunk:
+                            break
+                        fo.write(chunk)
+                os.replace(out + ".part", out)
+    gone = [r for r in file_refs(cfg) if not asset_path(project, r)]
+    if gone:                                        # a file neither in the battle file nor in this project: unset it
+        cfg = _unset_files(cfg, set(gone))
+    have = [n for n, _x in port_shot_places(port_text)] if port_text else None
+    dropped = []
+    if have is not None:
+        dflt = default_sides(port_text)
+        for k in range(2):
+            keep = [x for x in cfg["sides"][k]["shots"] if x in have]
+            dropped += [x for x in cfg["sides"][k]["shots"] if x not in have]
+            cfg["sides"][k]["shots"] = keep or [x for x in dflt[k] if x not in cfg["sides"][1 - k]["shots"]]
+        for r in cfg["rounds"]:                     # round 9: a round's swap shots this game lacks are left out
+            dropped += [x for x in r["swap"] if x not in have and x not in dropped]
+            r["swap"] = [x for x in r["swap"] if x in have]
+    save(project, cfg)
+    return {"files": len(wanted), "shots_dropped": dropped, "gone": gone}
+
+
+def _unset_files(cfg, gone):
+    def fix(v):
+        if isinstance(v, dict):
+            return {k: fix(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        return "" if isinstance(v, str) and v in gone else v
+    out = fix(cfg)
+    out["music"] = {k: v for k, v in out["music"].items() if v}
+    return out
+
+
+def asset_path(project, rel):
+    """The full path of a kept file (``battle/f1_1.png``), or "" when it is gone."""
+    if not rel:
+        return ""
+    p = os.path.join(project, *rel.split("/"))
+    return p if os.path.isfile(p) else ""
+
+
+def page_state(project, game, port_text):
+    """What the Play options page shows: whether the battle is offered, its settings, what is wrong with them, and the
+    lists its pickers offer."""
+    cfg = load(project, game, port_text)
+    if cfg is None:
+        return {"offered": False}
+    names = [n for n, _x in port_shot_places(port_text)] if port_text else []
+    return {
+        "offered": True, "on": cfg["on"], "cfg": cfg,
+        "problems": problems(cfg, names or None),
+        "shots": [n for n in names if not _NOT_PICKED.search(n)],
+        "one_colour": [n for n in one_colour_shots(port_text) if not _NOT_PICKED.search(n)] if port_text else [],
+        "abilities": [{"key": k, "label": v[0], "unit": v[1], "lo": v[2][0], "hi": v[2][1], "does": v[3]}
+                      for k, v in ABILITIES.items()],
+        "ally_kinds": [{"key": k, "label": v[0], "unit": v[1], "lo": v[2][0], "hi": v[2][1], "does": v[3]}
+                       for k, v in ALLY_KINDS.items()],                         # round 18
+        "triggers": [{"key": k, "label": v[0], "unit": v[1], "lo": (v[2] or (0, 0))[0], "hi": (v[2] or (0, 0))[1],
+                      "when": v[3]} for k, v in TRIGGERS.items()],
+        "max_allies": MAX_ALLIES, "uses_min": ALLY_USES[0], "uses_max": ALLY_USES[1],
+        "lit_kinds": [{"value": "all", "label": "All lit"}, {"value": "rotate", "label": "A few, moving on"},
+                      {"value": "random", "label": "A few at random"}],
+        "music_slots": [{"key": k, "label": MUSIC_LABELS[k], "tip": MUSIC_TIPS.get(k, ""), "file": cfg["music"].get(k, ""),
+                         "files": {str(m): cfg["music"].get(music_key(k, m), "") for m in range(1, MUSIC_MODES_MAX + 1)}}
+                        for k in MUSIC_SLOTS],
+        "music_modes": _music_mode_names(project),
+        "bonus_looks": [{"value": k, "label": LOOK_LABELS[k]} for k in BONUS_LOOKS],
+        "bonus_moves": [{"value": "stay", "label": "Stay put"}, {"value": "hit", "label": "Move when hit"},
+                        {"value": "time", "label": "Move in time"}, {"value": "both", "label": "Both"}],
+        "idle_max": IDLE_MAX, "idle_step": IDLE_STEP,
+        "size_min": SIZE[0], "size_max": SIZE[1],
+        "card_min": CARD[0], "card_max": CARD[1],
+        "victory_min": VICTORY[0], "victory_max": VICTORY[1],
+        "loading_min": LOADING[0], "loading_max": LOADING[1],
+        "colour_presets": [{"value": c, "label": n} for c, n in PRESET_COLOURS],
+        "outlines": [{"value": k, "label": n} for k, n, _h in OUTLINES],
+        "font_parts": [{"key": k, "label": n} for k, n in FONT_PARTS],
+        "font_faces": [{"value": k, "label": n} for k, n, _p in FONT_FACES if k == "standard" or face_file(k)]
+                      + [{"value": v, "label": "%s (not on this computer: Standard is used)" % dict(
+                          (k, n) for k, n, _p in FONT_FACES)[v]}
+                         for v in dict.fromkeys(cfg["fonts"].values()) if v in _FACE_KEYS and v != "standard"
+                         and not face_file(v)],
+        "fsize_min": FIGHTER_SIZE[0], "fsize_max": FIGHTER_SIZE[1],
+        "hold_min": SPECIAL_HOLD[0], "hold_max": SPECIAL_HOLD[1],
+        "zoom_min": FRAME_ZOOM[0], "zoom_max": FRAME_ZOOM[1],
+        "max_fighters": MAX_FIGHTERS, "max_places": MAX_LOCATIONS, "bonus_max": BONUS_MAX,
+        "swap_min": SWAP_EVERY[0], "swap_max": SWAP_EVERY[1],
+    }
+
+
+def _music_mode_names(project):
+    """Round 6: the music modes the Music section offers (1..MUSIC_MODES_MAX), named as the card's music modes are."""
+    names = []
+    try:
+        from . import sound_modes as _SM
+        names = list(_SM.load(project).names or [])
+    except Exception:                                   # noqa: BLE001 - unreadable: numbers only
+        names = []
+    out = []
+    for m in range(1, MUSIC_MODES_MAX + 1):
+        n = names[m - 1] if m - 1 < len(names) and names[m - 1] else ""
+        out.append({"value": str(m), "label": "%d: %s" % (m, n) if n else "Music mode %d" % m})
+    return out

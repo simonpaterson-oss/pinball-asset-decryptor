@@ -74,6 +74,7 @@ static void say(const char *fmt, ...)
     putchar('\n');
 }
 @PORT@
+static void gshot_line(const char *s) { (void)s; }   /* PAD-2153's game shot bits: not this test's */
 @MAPS@
 @GATE@
 
@@ -278,8 +279,13 @@ static void challenge_ball_start(void) {}
 static volatile int chg_end_owed;                    /* PAD-663's, not under test here */
 static volatile long chg_game_tid;
 static void chg_end_ball_now(const char *from) {}
+static volatile int toy_owed_n;                      /* PAD-2074's toy moves owed to the game's bus call, none here */
+static void toy_owed_run(int from_bus) {}
+static struct { volatile int due; } shs;             /* PAD-2078's challenge serve kept back, none here */
+static void shs_serve_now(const char *from) {}
 @SWITCHES@
 @DISPATCH@
+static void bcard_event(unsigned id) {}           /* PAD-2142's teammate card, not under test here */
 static void coop_bonus_end(void) {}                  /* PAD-1028's, not under test here */
 static void prc_bonus_seen(void) {}                  /* PAD-2004's practice menu, not under test here */
 static void on_team_dispatch(unsigned *r) {}         /* PAD-1052's, not under test here */

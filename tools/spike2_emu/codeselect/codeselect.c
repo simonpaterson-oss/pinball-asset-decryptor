@@ -125,7 +125,16 @@
 /* boot_menu=hidden: how long the start-up screen waits for the right flipper,
  * and what it says (Simon, 2026-11-22: "The short menu is OK at power up") */
 #define PEEK_MS 2500
+#ifdef SEL_COIN_DOOR
+/* Spike 3 (PAD-2141): the menu cannot read the flippers, so the coin door's SELECT opens it */
+#define PEEK_TEXT "Hold SELECT on the coin door for the boot menu"
+#define PEEK_EV   EV_SELECT
+#define PEEK_KEY  "SELECT"
+#else
 #define PEEK_TEXT "Hold the right flipper for the boot menu"
+#define PEEK_EV   EV_RIGHT
+#define PEEK_KEY  "the right flipper"
+#endif
 /* select.sh --reboot's note: the game asked for the menu (CODESELECT_MENU_FLAG overrides) */
 #define MENU_FLAG "/data/codeselect.menu"
 /* the service menus' BOOT MENU / BOOT MENU TIMER: the card's one value, kept by padmenu.so (menu_rows=on) */
@@ -2196,9 +2205,11 @@ int main(int argc, char **argv)
     if (o.tables) snprintf(tables, sizeof tables, "%s", o.tables);
     else snprintf(tables, sizeof tables, "/dump/tables/%s/switch_list.txt",
                   getenv("PAD_GAME") ? getenv("PAD_GAME") : "");
-    /* hw reads node 1 bit 2 off the wire, so there the button is always
-     * possible; padsw needs the list to name it */
-    action = !strcmp(o.input, "hw") ? 1 : input_padsw_has_action(tables);
+    /* hw reads node 1 bit 2 off the wire, so there the button is possible
+     * unless the card says the cabinet has none (action=off: the Home
+     * Editions, the beatles, Iron Maiden, PAD-2217); padsw needs the list to
+     * name it */
+    action = c.no_action ? 0 : !strcmp(o.input, "hw") ? 1 : input_padsw_has_action(tables);
     /* the snapshot is what the PLAYER sees: boot_display's -invert compensates
      * for an LCD mounted upside down, so it is applied only when asked for */
     invert = o.invert >= 0 ? o.invert : snapshot ? 0 : detect_invert();
@@ -2327,6 +2338,9 @@ int main(int argc, char **argv)
     icfg.nodebus = o.nodebus;
     icfg.spi = o.spi;
     icfg.preamble_full = !strcmp(o.preamble, "full");
+    icfg.start_node = c.start_node;     /* -1 = node 1 bit 11 */
+    icfg.start_bit = c.start_bit;
+    icfg.no_action = c.no_action;
     if (o.padsw) snprintf(padsw, sizeof padsw, "%s", o.padsw);
     else snprintf(padsw, sizeof padsw, "%s", getenv("PAD_SW_SHM") ? getenv("PAD_SW_SHM") : "/dump/padsw");
     icfg.padsw = padsw;
@@ -2413,7 +2427,7 @@ int main(int argc, char **argv)
     /* (the input backend was opened before the sound: see THE AUDIO SECTION) */
     /* the backend is the authority once it exists: padsw may resolve its table
      * later than the probe above could, and --input none has no buttons */
-    action = input_has(in, EV_ACTION);
+    action = !c.no_action && input_has(in, EV_ACTION);
     /* the bring-up's last step (the game's 0x1d7e3c after its audio init), then
      * the amplifiers back on now that the stream is running - no-ops off hw */
     if (audio_up) input_hw_bridge(in, 0x0b, 0x06);
@@ -2506,13 +2520,13 @@ int main(int argc, char **argv)
             gfx_text_center(&g, font, px, g.w / 2, (int)(718 * s), cut, L.th.rgb[TH_FOOTER]);
         }
         screen_texture(&g, &egl, headless, invert);
-        sel_say("boot menu hidden: %d ms to hold the right flipper, else card %d (%s)",
-                PEEK_MS, home + 1, conf_card_face(&c, home)->title);
+        sel_say("boot menu hidden: %d ms to hold %s, else card %d (%s)",
+                PEEK_MS, PEEK_KEY, home + 1, conf_card_face(&c, home)->title);
         while (!g_stop && !want) {
             long long now = sel_now_ms();
             while ((ev = input_poll(in, now)) != EV_NONE)
-                if (ev == EV_RIGHT) want = 1;
-            if (input_held(in, EV_RIGHT)) want = 1;
+                if (ev == PEEK_EV) want = 1;
+            if (input_held(in, PEEK_EV)) want = 1;
             if (now >= until) break;
             audio_pump(au, now);
             present(&g, &egl, headless, invert);
@@ -2520,10 +2534,10 @@ int main(int argc, char **argv)
         }
         if (!want) {
             chosen = home;
-            sel_say("boot menu hidden: no right flipper - booting card %d", chosen + 1);
+            sel_say("boot menu hidden: no %s - booting card %d", PEEK_KEY, chosen + 1);
             goto testcard_done;
         }
-        sel_say("boot menu hidden: right flipper - the menu opens");
+        sel_say("boot menu hidden: %s - the menu opens", PEEK_KEY);
     }
 
     /* the menu comes up here, and again on the way back from the TEST CARD ENTRY */
@@ -2707,7 +2721,7 @@ menu_again:
         /* padsw resolves its switch list a moment into the run, so the Action
          * button can appear (or, on a list rewritten under us, go away) after
          * the first frame: repaint the footer when it does */
-        if (input_has(in, EV_ACTION) != action) {
+        if ((!c.no_action && input_has(in, EV_ACTION)) != action) {
             action = !action;
             sel_log("footer: ACTION button %s%s", action ? "resolved" : "no longer resolved",
                     c.footer_set ? " (the conf's own footer= is drawn either way)" : "");

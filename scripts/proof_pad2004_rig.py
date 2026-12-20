@@ -21,6 +21,19 @@ then START MENU, and the game must end. --players 2 adds a second player at the 
 practice"): each step until the cursor reaches the entry runs at 0.05x with 12 screenshots back to back (b<step>_NN.png),
 so the frame it arrives on is caught; its caption must read PRACTICE from the first frame.
 
+--save-most <s> / --save-start <n> (PAD-2068): PRACTICE BALL SAVE's top on the machine and its start (1 = Off); with
+--practice, mode.log's "ball save" line shows the seconds a practice ball got.
+
+--idle-most <s> / --idle-start <n> (PAD-2069 round 2): with --idle, PRACTICE AUTO QUIT's top on the machine and its
+start (1 = 0 s, 4 = 15 s); mode.log's AUTO QUIT line shows the seconds the clock waited.
+
+--slow [speed] (round 9, with --gap): the gap shot at 0.2x speed (or the one given) for 5 s of the game's time, about 65 ms of the game's time a frame, so a
+flash between the cover and the battle's intro (DoomWalrus666's video on v1.794.3: the attract's Insider slide) is caught.
+
+--gap (round 8, DoomWalrus666: "if a new mode is selected, the main menu attract mode is shown briefly before the new
+mode is started"): after REPLAY and NEW MODE are picked the screen is shot back to back for 9 s
+(12_gap_<round>_<n>_<ms>.png): no frame may show the attract, only the cover (PRACTICE and the mode's name), then ball 1.
+
 --scoop (round 7, DoomWalrus666: REPLAY / NEW MODE "should both be treated like a brand new game", and "City Select should
 never be available ... during Practice"): after REPLAY and NEW MODE the next game is filmed (10_next_N.png: BALL 1, score
 0) and the scoop (switch 53) closed 1.5 s; mode.log must say the battle rule did not hear it (11_scoop_N.png).
@@ -43,6 +56,10 @@ P.RIG_HELPER = P.RIG_HELPER.replace("PAD-1668", "PAD-2004").replace(
     '    tilt)    python3 modes/newbuild/vmdrive.py tilt "$CFG" ;;\n'
     '    endmode) touch "$ROOT/dump/practice.end" && chmod 666 "$ROOT/dump/practice.end" && echo asked ;;\n'
     '    start)   python3 plunge.py start ;;\n'
+    '    door)    python3 -c "import sys, padsw; m = padsw.open_block(); padsw.take(m, [33]); '
+    'print(\\"door closed\\" if sys.argv[1] == \\"1\\" else \\"door open\\", padsw.set_confirmed(m, 33, int(sys.argv[1])))" "$2" ;;\n'
+    '    alive)   ps -eo pid,stat,etime,args | grep -E "qemu" | grep "padslots/%(slot)s" | grep -v grep | cut -c1-90 ;;\n'
+    '    speed)   python3 padspeed.py "$2" >/dev/null; echo speed $2 ;;\n'
     '    burst)   python3 padspeed.py 0.05 >/dev/null; python3 swpoke.py 60 2500 & '
     'for i in 01 02 03 04 05 06 07 08 09 10 11 12; do bash glshot.sh "$2/b${3}_$i.png"; done; wait; '
     'python3 padspeed.py 1 >/dev/null ;;\n'
@@ -95,7 +112,20 @@ def main():
     VMB.refresh(project, log=say)
     with open(os.path.join(project, ".extract_source.json"), "w", encoding="utf-8") as f:
         json.dump({"input_path": CARD, "input_name": os.path.basename(CARD), "card_version": VER}, f)
-    SM.save(project, {"on": ["mode_select", "practice_save"], "values": {"practice_save": 4}})   # round 7: 15 s
+    # round 7: 15 s; PAD-2068: --save-most <s> (the row's top) and --save-start <n> (the row's start, 1 = Off)
+    psave = {"on": ["mode_select", "practice_save"], "values": {"practice_save": int(
+        sys.argv[sys.argv.index("--save-start") + 1]) if "--save-start" in sys.argv else 4}}
+    if "--save-most" in sys.argv:
+        psave["most"] = {"practice_save": int(sys.argv[sys.argv.index("--save-most") + 1])}
+    if "--idle" in sys.argv:                   # PAD-2069: PRACTICE AUTO QUIT at 15 s (index 4), nothing pressed
+        psave["on"].append("practice_idle")
+        psave["values"]["practice_idle"] = (int(sys.argv[sys.argv.index("--idle-start") + 1])
+                                            if "--idle-start" in sys.argv else 4)
+        if "--idle-most" in sys.argv:          # PAD-2069 round 2: the row's top, the owner's pick
+            psave.setdefault("most", {})["practice_idle"] = int(sys.argv[sys.argv.index("--idle-most") + 1])
+    SM.save(project, psave)
+    result["practice_save"] = SM.load(project)["values"].get("practice_save"), SM.most_of(project, "practice_save")
+    result["practice_idle"] = SM.load(project)["values"].get("practice_idle"), SM.most_of(project, "practice_idle")
     result["ticked"] = SM.MSEL_KEY in SM.on_keys(project)
     with open(os.path.expandvars(r"%APPDATA%\pinball_decryptor\settings.json"), encoding="utf-8") as f:
         codes = json.load(f).get("preview_codes", [])
@@ -142,6 +172,12 @@ def main():
         result["tryit"] = {"state": ts.get("state"), "reason": ts.get("reason")}
         if (ts.get("state") or "") != "live":
             return 2
+        if "--door" in sys.argv:                             # PAD-2193: what the Emulate tab says once Try it is live
+            try:
+                em = state(url).get("emulate", {}) or {}
+                say("emulate:", json.dumps(em, default=str)[:900])
+            except Exception as e:                           # noqa: BLE001
+                say("emulate state:", e)
         ln, _m = P.wait_line(rig, r"practice mode: (armed|off)", 300, keep)
         result["armed"] = ln
         say("armed:", ln)
@@ -152,6 +188,8 @@ def main():
         if BALL:
             rc = ball_way(rig, result, keep, stock, want)
             return rc
+        if "--door-stock" in sys.argv:                       # PAD-2193 control: no practice game at all
+            return door_stock(rig, result, keep)
         for _ in range(3):
             say("coin", rig("coin").strip()[-80:])
         time.sleep(3)
@@ -289,7 +327,7 @@ def reset_flow(rig, result, keep):
     def lines():
         for ln in rig.new_lines():
             keep.append(ln)
-            if re.search(r"practice mode:|start a mode:|in_game|handicap: Start|challenge: the ball", ln):
+            if re.search(r"practice mode:|start a mode:|in_game|handicap: Start|challenge: the ball|AUTO QUIT", ln):
                 log.append(ln.strip()[-200:])
                 say("  ", ln.strip()[-160:])
                 yield ln
@@ -298,6 +336,8 @@ def reset_flow(rig, result, keep):
     running = None
     while time.time() - t0 < 90 and not running:
         running = next((x for x in list(lines()) if "is running" in x or "not seen running" in x), None)
+        if "--idle" in sys.argv and "--menu-reset" in sys.argv:   # PAD-2069: flippers used in the ball, the menu's
+            rig("press", 60, 120)                                  # own clock must end it
         time.sleep(2)
     result["running"] = running
     time.sleep(6)
@@ -316,7 +356,10 @@ def reset_flow(rig, result, keep):
             return 1
         time.sleep(3)
         rig.shot("5_menu.png")
-    say("reset: Start + left flipper held 3 s", rig("both", 3000, 36, 60).strip()[-80:])
+    if "--idle" in sys.argv:                      # PAD-2069: no button at all, the PRACTICE AUTO QUIT clock ends it
+        say("idle: no flipper pressed, waiting for PRACTICE AUTO QUIT")
+    else:
+        say("reset: Start + left flipper held 3 s", rig("both", 3000, 36, 60).strip()[-80:])
     t1, out, menu, shots = time.time(), None, None, 0
     while time.time() - t1 < 75:
         for x in lines():
@@ -329,6 +372,11 @@ def reset_flow(rig, result, keep):
             shots += 1
         if out and shots >= 2:
             break
+    if "--idle" in sys.argv:
+        quit_ = [x for x in log if "AUTO QUIT" in x]
+        result["auto_quit"] = quit_
+        say("auto quit lines: %d" % len(quit_))
+        out = next((x for x in log if "in_game 1 -> 0" in x), None) if quit_ else None   # it can beat the wait
         time.sleep(2)
     result["menu_after_reset"], result["out_of_game"] = menu, out
     say("after the reset: out of the game %s, practice menu %s" % (bool(out), bool(menu)))
@@ -360,14 +408,20 @@ def reset_flow(rig, result, keep):
     return 0 if out and not menu and began and not stray else 1
 
 
+POP_BUMPER = 49                                           # Godzilla's pop bumper (switch_list.txt): scores, moves no shot
+
+
 def practice_flow(rig, result, keep, left, right):
     """Round 2: the practice game to its menus - REPLAY, then NEW MODE (one step on), then START MENU (game over)."""
     seen = result.setdefault("practice", [])
     pend = []
 
-    def watch(pattern, secs, tap=0, end_after=0):
-        t0, last_tap, last_end = time.time(), 0, time.time()
+    def watch(pattern, secs, tap=0, end_after=0, score=0):
+        t0, last_tap, last_end, last_score = time.time(), 0, time.time(), 0
         while time.time() - t0 < secs:
+            if score and time.time() - last_score > score:
+                rig("press", POP_BUMPER, 40)              # a score now and then: the game holds its timers for an idle player
+                last_score = time.time()
             if end_after and time.time() - last_end > end_after:
                 last_end = time.time()                    # the rig's ball never drains: launch it, tilt it away, drain it
                 say("  plunge", rig("plunge").strip()[-80:])
@@ -401,6 +455,24 @@ def practice_flow(rig, result, keep, left, right):
             time.sleep(1.5)
         return None
 
+    if "--door" in sys.argv:                              # PAD-2193: the coin door on the practice menu
+        return door_flow(rig, result, keep, watch, left, right)
+    if "--timeout" in sys.argv:                           # round 8: the battle's timer alone ends it, then the menu
+        t4 = time.time()
+        ln = None
+        for k in range(30):                               # the timer filmed every 10 s
+            rig.shot("13_timer_%03ds.png" % int(time.time() - t4))
+            ln = watch(r"practice mode: .+ (the battle's timer is at 0|ended - flippers off|every player has played)", 10,
+                       tap=10, score=2)
+            if ln:
+                break
+        result["timeout_end"] = ln.strip()[-220:] if ln else ""
+        result["timeout_after_s"] = int(time.time() - t4)
+        rig.shot("13_timeout_end.png")
+        ln = watch(r"practice mode: the menu shows", 120)
+        rig.shot("14_timeout_menu.png")
+        result["timeout_menu"] = bool(ln)
+        return 0 if ln and "the battle's timer is at 0" in result["timeout_end"] else 1
     for n, choice in enumerate(("REPLAY", "NEW", "START"), 1):
         ln = watch(r"practice mode: the menu shows", 480, tap=50, end_after=60)
         if not ln:
@@ -450,6 +522,18 @@ def practice_flow(rig, result, keep, left, right):
             rig.shot("9_next_game.png")
             result["game_over"] = [x for x in after if re.search(r"game_over|game over", x) and "no game over" not in x]
             return 0 if result["reset_ran"] and not result["ball_end_left_running"] and not result["game_over"] else 1
+        if "--gap" in sys.argv:                           # round 8: no attract between the pick and ball 1
+            slow = 0.0                                    # round 9: --slow [speed] (0.2x: a shot every ~65 ms of game time)
+            if "--slow" in sys.argv:
+                a = sys.argv[sys.argv.index("--slow") + 1:]
+                slow = float(a[0]) if a and re.match(r"^0?\.\d+$", a[0]) else 0.2
+                rig("speed", slow)
+            t3, k = time.time(), 0
+            while time.time() - t3 < (5.0 / slow if slow else 9):
+                k += 1
+                rig.shot("12_gap_%d_%02d_%05dms.png" % (n, k, int((time.time() - t3) * 1000)))
+            if slow:
+                rig("speed", 1)
         ln = watch(r"practice mode: (round \d+ - |a new game begins)", 40)   # round 7: a new game, from ball 1
         if not ln:
             return 1
@@ -469,6 +553,131 @@ def practice_flow(rig, result, keep, left, right):
             time.sleep(3)
             say("plunge", rig("plunge").strip()[-120:])
     return 1
+
+
+def door_flow(rig, result, keep, watch, left, right):
+    """PAD-2193 (DoomWalrus666: at the practice menu he opened the coin door and the service menu did not come up; he
+    closed it, took START MENU, and at the start menu the coin door froze the machine): at the first practice menu the
+    door is opened and Select pressed, then the door shut, START MENU taken, and at the start menu the door opened and
+    Select pressed again. Each step shot; the game must stay alive (its frames change) and the service menu show."""
+    import hashlib
+
+    def frames(tag):
+        rig.shot("%s_a.png" % tag)
+        time.sleep(2.5)
+        rig.shot("%s_b.png" % tag)
+        h = []
+        for k in "ab":
+            try:
+                with open(os.path.join(rig.out, "%s_%s.png" % (tag, k)), "rb") as f:
+                    h.append(hashlib.md5(f.read()).hexdigest())
+            except OSError:
+                return False                               # no shot: the game's glass stopped (glshot timed out)
+        return h[0] != h[1]
+
+    def logs(secs):
+        t0, got = time.time(), []
+        while time.time() - t0 < secs:
+            for ln in rig.new_lines():
+                keep.append(ln)
+                if re.search(r"practice mode:|service|coin door|door", ln, re.I):
+                    got.append(ln.strip()[-200:])
+                    say("  ", ln.strip()[-160:])
+            time.sleep(1)
+        return got
+
+    d = result.setdefault("door", {})
+    if not watch(r"practice mode: the menu shows", 480, tap=50, end_after=60):
+        say("no practice menu came")
+        return 1
+    time.sleep(1.5)
+    rig.shot("d0_menu.png")
+    if "--no-menu-door" in sys.argv:                       # control: the menu left alone, the door only at attract
+        d["menu_select_alive"] = True
+    else:
+        sel_only = "--menu-select-only" in sys.argv       # Select on the menu with the door left shut
+        if not sel_only:
+            say(rig("door", 0).strip())
+        d["menu_door_open"] = logs(4)
+        rig.shot("d1_menu_door_open.png")
+        rig("press", 25, 300)                              # Service Select
+        d["menu_select"] = logs(6)
+        d["menu_select_alive"] = frames("d2_menu_select")
+        for _ in range(6):                                 # Back out of whatever came up
+            rig("press", 28, 200)
+            time.sleep(0.8)
+        if not sel_only:
+            say(rig("door", 1).strip())
+        d["menu_door_closed"] = logs(5)
+        rig.shot("d3_menu_door_closed.png")
+    for _ in range(2):                                     # START MENU, as he did
+        rig("press", right, 150)
+        watch(r"the menu shows", 20)
+    time.sleep(1)
+    rig("both", 300, left, right)
+    d["start_menu"] = logs(25)
+    return door_attract(rig, d, frames, logs)
+
+
+def door_attract(rig, d, frames, logs):
+    """PAD-2193: at attract after the game ended, the coin door opened and Select pressed; the game must go on."""
+    d["attract_alive"] = frames("d4_attract")
+    say(rig("door", 0).strip())
+    d["attract_door_open"] = logs(4)
+    rig.shot("d5_attract_door_open.png")
+    rig("press", 25, 300)
+    d["attract_select"] = logs(6)
+    d["attract_select_alive"] = frames("d6_attract_select")
+    for _ in range(6):
+        rig("press", 28, 200)
+        time.sleep(0.8)
+    say(rig("door", 1).strip())
+    d["attract_closed"] = logs(5)
+    d["after_alive"] = frames("d7_after")
+    d["qemu"] = rig("alive").strip()
+    say("door result:", json.dumps({k: v for k, v in d.items() if not isinstance(v, list)}))
+    return 0 if d["menu_select_alive"] and d["attract_select_alive"] and d["after_alive"] else 1
+
+
+def door_stock(rig, result, keep):
+    """PAD-2193 control: a stock game (coins, Start, the ball launched), ended by the game's own reset (Start held with
+    the left flipper), then the coin door and Select at attract as door_flow does."""
+    import hashlib
+    d = result.setdefault("door", {})
+    for _ in range(3):
+        rig("coin")
+    say("start", rig("start").strip()[-80:])
+    time.sleep(15)
+    say("plunge", rig("plunge").strip()[-80:])
+    time.sleep(10)
+    rig.shot("s1_game.png")
+    say("reset", rig("both", 3000, 36, 60).strip()[-80:])  # Start + left flipper held 3 s
+    t0 = time.time()
+    while time.time() - t0 < 25:
+        keep.extend(rig.new_lines())
+        time.sleep(1)
+
+    def frames(tag):
+        rig.shot("%s_a.png" % tag)
+        time.sleep(2.5)
+        rig.shot("%s_b.png" % tag)
+        h = []
+        for k in "ab":
+            try:
+                with open(os.path.join(rig.out, "%s_%s.png" % (tag, k)), "rb") as f:
+                    h.append(hashlib.md5(f.read()).hexdigest())
+            except OSError:
+                return False
+        return h[0] != h[1]
+
+    def logs(secs):
+        t1 = time.time()
+        while time.time() - t1 < secs:
+            keep.extend(rig.new_lines())
+            time.sleep(1)
+        return []
+    d["menu_select_alive"] = True
+    return door_attract(rig, d, frames, logs)
 
 
 if __name__ == "__main__":

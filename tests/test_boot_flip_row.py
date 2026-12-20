@@ -2,13 +2,14 @@
 to enable or disable the right flipper action"): a Service menu tab row the owner ticks, which the Write puts in the
 game's own menu (1 Off, 2 after 20 s, 3 after 60 s), and ``padmenu.cfg`` beside the mode runtime saying where its value
 is, for padmenu.so (codeselect/test/padmenu_flip_test.sh proves the reading under qemu)."""
+from tests import stern_cards
 import inspect
 import os
 
 import pytest
 
 CARDS = os.environ.get("PAD494_CARDS", r"D:\Pinball\images\Stern\spike2")
-LE116 = os.path.join(CARDS, "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw")
+LE116 = stern_cards.in_library(CARDS, "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -81,7 +82,7 @@ def test_the_write_puts_the_row_and_its_file_on_the_card():
     from pinball_decryptor.plugins.stern import mode_write as MW
     src = inspect.getsource(E)
     assert "flip_menu = (_BootFlipMenu(log) if not _is_spike3(disk_f)" in src
-    assert "spk_menu, flip_menu,\n                                              show_menu, timer_menu, online_menu, hist_menu, msel_menu, psave_menu, *extra_menus," in src
+    assert "spk_menu, flip_menu,\n                                              show_menu, timer_menu, online_menu, hist_menu, msel_menu, psave_menu, pidle_menu, *extra_menus," in src
     assert "mode_plan.flip_file = flip_cfg" in src
     assert "settings_cfg or flip_cfg or hist_cfg\n                         or msel_cfg)):" in src                # the runtime's files go on for this row alone too
     assert "or flip_cfg or hist_cfg or msel_cfg):" in src

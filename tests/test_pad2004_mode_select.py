@@ -311,7 +311,7 @@ def test_round_2_the_practice_game():
     turn = _lift(src, "static void prc_ball_end(")
     assert "if (p < players) {" in turn and "prc_menu(&mode)" in turn
     assert re.search(r"prc\.menu = 1;\s*how = prc_menu\(&mode\);\s*prc\.menu = 0;", turn)
-    assert re.search(r"if \(how == 2\) \{\s*chg_balls_set\(ball\);", turn)
+    assert re.search(r"if \(how >= 2\) \{[^\n]*\n\s*chg_balls_set\(ball\);", turn)   # PAD-2193: 3 too
     assert turn.count("chg_balls_set(ball + 1u);") == 2
     menu = _lift(src, "static int prc_menu(")
     assert 'fn("proc_sleep")' in menu and "fl_hold(1)" in menu and "pm_message_restore(MSEL_MSG_ID);" in menu
@@ -349,7 +349,7 @@ def test_round_5_mode_names_follow_the_projects_text():
     assert MSel.follow_text("Battle vs Ebirah", {}) == "Battle vs Ebirah"
     assert MSel.follow_text("Battle vs Ebirah", {"g": [("EBIRAH", "EBIRAH")]}) == "Battle vs Ebirah"
     eng = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pinball_decryptor", "plugins", "stern", "engine.py"), encoding="utf-8").read()
-    assert "text_edits=text_edits, save_menu=psave_menu, project=assets_dir)" in eng and "_MSel.follow_text(m[\"label\"], text_edits)" in eng
+    assert "text_edits=text_edits, save_menu=psave_menu, idle_menu=pidle_menu, project=assets_dir)" in eng and "_MSel.follow_text(m[\"label\"], text_edits)" in eng
 
 
 def test_round_4_the_row_is_off_and_on_stored_0_and_1():
@@ -483,7 +483,7 @@ def test_round7_replay_and_new_mode_begin_a_new_game():
     fresh = _lift(src, "static int prc_fresh(")
     assert "!sg_have || !lb_start_game || !prc_reset_fn" in fresh and "prc_off(" in fresh
     change = _lift(src, "static unsigned prc_change(")
-    assert change.index("if (how == 2) return prc_to_start(") < change.index("if (prc_fresh(mode, players))") \
+    assert change.index("if (how == 2) return prc_to_start(") < change.index("if (!prc_fresh(mode, players))") \
         < change.index("prc.round++;")
     assert "own_challenge[k].stock == i + 1" in _lift(src, "static int prc_own_of(")
 
@@ -523,7 +523,7 @@ def test_round7_practice_ball_save_row(project):
     from pinball_decryptor.plugins.stern import menu_settings as MS
     from pinball_decryptor.plugins.stern import service_menu as SM
     from pinball_decryptor.webui.tabs import svcmenu as SV
-    assert MSel.SAVE_SECONDS == (0, 5, 10, 15, 20, 30, 45, 60) and MSel.SAVE_NAMES[0] == "Off"
+    assert MSel.SAVE_SECONDS == tuple(range(0, 61, 5)) and MSel.SAVE_NAMES[0] == "Off"   # PAD-2068: 5 s steps
     assert len(MSel.SAVE_HELP) <= 63 and MSel.SAVE_DEFAULT == 1                 # Off by default
     assert MS.SETTINGS[MS.PRACTICE_SAVE][1:] == ("PRACTICE BALL SAVE", "Practice Ball Save", 16)
     assert "Off by default" in MSel.SAVE_WHERE
@@ -533,7 +533,7 @@ def test_round7_practice_ball_save_row(project):
     assert not [w for w in SM.wanted(path) if w[0] == MSel.SAVE_KEY]
     SM.save(path, {"on": [MSel.KEY, MSel.SAVE_KEY], "values": {MSel.SAVE_KEY: 4}})
     got = [w for w in SM.wanted(path) if w[0] == MSel.SAVE_KEY]
-    assert got and got[0][1] == 8 and got[0][3]["from_zero"] and got[0][3]["default"] == 4   # the owner's start: 15 s
+    assert got and got[0][1] == 13 and got[0][3]["from_zero"] and got[0][3]["default"] == 4   # the owner's start: 15 s
     labels, start = SV._values_of(MSel.SAVE_KEY, SV._switched_off(MSel.SAVE_KEY, path))
     assert labels == list(MSel.SAVE_NAMES) and start == 1
     text = MSel.cfg_text(0x1000, save_row=0x2000, save_adj=17)
@@ -545,13 +545,64 @@ def test_round7_the_runtime_adds_the_seconds_at_launch():
     from pinball_decryptor.plugins.stern import mode_select as MSel
     src = _rt()
     secs = _lift(src, "static unsigned prc_save_secs(")
-    table = tuple(int(x) for x in re.search(r"s\[\] = \{([^}]*)\}", secs).group(1).split(","))
-    assert table == MSel.SAVE_SECONDS                                            # the row's index means the same
+    assert "return secs > 120 ? 120 : secs;" in secs                           # PAD-2068: the row stores seconds
+    assert MSel.SAVE_CEILING == 120
     tick = _lift(src, "static void prc_save_tick(")
     assert "psv.given = 1;" in tick and "pm_ball_save(total)" in tick and "adj_chain(psv.adj)" in tick
     assert "psv.given = 0;" in _lift(src, "static void prc_start_ball(")       # once a practice ball
     assert "prc_save_tick();" in _lift(src, "static void prc_tick(")
     assert 'str_starts(p, "save_row ")' in src and 'str_starts(p, "save_adj ")' in src
+
+
+def test_pad2068_the_owner_picks_the_rows_top(project):
+    """PAD-2068 (DoomWalrus666: "The author in PAD should be able to determine which value is the maximum available in
+    the machine service menu"): the row steps by 5 s up to the owner's top, and stores the seconds (the machine shows
+    them: it showed 0 to 7 for an index before)."""
+    from pinball_decryptor.plugins.stern import mode_select as MSel
+    from pinball_decryptor.plugins.stern import menu_settings as MS
+    from pinball_decryptor.plugins.stern import service_menu as SM
+    from pinball_decryptor.plugins.stern import engine as E
+    from pinball_decryptor.webui.tabs import svcmenu as SV
+    assert MSel.SAVE_MOST_DEFAULT == 60 and max(MSel.SAVE_MOSTS) == MSel.SAVE_CEILING == 120
+    assert all(m % MSel.SAVE_STEP == 0 for m in MSel.SAVE_MOSTS)
+    assert MS.STEPS[MS.PRACTICE_SAVE] == MSel.SAVE_STEP and MS.low_of({"from_zero": True}, 13) == 0
+    assert MS.ceiling_of(MS.PRACTICE_SAVE, {"help_text": MSel.SAVE_HELP}) == len(MSel.save_seconds(120)) == 25
+    assert MSel.save_seconds(30) == (0, 5, 10, 15, 20, 25, 30) and MSel.save_names(90)[-2:] == ("85", "90")
+    assert MSel.save_seconds(77) == MSel.SAVE_SECONDS                          # not a top on offer: 60
+    path, _side = project
+    SM.save(path, {"on": [MSel.KEY, MSel.SAVE_KEY], "most": {MSel.SAVE_KEY: 120}})
+    assert SM.most_of(path, MSel.SAVE_KEY) == 120
+    got = [w for w in SM.wanted(path) if w[0] == MSel.SAVE_KEY]
+    assert got[0][1] == 25 and got[0][2][-1] == "120" and got[0][3]["from_zero"]
+    SM.save(path, {"on": [MSel.KEY, MSel.SAVE_KEY], "most": {MSel.SAVE_KEY: 30}, "values": {MSel.SAVE_KEY: 20}})
+    got = [w for w in SM.wanted(path) if w[0] == MSel.SAVE_KEY]
+    assert got[0][1] == 7 and got[0][3]["default"] == 7                          # a start above the top: the top
+    labels, _start = SV._values_of(MSel.SAVE_KEY, SV._switched_off(MSel.SAVE_KEY, path))
+    assert labels == ["Off", "5", "10", "15", "20", "25", "30"]
+    SM.save(path, {"on": [MSel.KEY, MSel.SAVE_KEY], "most": {MSel.SAVE_KEY: 60}})
+    assert SM.load(path)["most"] == {} and SM.most_of(path, MSel.SAVE_KEY) is None   # the default is not stored
+    SM.save(path, {"most": {MSel.SAVE_KEY: 33, "handicap": 90, "x": True}})
+    assert SM.load(path)["most"] == {}                                          # only a known row and top
+    job = E._PracticeSaveMenu(lambda *a, **k: None, 90)
+    assert job.count == 19 and job.names[-1] == "90" and job.wanted()[0] == MSel.SAVE_KEY
+
+
+def test_pad2068_the_tab_sets_the_top(project, monkeypatch):
+    """PAD-2068: the Service menu tab's row carries the tops on offer and the one picked; set_most keeps a known one."""
+    from pinball_decryptor.plugins.stern import mode_select as MSel
+    from pinball_decryptor.plugins.stern import service_menu as SM
+    from pinball_decryptor.webui.tabs import svcmenu as SV
+    path, _side = project
+    SM.save(path, {"on": [MSel.KEY, MSel.SAVE_KEY]})
+    tab = SV.ServiceMenuTab.__new__(SV.ServiceMenuTab)
+    saved = []
+    monkeypatch.setattr(tab, "_project", lambda: path, raising=False)
+    monkeypatch.setattr(tab, "_save", lambda p, d, what: (saved.append(what), SM.save(p, d)), raising=False)
+    assert tab.set_most(MSel.SAVE_KEY, 90) is True and SM.most_of(path, MSel.SAVE_KEY) == 90
+    assert tab.set_most(MSel.SAVE_KEY, 33) is False and tab.set_most("handicap", 90) is False
+    assert saved == ["most of Practice Ball Save"]
+    row = next(r for r in tab._settings(path) if r["key"] == MSel.SAVE_KEY)
+    assert row["mosts"] == list(MSel.SAVE_MOSTS) and row["most"] == 90 and len(row["values"]) == 19
 
 
 @needs_cc
@@ -568,3 +619,273 @@ int main(void)
     subprocess.run([CC, "-Wall", "-Werror", "-o", str(tmp_path / "t"), str(tmp_path / "t.c")], check=True)
     out = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "23 0 120 5"
+
+
+def test_pad2069_practice_auto_quit_row(project):
+    """PAD-2069 (DoomWalrus666: "practice mode stops and resets to the start menu if the flippers have not been used for
+    15 seconds", "Allow the author in pad to determine how many seconds"): PRACTICE AUTO QUIT beside Practice Mode,
+    0 (off) to 120 s in steps of 5, 15 s where it starts unless the owner picks another start on the tab."""
+    from pinball_decryptor.plugins.stern import mode_select as MSel
+    from pinball_decryptor.plugins.stern import menu_settings as MS
+    from pinball_decryptor.plugins.stern import service_menu as SM
+    from pinball_decryptor.webui.tabs import svcmenu as SV
+    assert (MSel.IDLE_STEP, MSel.IDLE_MAX, MSel.IDLE_VALUES) == (5, 120, 25) and MS.STEPS[MSel.IDLE_KEY] == 5
+    assert MS.ceiling_of(MSel.IDLE_KEY, {"help_text": MSel.IDLE_HELP}) == MSel.IDLE_VALUES   # a row may offer all 25
+    assert MS.ceiling_of(MSel.SAVE_KEY, {"help_text": MSel.SAVE_HELP}) == MSel.SAVE_CEILING // MSel.SAVE_STEP + 1
+    assert len(MSel.IDLE_HELP) <= 63
+    assert MS.SETTINGS[MS.PRACTICE_IDLE][1:] == ("PRACTICE AUTO QUIT", "Practice Auto Quit", 16)
+    assert len(MS.SETTINGS[MS.PRACTICE_IDLE][1]) <= len(MS.SETTINGS[MS.PRACTICE_SAVE][1])
+    assert SM.PIDLE_KEY == MSel.IDLE_KEY and SM.PIDLE_KEY in SM.TICK_KEYS
+    assert SM.ENGINE_ORDER.index("practice_idle") == SM.ENGINE_ORDER.index("practice_save") + 1
+    assert any("practice_idle" in keys for _n, keys, _s in SM.DEFAULT_FOLDERS)
+    path, _side = project
+    SM.save(path, {"on": [MSel.IDLE_KEY]})                                       # alone: not on the card
+    assert not [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY]
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY]})
+    got = [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY]
+    assert got and got[0][1] == 25 and got[0][3]["from_zero"] and not got[0][2]
+    labels, start = SV._values_of(MSel.IDLE_KEY, SV._switched_off(MSel.IDLE_KEY, path))
+    assert labels[0] == "0" and labels[-1] == "120" and labels[start - 1] == "15"   # 15 s unless changed
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY], "values": {MSel.IDLE_KEY: 7}})  # the author's own: 30 s
+    got = [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY]
+    assert labels[got[0][3]["default"] - 1] == "30"
+    text = MSel.cfg_text(0x1000, idle_row=0x3000)
+    assert "idle_row 0x00003000\n" in text and "idle_row" not in MSel.cfg_text(0x1000)
+    rows = {k: (n, w) for k, n, w in SV.SETTINGS}
+    assert rows["practice_idle"][0] == "Practice Auto Quit" and rows["practice_idle"][1] == MSel.IDLE_WHERE
+    assert "15 seconds" in MSel.IDLE_WHERE and "Practice Mode" in MSel.IDLE_WHERE
+
+
+def test_pad2069_round2_the_owner_picks_the_top(project, monkeypatch):
+    """PAD-2069 round 2 (DoomWalrus666: "Can the author please define the maximum in PAD? The operator is offered the
+    choice in service menu up to the maximum set in PAD"): PRACTICE AUTO QUIT's top is the owner's pick, 120 by default."""
+    from pinball_decryptor.plugins.stern import mode_select as MSel
+    from pinball_decryptor.plugins.stern import service_menu as SM
+    from pinball_decryptor.webui.tabs import svcmenu as SV
+    assert SM.PIDLE_KEY in SM.MOST_KEYS and SM.most_default(SM.PIDLE_KEY) == 120 == max(MSel.IDLE_MOSTS)
+    assert [MSel.idle_values(m) for m in (10, 30, 120, 33, None)] == [3, 7, 25, 25, 25]
+    path, _side = project
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY], "most": {MSel.IDLE_KEY: 30}})
+    assert SM.most_of(path, MSel.IDLE_KEY) == 30
+    got = [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY][0]
+    assert got[1] == 7 and got[3]["default"] == 4                              # 0 .. 30, starts at 15
+    labels, _start = SV._values_of(MSel.IDLE_KEY, SV._switched_off(MSel.IDLE_KEY, path))
+    assert labels[0] == "0" and labels[-1] == "30"
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY], "most": {MSel.IDLE_KEY: 10}})
+    got = [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY][0]
+    assert got[1] == 3 and got[3]["default"] == 3                              # 15 is past the top: 10
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY], "most": {MSel.IDLE_KEY: 20}, "values": {MSel.IDLE_KEY: 9}})
+    got = [w for w in SM.wanted(path) if w[0] == MSel.IDLE_KEY][0]
+    assert got[1] == 5 and got[3]["default"] == 5                              # the start, 40 s, past the top: 20
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY], "most": {MSel.IDLE_KEY: 120}})
+    assert SM.load(path)["most"] == {} and SM.most_of(path, MSel.IDLE_KEY) is None   # the default is not stored
+    SM.save(path, {"on": [MSel.KEY, MSel.IDLE_KEY]})
+    tab = SV.ServiceMenuTab.__new__(SV.ServiceMenuTab)
+    saved = []
+    monkeypatch.setattr(tab, "_project", lambda: path, raising=False)
+    monkeypatch.setattr(tab, "_save", lambda p, d, what: (saved.append(what), SM.save(p, d)), raising=False)
+    assert tab.set_most(MSel.IDLE_KEY, 45) is True and SM.most_of(path, MSel.IDLE_KEY) == 45
+    assert tab.set_most(MSel.IDLE_KEY, 33) is False and saved == ["most of Practice Auto Quit"]
+    row = next(r for r in tab._settings(path) if r["key"] == MSel.IDLE_KEY)
+    assert row["mosts"] == list(MSel.IDLE_MOSTS) and row["most"] == 45 and len(row["values"]) == 10
+    save_row = next(r for r in tab._settings(path) if r["key"] == MSel.SAVE_KEY)
+    assert save_row["most"] == MSel.SAVE_MOST_DEFAULT                          # Ball Save's own default untouched
+    assert "second box" in MSel.IDLE_WHERE and "120 by default" in MSel.IDLE_WHERE
+
+
+def test_pad2069_the_write_carries_it():
+    from pinball_decryptor.plugins.stern import engine as E
+    src = inspect.getsource(E)
+    assert "pidle_menu = (_PracticeIdleMenu(log, _SvM_f.most_of(assets_dir, _SvM_f.PIDLE_KEY))" in src
+    assert src.count("save_menu=psave_menu, idle_menu=pidle_menu)") == 2
+    assert "idle_row = idle_menu.setting.live if idle_menu is not None and idle_menu.ok else None" in src
+
+
+def test_pad2069_the_runtime_quits_a_practice_game_left_alone():
+    src = _rt()
+    tick = _lift(src, "static int prc_idle_tick(")
+    assert "prc_sw(msel.left) || prc_sw(msel.right)" in tick and "!pm_in_game()" in tick
+    assert "prc.state == PRC_ENDED" in tick
+    assert "mk(id + 50u, prc_reset_proc, 0)" in tick and 'prc_off("PRACTICE AUTO QUIT' in tick
+    assert tick.index("prc.reset_at = now | 1;") < tick.index("prc_off(")       # nothing of ours after the reset
+    assert "if (prc_idle_tick()) return;" in _lift(src, "static void prc_tick(")
+    assert "pidle.press = pm_ms() | 1;" in _lift(src, "static void prc_start_ball(")
+    assert "pidle.press = pm_ms() | 1;" in _lift(src, "static void prc_begin(")
+    edge = _lift(src, "static void msel_edge(unsigned id, unsigned level, unsigned flags, unsigned polarity)\n{")
+    assert edge.index("pidle.press = pm_ms() | 1;") < edge.index("if (!mpk.open")  # every press, pick open or not
+    menu = _lift(src, "static int prc_menu(")
+    assert "prc_idle_due(pm_ms(), idle, prc_idle_secs())" in menu and "if (l || rr || a) idle = pm_ms() | 1;" in menu
+    assert 'str_starts(p, "idle_row ")' in src
+    secs = _lift(src, "static unsigned prc_idle_secs(")
+    assert "PRC_IDLE_MAX_S" in secs and "#define PRC_IDLE_MAX_S 120u" in src
+
+
+@needs_cc
+def test_pad2069_the_idle_clock(tmp_path):
+    code = "#include <stdio.h>\n" + _lift(_rt(), "static int prc_idle_due(") + r"""
+int main(void)
+{
+    printf("%d %d %d %d %d %d\n", prc_idle_due(20001, 5001, 15), prc_idle_due(20000, 5001, 15),
+           prc_idle_due(99999, 5001, 0), prc_idle_due(99999, 0, 15), prc_idle_due(5000, 5001, 15),
+           prc_idle_due(4294967295ul, 4294962001ul, 5));
+    return 0;
+}
+"""
+    (tmp_path / "t.c").write_text(code)
+    subprocess.run([CC, "-Wall", "-Werror", "-o", str(tmp_path / "t"), str(tmp_path / "t.c")], check=True)
+    out = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "1 0 0 0 0 1"
+
+
+def test_round8_a_cover_hides_the_attract_between_the_pick_and_the_new_game():
+    """DoomWalrus666: after NEW MODE "the main menu attract mode is shown briefly before the new mode is started"."""
+    src = _rt()
+    change = _lift(src, "static unsigned prc_change(")
+    assert change.index("if (how < 2) prc_cover(mode);") < change.index("prc_screen(0);")   # PAD-2193: 3 as 2
+    assert 'if (!prc_fresh(mode, players)) prc_cover_down("the round plays on in this game");' in change
+    screen = _lift(src, "static void prc_screen(")
+    assert "if (!prc_cover_at) pm_gfx_clear();" in screen           # the cover stays when the menu goes down
+    cover = _lift(src, "static void prc_cover(")
+    assert "pm_gfx_box(0, 0, 1360.0f, 768.0f, 0x000000u, 1.0f, 0);" in cover   # opaque: nothing of attract shows
+    begin = _lift(src, "static void prc_begin(")
+    assert begin.index("prc_cover_hold();") < begin.index("prc.on = 1;")      # round 9: held, not dropped, at ball 1
+    assert "prc_cover_down(" not in begin
+    assert "prc_cover_tick();" in _lift(src, "static void prc_tick(")
+    assert "#define PRC_COVER_MS 12000u" in src
+
+
+def test_round9_the_cover_stays_until_the_games_own_clip_is_on_the_glass():
+    """DoomWalrus666 on v1.794.3 (video): as the PRACTICE cover went, the attract's Insider Connected slide showed for a
+    moment before the battle's intro - the cover went at ball 1, before the game had asked for its start film."""
+    src = _rt()
+    asked = _lift(src, "static void sf_asked(")
+    assert asked.index("prc_cover_clip(name);") < asked.index("if (!sf_armed")      # every clip of the game's
+    hold = _lift(src, "static void prc_cover_hold(")
+    assert "prc_cover_ball = pm_ms() | 1ul;" in hold and "pm_gfx_clear" not in hold
+    clip = _lift(src, "static void prc_cover_clip(")
+    assert "if (!prc_cover_at || !prc_cover_ball || prc_cover_clip_at) return;" in clip   # only after ball 1, first one
+    tick = _lift(src, "static void prc_cover_tick(")
+    assert "prc_cover_due(pm_ms(), prc_cover_ball, prc_cover_clip_at)" in tick
+    down = _lift(src, "static void prc_cover_down(")
+    assert "prc_cover_at = prc_cover_ball = prc_cover_clip_at = 0;" in down
+
+
+@needs_cc
+def test_round9_cover_due_waits_for_the_clip_and_its_first_frames(tmp_path):
+    code = ("#include <stdio.h>\n#define PRC_COVER_CLIP_MS 500u\n#define PRC_COVER_BALL_MS 3000u\n"
+            + _lift(_rt(), "static int prc_cover_due(") + r"""
+int main(void)
+{
+    printf("%d %d %d %d %d %d\n",
+           prc_cover_due(5000, 0, 0),          /* no ball 1 yet: stays */
+           prc_cover_due(5100, 5001, 0),       /* ball 1, no clip yet: stays */
+           prc_cover_due(5534, 5001, 5035),    /* clip asked 499 ms ago: stays */
+           prc_cover_due(5535, 5001, 5035),    /* 500 ms after the clip: down */
+           prc_cover_due(8000, 5001, 0),       /* 2999 ms, no clip: stays */
+           prc_cover_due(8001, 5001, 0));      /* 3000 ms, no clip: down anyway */
+    return 0;
+}
+""")
+    (tmp_path / "t.c").write_text(code)
+    subprocess.run([CC, "-Wall", "-Werror", "-o", str(tmp_path / "t"), str(tmp_path / "t.c")], check=True)
+    out = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "0 0 0 1 0 2"
+
+
+@needs_cc
+def test_round8_the_cover_lapses_after_12_s_and_never_at_once(tmp_path):
+    code = "#include <stdio.h>\n#define PRC_COVER_MS 12000u\n" + _lift(_rt(), "static int prc_cover_lapsed(") + r"""
+int main(void)
+{
+    printf("%d %d %d %d\n", prc_cover_lapsed(5000, 5001), prc_cover_lapsed(17000, 5001),
+           prc_cover_lapsed(17001, 5001), prc_cover_lapsed(99999, 0));
+    return 0;
+}
+"""
+    (tmp_path / "t.c").write_text(code)
+    subprocess.run([CC, "-Wall", "-Werror", "-o", str(tmp_path / "t"), str(tmp_path / "t.c")], check=True)
+    out = subprocess.run([str(tmp_path / "t")], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "0 0 1 0"
+
+
+def test_round8_a_battle_whose_time_is_up_ends_the_practice_ball():
+    """DoomWalrus666: "When a mode timer reaches zero, the mode is over" - a practice battle whose timer read more
+    than 0 this ball and reads 0 now ends the ball there (flippers off, then the menu), not ~5 s later when the game
+    has stopped the battle and the rule's quiet wait has run."""
+    src = _rt()
+    tick = _lift(src, "static void prc_tick(")
+    i = tick.index("r = prc_battle_left(prc.mode);")
+    j = tick.index("r = prc_running(prc.mode);", i)
+    body = tick[i:j]
+    assert "if (r > 0) prc.tleft = r;" in body and "!r && prc.tleft > 0 && pm_in_game()" in body
+    assert "prc_end_ball();" in body and "return;" in body
+    assert tick.index("if (stock_ball_ends != prc.ends)") < i       # a drain first is still the game's own end
+    assert "prc.tleft = -1;" in _lift(src, "static void prc_start_ball(")  # a timer seen above 0 counts for this ball only
+    left = _lift(src, "static int prc_battle_left(")
+    for need in ('"battle_timer_at"', '"battle_timer_left_at"', '"battle_timer_full_at"', "prc_battle_slot(i) < 0",
+                 "roster_battle_obj(msel_mode[i].n)", "prc_readable(t + (unsigned)left_at, 4)",
+                 "if (!full || full > 600u || left > full) return -1;"):
+        assert need in left, need
+    slot = _lift(src, "static int prc_battle_slot(")
+    assert 'str_eq(msel_mode[i].route, "rule")' in slot and "battle_own_stop_slots" in slot
+    assert "prc_battle_stopped" not in src
+    # the practice titles (the latest builds, whose start menus carry the modes); Pro 1.15 has no start-menu frame
+    for port in ("godzilla_le-1.16.port", "godzilla_pro-1.16.port"):
+        text = _port(port)
+        for line in ("value battle_timer_at        0x5c", "value battle_timer_left_at   0x2c",
+                     "value battle_timer_full_at   0x30", "value roster_slots", "data rule_battle",
+                     "value battle_own_stop_slots", "site stock_rule_get"):
+            assert line in text, (port, line)
+
+
+def test_round8_pro_115_carries_no_practice_menu_so_no_timer_values():
+    text = _port("godzilla_pro-1.15.port")
+    assert "site  challenge_menu_frame" not in text and "battle_timer_at" not in text
+
+
+def test_pad2168_a_refused_runtime_install_says_do_not_use_the_card(monkeypatch):
+    """PAD-2168 (DoomWalrus666 on v1.809.1): the installer refused battleidle.cfg, the Write said only "this card
+    carries no modes, ...", and the card went in the machine with the game program's menu rows ("Setting 1") and
+    co-op screens but no runtime to run them. The failure now says plainly not to use the card."""
+    from pinball_decryptor.plugins.stern import engine as E
+    from pinball_decryptor.plugins.stern import mode_write as MW
+
+    def refuse(*a, **k):
+        raise RuntimeError("[mode] refused: battleidle.cfg is not a file the mode runtime reads")
+    monkeypatch.setattr(MW, "install_p2", refuse)
+    lines = []
+    rec, ok = E._install_modes("card.raw", {"names": ["m"], "coop": 1, "payload": {}, "p2_epoch": 0}, 1, 1,
+                               lambda msg, level="info": lines.append((level, msg)))
+    assert (rec, ok) == (None, False)
+    errs = [m for lvl, m in lines if lvl == "error"]
+    assert "this card carries no modes and co-op play" in errs[0] and "battleidle.cfg" in errs[0]
+    assert errs[1] == ("Modes: the game's own changes that need it are already on the card, so its menus and "
+                       "screens will look wrong. Do not use this card: fix the issue above and Write again.")
+
+
+def test_pad2193_the_practice_menu_gives_way_to_the_coin_door():
+    """PAD-2193 (DoomWalrus666: on the practice menu the open coin door brought no service menu, and after START MENU
+    the coin door at the start menu froze the machine): the open door takes START MENU, a Service Select ends the
+    game as its own (no reset of ours under the service menu), and PRACTICE AUTO QUIT waits for both."""
+    from pinball_decryptor.plugins.stern import cabinet_buttons as CB
+    assert CB.INPUT_BUTTONS[-1] == "door" and "COIN DOOR INTERLOCK" in CB.DOOR_NAMES
+    assert CB.input_lines({"left": 60, "right": 59, "service": 25, "door": 33})[-2:] == [
+        "input service 25", "input door 33"]
+    src = _rt()
+    assert 'if (str_eq(nm, "door")) { door_id = id; return 1; }' in src
+    door = _lift(src, "static int prc_door_open(")
+    assert "prc_door_shut_seen = 1;" in door and "return prc_door_shut_seen;" in door   # open only after seen shut
+    menu = _lift(src, "static int prc_menu(")
+    assert "if (pm_service_presses() != svc0) {" in menu and "at = 3;" in menu
+    assert 'how = "for the open coin door"; at = 2;' in menu and "PRC_DOOR_MS" in menu
+    assert "return at == 0 ? 0 : at;" in menu
+    change = _lift(src, "static unsigned prc_change(")
+    assert "if (how < 2) prc_cover(mode);" in change
+    three = change[change.index("if (how == 3) {"):]
+    assert three.index("chg_balls_set(ball);") < three.index("return coop_change_game(r0, r1, r2, r3);")
+    assert "prc_off(" not in three[:three.index("return")]          # the balls-per-game answer holds till the end
+    assert "prc_to_start" not in three[:three.index("}")]
+    assert "if (how >= 2) {" in _lift(src, "static void prc_ball_end(")
+    tick = _lift(src, "static int prc_idle_tick(")
+    assert "pm_service_presses() != pidle.svc" in tick and "|| prc_door_open()) {" in tick
+    assert "pidle.svc = pm_service_presses();" in _lift(src, "static void prc_begin(")

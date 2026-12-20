@@ -11,7 +11,9 @@ and [Multi-boot cards](multi-boot.md).
 
 - **Games:** 6 (Houdini, Oktoberfest, Hot Wheels, Legends of Valhalla, Galactic Tank Force, Barry-O's BBQ)
 - **Reads:** `.pkg` (AES-256-CBC encrypted ZIP)
-- **Tabs:** Extract, Write, Replace Audio, Replace Video, Emulate
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Scenes, Color Profile, Write, Mod Pack, Default Settings, Compare,
+  Emulate, Modes, Video Modes, Network, Visual Pinball
 
 - **One key opens every title.** The game tree is an encrypted ZIP behind
   a small header, and a single static key decrypts every title from 2020
@@ -25,7 +27,9 @@ and [Multi-boot cards](multi-boot.md).
 
 - **Games:** 4 (Labyrinth, Dune, Winchester, Bon Jovi)
 - **Reads:** `.fun`
-- **Tabs:** Extract, Write, Mod Pack, Replace Audio, Replace Video, Emulate, Multi-boot
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Scenes, Color Profile, Write, Mod Pack, Compare, Emulate,
+  Multi-boot, Modes, Video Modes, Network, Visual Pinball
 
 - **Needed for recent firmware.** From the April 2026 firmware (Winchester
   4/29, Dune 5/13) BOF ships a custom Godot pack no public extractor reads,
@@ -75,7 +79,8 @@ and [Multi-boot cards](multi-boot.md).
 
 - **Games:** 6 (Pinball Magic, Airborne, Breakshot, Flipper Football, Kingpin, Big Bang Bar), every version PinMAME runs
 - **Reads:** `.zip` (MAME ROM dumps; the zip can have any name, the version is read from the ROMs inside)
-- **Tabs:** Extract (Basic and Capture)
+- **Tabs:** Extract, Compare
+- **Inside the tabs:** PinMAME capture
 
 Basic extract reads every sound out of the sound ROMs (u28-u31) and writes
 each one whole as a WAV in `audio/`, with `audio/sounds.csv` listing them
@@ -88,7 +93,9 @@ per scene, and needs libpinmame too.  You supply the ROMs.
 
 - **Games:** 5 (Medieval Madness Remake, AFM Remake, MB Remake, Pulp Fiction, Cactus Canyon)
 - **Reads:** `.img` (the raw bootable installer image; Cactus Canyon ships on a microSD master, so image the whole card to `.img`)
-- **Tabs:** Extract, Write, Mod Pack, Replace Audio
+- **Tabs:** Extract, Replace Audio, Replace Images, Replace Text, Color
+  Profile, Write, Mod Pack, Compare, Modes, Video Modes
+- **Inside the tabs:** Flash, Auto-transcribe
 
 The installer `.img` nests three disk images inside each other, with no
 encryption. The app opens all three; you get the game's asset tree.
@@ -158,7 +165,8 @@ encryption. The app opens all three; you get the game's asset tree.
 
 - **Games:** 16 (Lethal Weapon 3, Jurassic Park, Tales from the Crypt, Star Trek 25th Anniversary, Hook, Teenage Mutant Ninja Turtles, Batman, The Who's Tommy, Guns N' Roses, WWF Royal Rumble, etc.)
 - **Reads:** `.zip` (MAME ROM dumps)
-- **Tabs:** Capture (Extract)
+- **Tabs:** Extract
+- **Inside the tabs:** PinMAME capture
 
 These games keep their DMD animations compressed in the ROM, readable only
 by the game's own code. So Extract runs the game in attract mode under
@@ -172,7 +180,10 @@ per scene.
 
 - **Games:** 2 (The Big Lebowski, Alice's Adventures in Wonderland)
 - **Reads:** The Big Lebowski: `.zip` (full + delta updates); Alice: `.img` (Clonezilla auto-installer)
-- **Tabs:** Extract, Write, Apply Delta, Mod Pack, Replace Audio, Replace Video, Emulate
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Color Profile, Write, Mod Pack, Default Settings, Compare, Emulate,
+  Multi-boot, Modes, Video Modes, Network, Visual Pinball
+- **Inside the tabs:** Apply Delta, Direct SSD
 
 - **Unencrypted.** Both games ship plain files.
 - **The Big Lebowski:** give Extract a full image plus the deltas you need
@@ -182,6 +193,10 @@ per scene.
   with an optional dot-matrix look, and re-encodes back into `.cdmd`.
 - **Alice:** the game disk is rebuilt from the Clonezilla image, with no
   WSL needed. An option converts its ProRes `.mov` videos to H.264 MP4.
+- **Network (The Big Lebowski):** with Remote access on, the update you
+  build lets this PC log in to the machine, Send it later updates and
+  look after its settings and logs. Alice can't take it: it has no update
+  to carry it.
 - **Emulate DP** plays either game from its disk image: see
   [Emulate](emulate.md#dutch-pinball).
 
@@ -189,7 +204,11 @@ per scene.
 
 - **Games:** 12 (Wonka, GnR, Hobbit, Wizard of Oz, Avatar, Sonic the Hedgehog, etc.)
 - **Reads:** `.iso` Clonezilla image, or **directly from the game SSD**
-- **Tabs:** Extract, Write, Mod Pack, Replace Audio, Replace Video, Replace Images, Emulate, Multi-boot
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Color
+  Profile, Write, Mod Pack, Default Settings, Compare, Emulate, Key Server,
+  Multi-boot, Modes, Attract, Video Modes, Network, Service Menu, Expression
+  Lights, Visual Pinball
+- **Inside the tabs:** Direct SSD, Flash
 
 - **No dongle needed** to extract or write, on every title including the
   Sonic-era engine. The app recognises each title's scheme from the image.
@@ -244,20 +263,70 @@ If the game hides its crypto entirely, the run saves a `jjp_diagnostics`
 archive instead. Sending that file is how a new title gets added; it is how
 Sonic's support was worked out.
 
+## Pedretti Gaming
+
+- **Games:** 2 (Funhouse 2.0, "Rudy's Nightmare", the FAST and PinSound kit for a Williams Funhouse; Tales of the Arabian Nights Remake)
+- **Reads:** `.code` (the Funhouse 2.0 kit's USB update, e.g. `pinball-fh2-10.code`), `.zip` (a Tales of the Arabian Nights Remake update from Pedretti's support site)
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Color Profile, Write, Mod Pack, Compare
+
+### Funhouse 2.0
+
+Extract decodes the kit's two sound packs into the `sound packs` folder:
+`Funhouse_20` holds the 2.0 game's voices, sounds and music, and
+`Funhouse_Original` holds the original 1990 game's sounds, Ed Boon's callouts
+included. Swap any 2.0 sound on the Audio tab, with your own file or one of
+the original ones.
+
+Write makes a small update holding only what you changed. Copy it to
+the root of the kit's USB stick and turn the machine on, as with the kit's
+own updates. It goes on top of the installed game, so extract the full 1.0
+update (`pinball-fh2-10.code`) rather than the 1.1 patch, which has no
+sounds in it.
+
+Its clips and pictures can be swapped too, on the Video and Images tabs. A
+new clip is made the same size and frame rate as the old one. The game
+checks these files each time it starts, so Write also puts the game program
+in the update, with the new files' checks written in. The font pictures
+can't be changed.
+
+Keep the update file of the newest version the kit runs (such as 1.1) next
+to the one you extracted: Write then builds on that version's program.
+
+### Tales of the Arabian Nights Remake
+
+Extract its update zip. Its 350 sounds come out as WAV files in the
+`sounds` folder, and its 1,287 display pictures as PNG files in the
+`pictures` folder. Swap any of them on the Audio and Images tabs.
+
+A new sound plays to its end, even when it is longer than the old one. A
+new picture is scaled to the old one's size, and its see-through parts stay
+see-through.
+
+Write makes a full update zip with your changes in it. Unzip it, copy its
+`update` folder to an empty USB drive and plug the drive into the USB cable
+inside the coin door. Then pick 2026 REMAKE MENU, NETWORK, UPDATE FROM USB
+DRIVE in the machine's menu.
+
 ## Pinball Brothers
 
 - **Games:** 4 (ABBA, Alien, Queen, Predator)
 - **Reads:** `.upd`, `.iso` (Clonezilla)
-- **Tabs:** Extract, Write, Apply Delta, Mod Pack, Replace Audio, Replace Video, Emulate
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Color Profile, Write, Mod Pack, Default Settings, Compare, Emulate,
+  Modes, Attract, Video Modes, Network, Expression Lights, Visual Pinball
+- **Inside the tabs:** Apply Delta
 
-**Emulate PB** plays Predator, Alien and ABBA from their files on this PC,
-with a virtual switch window. Queen is not supported yet.
+**Emulate PB** plays Predator, Alien, ABBA and Queen from their update
+files on this PC, with a virtual playfield. Alien and Queen can also start
+from their restore `.iso`.
 
 ## Sega (Whitestar DMD)
 
-- **Games:** 18 (Apollo 13, GoldenEye, Twister, Independence Day, Space Jam, The Lost World, The X-Files, Starship Troopers, Godzilla, South Park, Star Wars Trilogy, plus the Sega-on-Data-East-hardware titles Maverick, Frankenstein, Baywatch, Batman Forever)
+- **Games:** 19 (Apollo 13, GoldenEye, Twister, Independence Day, Space Jam, The Lost World, The X-Files, Starship Troopers, Godzilla, South Park, Star Wars Trilogy, plus the Sega-on-Data-East-hardware titles Maverick, Frankenstein, Baywatch, Batman Forever)
 - **Reads:** `.zip` (MAME ROM dumps)
-- **Tabs:** Capture (Extract)
+- **Tabs:** Extract
+- **Inside the tabs:** PinMAME capture
 
 The same as Data East: the 1994–99 games keep their animations compressed
 in the ROM, so Extract records them under PinMAME as per-scene MP4s with
@@ -267,7 +336,11 @@ sound. Needs libpinmame and ffmpeg; you supply the ROMs.
 
 - **Games:** 14 (Beetlejuice, Evil Dead, R&M, Halloween, Looney Tunes, etc.)
 - **Reads:** `.pkg`, `.ed`, `.scooby`, `.beetlejuice`, `.looney`, `.iso`, `.zip`
-- **Tabs:** Extract, Write, Mod Pack, Replace Audio, Replace Video, Emulate
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Scenes, Color Profile, Write, Mod Pack, Default Settings, Compare,
+  Emulate, Multi-boot, Modes, Attract, Video Modes, Network, Expression
+  Lights, Visual Pinball
+- **Inside the tabs:** Music ID
 
 - **Replace Video** lists every video the game ships in its own tree, in
   any container (Halloween alone has 242 `.webm`).
@@ -294,7 +367,13 @@ sound. Needs libpinmame and ffmpeg; you supply the ROMs.
 - **Reads:** raw SD-card `.img` / `.bin` / `.raw`, **directly from the SD card**,
   or (Extract only) **Stern's own update download**, the `<title>-<version>.spk.zip`
   from Stern's game-code page: no card or machine needed
-- **Tabs:** every tab the app has
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Scenes, Color Profile, Themes, Write, Mod Pack, Partition Explorer,
+  Default Settings, Compare, Emulate, Multi-boot, Test Card, Modes, Attract,
+  Video Modes, Play Options, Network, Plugins, Service Menu, Expression
+  Lights, Visual Pinball
+- **Inside the tabs:** Direct SD, Flash, Save card as image,
+  Auto-transcribe, Music ID
 
 Stern publishes Spike 2 and Spike 3 updates under the same `.spk.zip` name;
 the app tells them apart by what is inside. A Spike 2 package is not
@@ -354,15 +433,51 @@ decode and re-encode them bit-exact.
 - **Multi-boot** puts up to 16 games on one card: see [Multi-boot cards](multi-boot.md).
 
 **Older Stern generations:** the era switcher in the Stern card's header
-picks Spike 2, Spike 1, SAM or Whitestar. Architecture notes:
+picks Spike 2, Spike 3, Spike 1, SAM or Whitestar. Architecture notes:
 [docs/architecture/stern.md](../../docs/architecture/stern.md).
+
+## Stern Pinball (Spike 3)
+
+- **Games:** 9 (Star Wars 2025 Pro and LE, Star Wars (Elwin), Fallout LE, Pokémon LE and Pro, The Walking Dead Remastered LE, Transformers LE, AC/DC Remastered)
+- **Reads:** raw SD-card `.img` / `.bin` / `.raw`, **the SD card in a reader**,
+  or (Extract only) Stern's own `.spk.zip` update download
+- **Tabs:** Extract, Replace Audio, Replace Video, Replace Images, Replace
+  Text, Scenes, Color Profile, Themes, Write, Mod Pack, Partition Explorer,
+  Default Settings, Compare, Emulate, Multi-boot, Test Card, Modes, Attract,
+  Video Modes, Play Options, Network, Plugins, Service Menu, Expression
+  Lights, Visual Pinball
+- **Inside the tabs:** Direct SD (read only), Flash, Save card as image,
+  Auto-transcribe, Music ID
+
+A Spike 3 card is a Spike 2 card's game files inside an encrypted
+partition. The app unlocks it on this PC with keys you supply, so the tabs
+then work much as they do on Spike 2.
+
+- **Your own key opens the card.** Paste your board's OTP key or point at a
+  keyfile. It is checked once and kept for your user. A `.spk.zip` package
+  needs Stern's update keyfile instead.
+- **Write puts your edits back through the card's own encryption** onto a
+  copy of the card. The boot partition is never touched, so nothing needs
+  signing.
+- **Extract names the sounds** the game's Sound Test menu names, and
+  Auto-transcribe names the rest.
+- **The card in a reader** can be extracted in place or saved as an image.
+  Writing straight onto it is not offered: Write builds an image, and
+  Build / flash puts it on the card.
+- **Default Settings** sets the settings and high scores a fresh card boots
+  with. The menu-widening, coin-door and topper patches are Spike 2 only.
+- **Emulate** runs the card on this PC: see
+  [Emulate](emulate.md#stern-spike-3). **Multi-boot** puts several games on
+  one card: see [Multi-boot cards](multi-boot.md#stern-spike-3).
 
 ## Stern Pinball (Spike 1)
 
 - **Games:** 6 (WWE WrestleMania, KISS, Whoa Nellie!, Game of Thrones, Spider-Man VE, Ghostbusters)
 - **Reads:** Stern's update `.iso` (a raw MBR SD-card image), or a card dump (`.img`/`.bin`/`.raw`)
-- **Tabs:** Extract, Write, Replace Audio, Replace Images, Replace Text,
-  Default Settings, Mod Pack, Emulate
+- **Tabs:** Extract, Replace Audio, Replace Images, Replace Text, Write, Mod
+  Pack, Default Settings, Compare, Emulate, Modes, Video Modes, Visual
+  Pinball
+- **Inside the tabs:** Flash, Auto-transcribe, Music ID
 
 - **Fast extract.** Every sound is plain 16-bit PCM, so a whole card
   decodes in seconds, one WAV per sound. An unlisted title still extracts.
@@ -424,7 +539,9 @@ needed, so a PC with WSL but no distro can emulate.
 - **Games:** 26 (Mustang, Metallica, AC/DC, TRON: Legacy, The Walking Dead, Star Trek, X-Men, The Avengers, Avatar, Iron Man, Spider-Man, Batman: The Dark Knight, Indiana Jones, CSI, Family Guy, Shrek, Pirates of the Caribbean, World Poker Tour, etc.), every version PinMAME has (375)
 - **Reads:** the code update as Stern ships it for the USB stick: the `.bin` (The Walking Dead 1.05: `.ebi`), the `.zip` it comes in, or a MAME romset zip
 - **Writes:** a copy of that `.bin` with your sounds, pictures and animation frames in, for the game's USB update
-- **Tabs:** Extract, Replace Audio, Replace Images, Write, Mod Pack, Capture
+- **Tabs:** Extract, Replace Audio, Replace Images, Replace Text, Write, Mod
+  Pack, Compare
+- **Inside the tabs:** PinMAME capture, Auto-transcribe, Music ID
 
 | Extracted | Count on TRON | Replace notes |
 |---|---|---|
@@ -447,7 +564,8 @@ needed, so a PC with WSL but no distro can emulate.
 
 - **Games:** 17 (Monopoly, Elvis, The Lord of the Rings, The Sopranos, The Simpsons Pinball Party, Terminator 3, Ripley's Believe It or Not!, NASCAR, Austin Powers, Playboy, etc.)
 - **Reads:** `.zip` (MAME ROM dumps)
-- **Tabs:** Capture (Extract)
+- **Tabs:** Extract
+- **Inside the tabs:** PinMAME capture
 
 The same as Sega's Whitestar games: PinMAME records the DMD animations
 with their sound as MP4s. Pick the **WHITESTAR** era on the Stern card.
@@ -455,9 +573,10 @@ Needs libpinmame and ffmpeg; you supply the ROMs.
 
 ## Williams (WPC-era)
 
-- **Games:** 41 WPC titles (Attack From Mars, Medieval Madness, Twilight Zone, Theatre of Magic, Fish Tales, etc.)
+- **Games:** 44 WPC titles (Attack From Mars, Medieval Madness, Twilight Zone, Theatre of Magic, Fish Tales, etc.)
 - **Reads:** `.zip` (MAME ROM dumps)
-- **Tabs:** Extract (static and capture)
+- **Tabs:** Extract, Compare
+- **Inside the tabs:** PinMAME capture, Auto-transcribe
 
 Two extract paths, each with its own checkbox on the Extract tab.
 

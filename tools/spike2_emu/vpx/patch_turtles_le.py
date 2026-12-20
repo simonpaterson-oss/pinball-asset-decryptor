@@ -63,7 +63,8 @@ sys.path.insert(0, HERE)
 import vpxfile  # noqa: E402
 import vpxsounds  # noqa: E402
 
-MAP = os.path.join(HERE, "turtles_le.vpxmap.json")
+import vpxusermaps  # noqa: E402
+MAP = vpxusermaps.patcher_map(os.path.join(HERE, "turtles_le.vpxmap.json"), __name__)  # PAD-2097: a player's own map
 LAMP_ARRAY = 3000          # lamp numbers run to 1000 + 15 * 100 + 95
 
 
@@ -148,6 +149,10 @@ GLIDER_FEED_MS = 1000
 #: PAD-2066 (reopened again): a glider table patched before the attract ball waited out of
 #: sight gets Patch again; without it a ball sits on the glider's wire form before a game
 HIDDEN_MARK = "' PAD: the glider's attract ball waits out of sight on GLIDER LOCK OPTO, not on the wire form"
+#: PAD-2075: a TMNT LE table patched before the glider kept the van's attract ball for good gets Patch
+#: again; without it the first Action press after the skill shot let that ball onto the playfield as an
+#: extra ball, GLIDER LOCK OPTO opened, and the game stopped steering the glider for the rest of the ball
+KEEP_MARK = "' PAD: the glider keeps the van's attract ball for good; the Action button only turns the glider"
 
 
 #: PAD-2027 (reopened again): a table patched before VAN DOOR opened the van to the plunger gets Patch
@@ -156,6 +161,9 @@ DOOR_MARK = "' PAD: VAN DOOR opens the van to the plunger, as the machine's attr
 #: PAD-2066: a table patched before attract balls went into the van without waiting for VAN DOOR gets
 #: Patch again; without it the van never catches a ball and the attract plunges never stop
 ATTRACT_MARK = "' PAD: in attract every auto plunge goes into the van; in a game only while VAN DOOR is open"
+#: PAD-2079: a table patched before a Pizza Parlor shot stopped crossing VAN ENTER gets Patch again;
+#: on it the LE game served a ball for each shot and, in Training, let the shot ball back out: two balls
+VAN_ENTER_MARK = "' PAD: a Pizza Parlor shot lands on the lock without crossing VAN ENTER"
 
 
 def van_door_subs(m):
@@ -178,16 +186,23 @@ def van_door_subs(m):
     plunges come before any VAN DOOR, so on the table the van never took one and the
     plunges never stopped. So in attract (the flippers dead: vpmFlips.FlippersEnabled,
     the map's game_on solenoid) every ball going up the lane goes into the van, as the
-    rig's ball model has always sent them; in a game only while VAN DOOR is open."""
+    rig's ball model has always sent them; in a game only while VAN DOOR is open.
+    PAD-2075: and only a VAN DOOR the game fired during that game. One fired in attract,
+    still inside its window when the game started, would take the game's first ball
+    into the van before it reached SKILL SHOT (rig: the game fires none after Start)."""
     d = m.get("van_door")
     if not d:
         return []
     return [
         "",
         DOOR_MARK,
-        "Dim padVanDoorT : padVanDoorT = -1000000",
+        "' padVanDoorGame: the door opened during a game; one opened in attract takes no game ball (PAD-2075)",
+        "Dim padVanDoorT, padVanDoorGame : padVanDoorT = -1000000 : padVanDoorGame = False",
         "Sub PadVanDoor(Enabled)",
-        "\tIf Enabled Then padVanDoorT = GameTime",
+        "\tIf Enabled Then",
+        "\t\tpadVanDoorT = GameTime",
+        "\t\tpadVanDoorGame = PadGameOn",
+        "\tEnd If",
         "End Sub",
         ATTRACT_MARK,
         "' the flippers are live: a game is on (core.vbs follows the game_on solenoid)",
@@ -202,7 +217,7 @@ def van_door_subs(m):
         "Function PadVanDoorTakes",
         "\tPadVanDoorTakes = False",
         "\tIf ActiveBall.VelY >= 0 Then Exit Function",
-        "\tIf GameTime - padVanDoorT > %d Then" % d["open_ms"],
+        "\tIf GameTime - padVanDoorT > %d Or Not padVanDoorGame Then" % d["open_ms"],
         "\t\tIf PadGameOn Then Exit Function",
         "\tEnd If",
         "\tIf padVanUp + padVanComing >= 3 Then Exit Function        ' the van is full",
@@ -210,6 +225,7 @@ def van_door_subs(m):
         "\tvpmTimer.PulseSw 1084        ' VAN ENTER OPTO",
         "\tpadVanComing = padVanComing + 1 : padVanComeT = GameTime",
         "\tPadVanRollIn padVanUp + padVanComing",
+        "\tIf PadGameOn Then padVanDoorT = -1000000        ' one ball for each VAN DOOR pulse in a game (PAD-2094)",
         "\tPadVanDoorTakes = True",
         "End Function",
     ]
@@ -233,46 +249,48 @@ def glider_feed_subs(g):
     on the wire form before a game (the reporter: no ball rests there on the machine).
     It is kept out of sight as the glider's kept ball (glider_subs): GLIDER LOCK OPTO
     closes once it would have reached the deck, so the game still ends its attract van
-    cycle and takes Start. When the game turns the glider to a side, it comes out of
-    the `feed` kicker and rolls off that way, as a kept ball does."""
+    cycle and takes Start.
+    PAD-2075: it stays there for good. It came out of the `feed` kicker when the game
+    turned the glider, which the first Action press after SKILL SHOT does: an extra ball
+    on the playfield, and with GLIDER LOCK OPTO open the game centred the glider and
+    ignored the Action button for the rest of the ball. MEASURED on the rig (turtles_le
+    1.59, 2026-12-12): with 91 closed all game, every press steers it, ball after ball;
+    with 91 opened after Start, no press steers it; with 91 opened in attract the van
+    cycle starts again and Start is refused. A table with no glider keeps its ball the
+    same way."""
     opto = 1000 + g["opto"]
     head = ["", FEED_MARK]
     if "deck" in g:
         f = g["feed"]
         return head + [
             HIDDEN_MARK,
+            KEEP_MARK,
             "Function PadGliderWants",
             "\tPadGliderWants = Not padGlider91 And Not padGliderKept And GameTime - padGliderFeedT > %d"
             % (3 * GLIDER_FEED_MS),
             "End Function",
             "' the van's ball is the glider's kept ball: out of sight, on GLIDER LOCK OPTO once it",
-            "' would have reached the deck, back out of the %s kicker when the glider turns" % f["kicker"],
+            "' would have reached the deck, and there for good: turning the glider never lets it out",
             "Sub PadGliderFeed",
             "\tpadGliderFeedT = GameTime",
             "\tpadGliderKept = True",
+            "\tpadGliderVan = True",
             "\tpadGliderHeld.RemoveAll",
             "\tIf padGliderDir = 0 Then PadGliderSteer 0",
             "End Sub",
         ]
     return head + [
-        "' This table has no glider: its ball waits out of sight while GLIDER LOCK OPTO",
-        "' is closed, and leaves by the van kicker once the game turns the servo fully",
-        "' to the left (%d and below) or right (%d and above)." % (g["left_at_most"], g["right_at_least"]),
+        KEEP_MARK,
+        "' This table has no glider: its ball waits out of sight with GLIDER LOCK OPTO",
+        "' closed, for good. The game turns the servo with the Action button in a game;",
+        "' that never lets the ball out (PAD-2075).",
         "Dim padGliderBall, padGliderFeedT : padGliderBall = 0 : padGliderFeedT = 0",
         "Function PadGliderWants : PadGliderWants = (padGliderBall = 0) : End Function",
         "Sub PadGliderFeed : padGliderBall = 1 : padGliderFeedT = GameTime : End Sub",
         "Sub PadGliderTimer_Timer",
-        "\tDim lvl",
         "\tIf padGliderBall = 1 And GameTime - padGliderFeedT >= %d Then" % GLIDER_FEED_MS,
         "\t\tpadGliderBall = 2",
         "\t\tController.Switch(%d) = 1" % opto,
-        "\tElseIf padGliderBall = 2 Then",
-        "\t\tlvl = LampState(%d)" % g["servo"],
-        "\t\tIf lvl > 0 And (lvl <= %d Or lvl >= %d) Then" % (g["left_at_most"], g["right_at_least"]),
-        "\t\t\tpadGliderBall = 0",
-        "\t\t\tController.Switch(%d) = 0" % opto,
-        "\t\t\tsw41.CreateBall : sw41.Kick 190, 7",
-        "\t\tEnd If",
         "\tEnd If",
         "End Sub",
     ]
@@ -297,7 +315,9 @@ def glider_subs(g):
     comes down onto the deck, the parked one is taken off the table and counted as
     still on the glider (GLIDER LOCK OPTO stays closed), and the newcomer runs off to the
     side the glider last pointed (the model stays centred). When the game turns the
-    glider to a side, the kept ball comes back from the `feed` kicker and rolls off it."""
+    glider to a side, the kept ball comes back from the `feed` kicker and rolls off it.
+    PAD-2075: the van's attract ball (glider_feed_subs) is kept for good, so only a game
+    ball kept this way comes back."""
     x0, x1 = g["deck"]["x"]
     y0, y1 = g["deck"]["y"]
     z = g["deck"]["z_above"]
@@ -323,8 +343,9 @@ def glider_subs(g):
         "' padGliderLast: the side the glider last pointed (1 left, as the table starts, -1 right);",
         "' padGliderPass: the glider's flipper (not its model) turned that way for the passing ball",
         "' padGliderBackT: when the kept ball was sent back; GLIDER LOCK OPTO stays closed on its way",
-        "Dim padGliderKept, padGliderLast, padGliderPass, padGliderBackT",
-        "padGliderKept = False : padGliderLast = 1 : padGliderPass = False : padGliderBackT = -100000",
+        "' padGliderVan: the kept ball is the van's attract ball, kept for good (PAD-2075)",
+        "Dim padGliderKept, padGliderLast, padGliderPass, padGliderBackT, padGliderVan",
+        "padGliderKept = False : padGliderLast = 1 : padGliderPass = False : padGliderBackT = -100000 : padGliderVan = False",
         "Sub PadGliderStart",
         "\tpadGliderOn = 0",
         "\tOn Error Resume Next",
@@ -354,7 +375,7 @@ def glider_subs(g):
         "\tIf dir <> 0 Then",
         "\t\tpadGliderHeld.RemoveAll",
         "\t\tpadGliderLast = dir",
-        "\t\tIf padGliderKept Then        ' the kept ball comes back and rolls off this way",
+        "\t\tIf padGliderKept And Not padGliderVan Then        ' a kept game ball comes back and rolls off this way",
         "\t\t\tpadGliderKept = False",
         "\t\t\tpadGliderFeedT = GameTime : padGliderBackT = GameTime",
         "\t\t\tOn Error Resume Next",
@@ -507,14 +528,20 @@ def disc_subs(m):
 VAN_ROLL_MS = 240
 #: a ball shot into the upper section crosses each free switch above its place
 VAN_CROSS_MS = 80
+#: LOWER LOCK lets the ball on LOWER LOCK 1 out; the one on LOWER LOCK 2 drops onto LOWER LOCK 1
+#: this much later (the rig's ball model, VAN_DROP_S)
+VAN_DROP_MS = 100
+#: PAD-2094: a table whose lower lock section was a cvpmBallStack gets Patch again (see low_subs)
+LOW_MARK = "' PAD: the lock's lower section: a ball rolls over LOWER LOCK 2 onto LOWER LOCK 1, as on the machine"
 
 
-def roll_in_sub(up):
+def roll_in_sub(up, sub="PadVanRollIn", rest="PadVanRest"):
     """PadVanRollIn(place): a ball shot in crosses the free switches above
     `place` (UPPER LOCK n down to place+1, one at a time, so the game never
     counts more balls than will rest there) and rests on `place` (PadVanRest).
-    vpmTimer runs at 40 ms, so each switch is made for one tick."""
-    lines = ["Sub PadVanRollIn(place)", "\tSelect Case place"]
+    vpmTimer runs at 40 ms, so each switch is made for one tick. The lower
+    section's PadLowRoll is the same (PAD-2094)."""
+    lines = ["Sub %s(place)" % sub, "\tSelect Case place"]
     for place in range(1, len(up) + 1):
         lines.append("\tCase %d" % place)
         t = 0
@@ -522,7 +549,7 @@ def roll_in_sub(up):
             lines += ["\t\tvpmTimer.AddTimer %d, \"Controller.Switch(%d) = 1 '\"" % (t, n),
                       "\t\tvpmTimer.AddTimer %d, \"Controller.Switch(%d) = 0 '\"" % (t + VAN_CROSS_MS // 2, n)]
             t += VAN_CROSS_MS
-        lines.append("\t\tvpmTimer.AddTimer %d, \"PadVanRest '\"" % (t + VAN_CROSS_MS // 2))
+        lines.append("\t\tvpmTimer.AddTimer %d, \"%s '\"" % (t + VAN_CROSS_MS // 2, rest))
     return lines + ["\tEnd Select", "End Sub", ""]
 
 
@@ -538,12 +565,92 @@ LAIR_ARM_MS = 2000
 
 
 def van_exit_kick(m):
-    """bsVan's InitKick arguments: the map's van_exit kicker (the Pro lets its lock
-    balls out at the top of the left orbit, PAD-1952), else the van's own sw41."""
+    """Where LOWER LOCK lets a ball out, as (kicker, direction, force): the map's
+    van_exit kicker (the Pro lets its lock balls out at the top of the left orbit,
+    PAD-1952), else the van's own sw41."""
     v = m.get("van_exit")
     if not v:
-        return "sw41, 190, 7"
-    return "%s, %d, %d   ' PAD: out at the top of the left orbit" % (v["name"], v["kick"][0], v["kick"][1])
+        return "sw41", 190, 7
+    return v["name"], v["kick"][0], v["kick"][1]
+
+
+def low_subs(m, van):
+    """PAD-2094: the lock's lower section (LOWER LOCK 1, and on the LE LOWER LOCK 2
+    above it). It was a cvpmBallStack, and each ball in or out set its count
+    (bsVan.Balls = n), which puts every ball back at the top of the stack and lets
+    them roll down again: a lone ball closed LOWER LOCK 2 first and reached LOWER
+    LOCK 1 only some ticks later. When the game fired LOWER LOCK in between, the
+    ball left from LOWER LOCK 2 and LOWER LOCK 1 never closed (reporter's switch
+    log), and a second ball coming down made LOWER LOCK 1 open and close again
+    under the ball already resting there.
+    Now each ball that rolls down from the upper section crosses the free
+    switches above its place, one tick each, and rests on its place (PadLowRoll,
+    as PadVanRollIn above); only a ball at rest leaves on LOWER LOCK. When it
+    does, the ball on LOWER LOCK 2 drops onto LOWER LOCK 1 VAN_DROP_MS later,
+    LOWER LOCK 2 opening as LOWER LOCK 1 closes (the rig's ball model). The upper
+    section lets its next ball roll down only once the lower one is at rest.
+    padLow counts the balls in the section, padLowAt those at rest on a switch."""
+    assert 1 <= len(van) <= 2, van
+    sw = []
+    for k, n in enumerate(van):
+        sw += ["\tIf padLowAt >= %d Then" % (k + 1), "\t\tController.Switch(%d) = 1" % n,
+               "\tElse", "\t\tController.Switch(%d) = 0" % n, "\tEnd If"]
+    kicker, kdir, kforce = van_exit_kick(m)
+    take = [
+        "' the ball on LOWER LOCK 1 leaves",
+        "Sub PadLowTake",
+        "\tpadLow = padLow - 1",
+        "\tpadLowT = GameTime",
+    ]
+    if len(van) == 2:
+        take += [
+            "\tIf padLowAt >= 2 Then        ' the one on LOWER LOCK 2 drops onto LOWER LOCK 1",
+            "\t\tpadLowAt = 0",
+            "\t\tController.Switch(%d) = 0" % van[0],
+            "\t\tvpmTimer.AddTimer %d, \"PadLowDrop '\"" % VAN_DROP_MS,
+            "\t\tExit Sub",
+            "\tEnd If",
+        ]
+    take += [
+        "\tpadLowAt = padLowAt - 1",
+        "\tPadLowSw",
+        "End Sub",
+        "",
+    ]
+    if len(van) == 2:
+        take += [
+            "Sub PadLowDrop",
+            "\tController.Switch(%d) = 0" % van[1],
+            "\tPadLowRest",
+            "End Sub",
+            "",
+        ]
+    return [
+        LOW_MARK,
+        "' (PAD-2094). Only a ball at rest leaves on LOWER LOCK; the next one comes down",
+        "' from the upper section once the lower one is at rest",
+        "Sub PadLowSw",
+    ] + sw + [
+        "End Sub",
+        "",
+    ] + roll_in_sub(van, "PadLowRoll", "PadLowRest") + [
+        "Sub PadLowRest",
+        "\tIf padLowAt >= padLow Then Exit Sub        ' at rest already (PadVanHeal): a late timer",
+        "\tpadLowAt = padLowAt + 1",
+        "\tPadLowSw",
+        "\tPadVanFlow",
+        "End Sub",
+        "",
+    ] + take + [
+        "' LOWER LOCK lets the ball out of the van",
+        "Sub PadLowKick",
+        "\tPadLowTake",
+        "\tPlaySound SoundFX(\"solenoid\",DOFContactors)",
+        "\tvpmCreateBall(%s).Kick %d, %d" % (kicker, kdir, kforce)
+        + ("   ' PAD: out at the top of the left orbit" if m.get("van_exit") else ""),
+        "End Sub",
+        "",
+    ]
 
 
 def lair_post_name(m):
@@ -565,11 +672,10 @@ def lair_subs(m, van):
     post = lair_post_name(m)
     if not post:
         return []
-    n = len(van)
     return [
         "' the LAIR lane: a ball rolling down it (in under the upper flipper) arms the post below the switch",
         "Sub PadLairIn(aTrigger)",
-        "\tIf ActiveBall.VelY > 0 And Not padLairHeld And bsVan.Balls + padVanFalling < %d Then" % n,
+        "\tIf ActiveBall.VelY > 0 And Not padLairHeld And padLow + padVanFalling = 0 Then",
         "\t\t%s.Enabled = True" % post,
         "\t\tpadLairArmT = GameTime",
         "\t\tvpmTimer.AddTimer %d, \"PadLairDisarm '\"" % LAIR_ARM_MS,
@@ -582,21 +688,20 @@ def lair_subs(m, van):
         "",
         "' the LOWER LOCK post holds the LAIR ball on LOWER LOCK 1",
         "Sub %s_Hit" % post,
-        "\tIf padLairHeld Or bsVan.Balls + padVanFalling >= %d Then" % n,
+        "\tIf padLairHeld Or padLow + padVanFalling > 0 Then",
         "\t\t%s.Kick 180, 3        ' the place filled meanwhile: on through" % post,
         "\t\t%s.Enabled = False" % post,
         "\t\tExit Sub",
         "\tEnd If",
         "\tpadLairHeld = True",
-        "\tbsVan.Balls = bsVan.Balls + 1",
-        "\tbsVan.Update",
+        "\tpadLow = padLow + 1 : padLowAt = padLowAt + 1",
+        "\tPadLowSw",
         "End Sub",
         "",
         "' LOWER LOCK with the LAIR ball on LOWER LOCK 1: the post drops, it rolls on to the left flipper",
         "Sub PadLairOut",
         "\tpadLairHeld = False",
-        "\tbsVan.Balls = bsVan.Balls - 1",
-        "\tbsVan.Update",
+        "\tPadLowTake",
         "\t%s.Kick 180, 3" % post,
         "\t%s.Enabled = False" % post,
         "End Sub",
@@ -661,6 +766,10 @@ def pad_subs(m):
         "' it rolls over the free switches above its place, as on the machine: the",
         "' game calls a lock switch that no ball crosses for many balls broken, and",
         "' then lights no more locks (PAD-1116)",
+        VAN_ENTER_MARK,
+        "' (PAD-2079). On the machine only the plunger's shooter ramp feeds VAN ENTER:",
+        "' the game serves a ball each time it closes, and in Training it lets the",
+        "' parlor ball straight back out, so a shot through it made two balls",
         "Sub PadVanIn(aKicker)",
         "\tIf padVanUp + padVanComing < %d Then" % len(up),
         "\t\taKicker.DestroyBall",
@@ -713,6 +822,12 @@ def pad_subs(m):
         "\t\tController.PadNote = \"lock: a ball rolling down never reached LOWER LOCK; put there now\"",
         "\t\tPadVanLand",
         "\tEnd If",
+        "\tIf padLowAt < padLow And GameTime - padLowT > %d Then" % HEAL_MS,
+        "\t\tpadLowT = GameTime",
+        "\t\tController.PadNote = \"lock: a ball in the lower section never came to rest; put there now\"",
+        "\t\tpadLowAt = padLow",
+        "\t\tPadLowSw",
+        "\tEnd If",
     ] + ([
         "\tIf %s.Enabled And Not padLairHeld And GameTime - padLairArmT > %d Then" % (lair_post_name(m), LAIR_ARM_MS + HEAL_MS),
         "\t\t%s.Enabled = False        ' its disarm was lost: a ball coming up the lane would stop on it" % lair_post_name(m),
@@ -722,7 +837,7 @@ def pad_subs(m):
         "",
         "Sub PadVanFlow",
         "\tPadVanHeal",
-        "\tIf padVanPost And padVanUp > 0 And bsVan.Balls + padVanFalling < %d Then" % len(van),
+        "\tIf padVanPost And padVanUp > 0 And padVanFalling = 0 And padLow < %d And padLowAt = padLow And Not padLairHeld Then" % len(van),
         "\t\tpadVanUp = padVanUp - 1",
         "\t\tPadVanUpperSw",
         "\t\tpadVanFalling = padVanFalling + 1",
@@ -734,12 +849,12 @@ def pad_subs(m):
         "Sub PadVanLand",
         "\tIf padVanFalling <= 0 Then Exit Sub        ' taken already (PadVanHeal): a late timer",
         "\tpadVanFalling = padVanFalling - 1",
-        "\tbsVan.Balls = bsVan.Balls + 1",
-        "\tbsVan.Update        ' on LOWER LOCK now, so its coil can let it out at once",
-        "\tPadVanFlow",
+        "\tpadLow = padLow + 1",
+        "\tpadLowT = GameTime",
+        "\tPadLowRoll padLow        ' over the free switches above its place, then at rest (PadLowRest)",
         "End Sub",
         "",
-    ] + lair_subs(m, van) + [
+    ] + low_subs(m, van) + lair_subs(m, van) + [
         "' LOWER LOCK: the van gives back one ball (LOWER LOCK %s); with the post" % "/".join(str(x) for x in van),
         "' still down the next one rolls on",
         "Sub PadVanOut(Enabled)",
@@ -748,20 +863,19 @@ def pad_subs(m):
         "\t\tPadLairOut",
         "\t\tPadVanFlow",
         "\tElseIf Enabled Then",
-        "\t\tIf bsVan.Balls > 0 Then",
+        "\t\tIf padLowAt > 0 Then",
         "\t\t\tpizzavanshake",
         "\t\t\tpizzavan.blenddisablelighting = 0.1",
         "\t\tEnd If",
     ] + ([
-        "\t\tIf bsVan.Balls > 0 And PadGliderWants Then        ' onto the glider (PAD-2027)",
-        "\t\t\tbsVan.Balls = bsVan.Balls - 1",
-        "\t\t\tbsVan.Update",
+        "\t\tIf padLowAt > 0 And PadGliderWants Then        ' onto the glider (PAD-2027)",
+        "\t\t\tPadLowTake",
         "\t\t\tPadGliderFeed",
-        "\t\tElse",
-        "\t\t\tbsVan.ExitSol_On",
+        "\t\tElseIf padLowAt > 0 Then",
+        "\t\t\tPadLowKick",
         "\t\tEnd If",
     ] if m.get("glider") else [
-        "\t\tbsVan.ExitSol_On",
+        "\t\tIf padLowAt > 0 Then PadLowKick",
     ]) + [
         "\t\tPadVanFlow",
         "\tEnd If",
@@ -1037,10 +1151,11 @@ def patch_script(src, m):
             if rom:   # the backglass (B2S, DOF) knows the table by its ROM
                 out.append('PadB2SName = "%s"' % rom.group(1))
             out.append("Dim bsTrough, bsVan, padVanUp, padVanComing, padVanFalling, padVanPost, padGiState, padDiscOn, "
-                       "padLairHeld, padVanComeT, padVanFallT, padPizzaMag, padULGame, padLairArmT")
+                       "padLairHeld, padVanComeT, padVanFallT, padPizzaMag, padULGame, padLairArmT, padLow, padLowAt, padLowT")
             out.append("padVanUp = 0 : padVanComing = 0 : padVanFalling = 0 : padVanPost = False : "
                        "padGiState = -1 : padDiscOn = 0 : padLairHeld = False : "
-                       "padVanComeT = 0 : padVanFallT = 0 : padULGame = 0 : padLairArmT = 0")
+                       "padVanComeT = 0 : padVanFallT = 0 : padULGame = 0 : padLairArmT = 0 : "
+                       "padLow = 0 : padLowAt = 0 : padLowT = 0")
             continue
         if low.startswith("loadvpm "):
             out.append('LoadVPM "01000000","PADSPIKE2.vbs",3.10')
@@ -1154,13 +1269,8 @@ def patch_script(src, m):
                 "\tbsTrough.InitKick BallRelease, 70, 5",
                 "\tbsTrough.InitExitSnd SoundFX(\"BallRelease\",DOFContactors), SoundFX(\"Solenoid\",DOFContactors)",
                 "\tbsTrough.Balls = 6",
-                "",
-                "\t' PAD: the lock's lower section: LOWER LOCK held while it holds balls, out on the",
-                "\t' LOWER LOCK coil; the upper section is padVanUp (PadVanIn, PadVanDrop)",
-                "\tSet bsVan = New cvpmBallStack",
-                "\tbsVan.InitSw 0, %s" % ", ".join(str(x) for x in (van + [0] * 7)[:7]),
-                "\tbsVan.InitKick " + van_exit_kick(m),
-                "\tbsVan.InitExitSnd SoundFX(\"solenoid\",DOFContactors), \"\"",
+                "\t' PAD: the lock's lower section is padLow (PadLowRoll, PadLowTake), the upper",
+                "\t' section padVanUp (PadVanIn, PadVanDrop)",
             ]
             continue
         if sub_low == "sw41_hit" and re.match(r"^controller\.switch\s*\(\s*41\s*\)", low):
@@ -1257,15 +1367,6 @@ def patch_script(src, m):
         # ---- edges the Data East script never sent
         if sub_low in extra:
             sid = 1000 + extra[sub_low]
-            if one_liner and sub_low == "sw40a_hit":
-                # Sub sw40a_Hit:...:End Sub -> the same, plus RAMP RIGHT EXIT after it
-                body = line.rstrip()
-                assert body.lower().endswith(":end sub"), body
-                line = body[:-len(":End Sub")] + (":vpmTimer.AddTimer 400, \"vpmTimer.PulseSw %d '\":End Sub" % sid)
-                out.append(line + "   ' PAD: RIGHT RAMP ENTER held, RAMP RIGHT EXIT 400 ms on")
-                edges += 1
-                cur_sub = None
-                continue
             assert not one_liner, cur_sub
             out.append(line)
             if msub:
@@ -1290,7 +1391,7 @@ def patch_script(src, m):
                    % (g["servo"], g["opto"]))
     if m.get("van_door"):
         text += "\n".join(van_door_subs(m))
-        rep.append("van: VAN DOOR opens it to the plunger for %d ms (%s)"
+        rep.append("van: in a game, VAN DOOR lets one plunged ball into the van within %d ms (%s)"
                    % (m["van_door"]["open_ms"], m["van_door"]["trigger"]))
     if g:
         text += "\n" + "\n".join(glider_feed_subs(g))
@@ -1426,7 +1527,11 @@ def retrofit_items(table, m, rep=None):
             continue
         kind, src = by_name[v["clone"].lower()]
         assert kind == "Trigger", v["clone"]
-        items.append(vpxfile.clone_item(src, name, *v["at"]))
+        item = vpxfile.clone_item(src, name, *v["at"])
+        if "surface" in v:   # on a ramp (PAD-2094: RAMP RIGHT EXIT on the right ramp's top run)
+            surf = v["surface"].encode("ascii")
+            item = vpxfile.set_fields(item, {"SURF": struct.pack("<i", len(surf)) + surf})
+        items.append(item)
     post = (m.get("lair_lane") or {}).get("post")
     if post:   # the LAIR lane's LOWER LOCK post: a hidden kicker, off until a ball comes down
         kind, src = by_name[post["clone"].lower()]

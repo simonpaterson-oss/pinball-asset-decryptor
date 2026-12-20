@@ -217,8 +217,10 @@ def test_a_title_with_no_modes_still_logs_the_games_events():
     """PAD-1816: with no mode files the runtime still logs the game's state, balls and balls in play (the lines a
     replay compares), read off the game's getters each frame and nothing installed in the game."""
     src = open(os.path.join(EMU, "jjpmodes.c"), encoding="utf-8").read()
-    assert "if (!npm && !nst) { watch_only(); return NULL; }" in src
-    body = src[src.index("static void watch_only(void)"):src.index("static void *installer(void *arg)")]
+    assert "if (!npm && !nst && !lsh && !pr_on && !ac_wanted()) { watch_only(); return NULL; }" in src   # PAD-2132: practice installs
+    at = src.index("static void watch_only(void)")
+    body = src[at:src.index("\n}\n", at)]
+    assert "at_install();" in body       # PAD-2136: hooks attract only when the card carries attract items
     for touch in ("hook_add", "install_hold", "install_rules", "wrappers", "installed = 1", "resolve_coils"):
         assert touch not in body, touch
     assert "watching = 1;" in body and "state_get = " in body and "balls_in_play = " in body

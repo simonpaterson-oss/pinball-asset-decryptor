@@ -37,8 +37,30 @@ JJP_SEND_INTRO = ("Changes go to the machine over your network instead of instal
                   "Use Send to machine on the Write tab after you change something. Install a build with Remote "
                   "access on from a USB stick once first; the machine's settings, audits and high scores stay as "
                   "they are.")
+#: PAD-2157: a Pinball Brothers machine's Send: the update's files go over, no USB stick
+PB_SEND_INTRO = ("Changes go to the machine over your network instead of installing from a USB stick: only the "
+                 "files your update changed are copied, and the game restarts on them (a game being played ends). "
+                 "Use Send to machine on the Write tab after you change something. Install an update with Remote "
+                 "access on once first, from a USB stick with GAME UPDATE in the service menu. The machine's "
+                 "settings, audits and high scores stay as they are.")
+#: PAD-2157: a Barrels of Fun machine's Send: the update's game program goes over, no USB stick
+BOF_SEND_INTRO = ("Changes go to the machine over your network instead of installing from a USB stick: your "
+                  "update's game program is copied over, and the game restarts on it (a game being played ends). "
+                  "Use Send to machine on the Write tab after you change something. Install an update with Remote "
+                  "access on once first, from a USB stick. The machine's settings, audits and high scores stay as "
+                  "they are.")
+#: PAD-2157: a Spooky machine's Send: the update's changed files go over, no USB stick
+SPOOKY_SEND_INTRO = ("Changes go to the machine over your network instead of installing from a USB stick: only the "
+                     "files your update changed are copied, and the game restarts on them (a game being played "
+                     "ends). Use Send to machine on the Write tab after you change something. Install an update "
+                     "with Remote access on once first, from a USB stick. The machine's settings, audits and high "
+                     "scores stay as they are.")
+SEND_INTROS = {'jjp': JJP_SEND_INTRO, 'pb': PB_SEND_INTRO, 'bof': BOF_SEND_INTRO, 'spooky': SPOOKY_SEND_INTRO,
+               'ap': SPOOKY_SEND_INTRO, 'dp': SPOOKY_SEND_INTRO}
 #: the makers remote access works on, for the note where it does not
-NOT_OFFERED = 'Remote access works on Stern Spike 2 and Spike 3 cards and Jersey Jack Pinball installs only.'
+NOT_OFFERED = ('Remote access works on Stern Spike 2 and Spike 3 cards, Jersey Jack Pinball installs, '
+               'Pinball Brothers Alien, Queen and ABBA updates, Barrels of Fun Labyrinth and Dune updates, '
+               'the updates of Spooky\'s Linux games, American Pinball updates and The Big Lebowski updates.')
 
 
 def _maker(mfr):
@@ -213,6 +235,7 @@ class NetworkTab(TabService):
         self.set(intro=INTRO, project='', source='', supported=False,
                  reason='Select a card image and project first.',
                  enabled=False, public_keys='', error='', running=False, send_intro=SEND_INTRO,
+                 pad_key='', key_note='', key_kind='',                  # PAD-2173: another computer of yours
                  address=pad_ssh_key.last_address(), check='', check_kind='', checking=False, known=False,
                  # PAD-1427: remote access on a card with one button, and the machine found by a scan
                  cards=[], cards_state='', card='', setup_busy=False, setup_note='', setup_kind='', setup_pct=0,
@@ -240,6 +263,22 @@ class NetworkTab(TabService):
             # PAD-1399: no card picked yet read as "needs a regular card image file, not a device"
             return dict(supported=False, reason='Select the card image first (Select card tab).',
                         enabled=False, public_keys='')
+        if _maker(mfr) == 'pb':
+            # PAD-2157: the choice rides each update built from the project (core/ssh_pb.py)
+            from ...core import ssh_pb
+            return ssh_pb.inspect_source(self._source(), self._project())
+        if _maker(mfr) == 'bof':
+            from ...core import ssh_bof
+            return ssh_bof.inspect_source(self._source(), self._project())
+        if _maker(mfr) == 'spooky':
+            from ...core import ssh_spooky
+            return ssh_spooky.inspect_source(self._source(), self._project())
+        if _maker(mfr) == 'ap':
+            from ...core import ssh_ap
+            return ssh_ap.inspect_source(self._source(), self._project())
+        if _maker(mfr) == 'dp':
+            from ...core import ssh_dp
+            return ssh_dp.inspect_source(self._source(), self._project())
         return ssh_card.inspect_image(self._source())
 
     def _inspect_wifi(self):
@@ -300,7 +339,9 @@ class NetworkTab(TabService):
         self.set(buttons_offered=remote_buttons.offered(self.mfr), buttons_enabled=bool(on), buttons_error=error,
                  buttons_supported=bool(info['supported']), buttons_reason=info['reason'],
                  buttons_hint=self._choice_hint(info, project),
-                 buttons_details=[list(row) for row in remote_buttons.DETAILS],
+                 buttons_details=[list(row) for row in remote_buttons.details(
+                     # parity: dispatch, Spike 2 and Spike 3 have their own remote button sets
+                     remote_buttons.SPIKE3 if getattr(self.mfr, '_era', '') == 'spike3' else remote_buttons.SPIKE2)],
                  buttons_now='' if info.get('unpicked') else remote_buttons.describe(info),
                  buttons_labels=[list(pair) for pair in remote_buttons.LABELS])
 
@@ -370,8 +411,8 @@ class NetworkTab(TabService):
         self.set(project=project, source=self._source(), supported=bool(info['supported'] and os.path.isdir(project)),
                  reason=info['reason'] if project else 'Select a project folder on the Extract tab first.',
                  enabled=enabled, public_keys=keys, error=error, offered=ssh_card.offered(self.mfr),
-                 known=self._known(), maker=_maker(self.mfr),
-                 send_intro=JJP_SEND_INTRO if _maker(self.mfr) == 'jjp' else SEND_INTRO)
+                 known=self._known(), maker=_maker(self.mfr), pad_key=pad_ssh_key.public_line(),
+                 send_intro=SEND_INTROS.get(_maker(self.mfr), SEND_INTRO))
 
     # ---- PAD-1479: online co-op - machines in different places, one shared goal (plugins/stern/online_coop.py)
     #: PAD-1486: in place of the Score feed and Online co-op boxes when they cannot show yet, so they do not just
@@ -381,9 +422,19 @@ class NetworkTab(TabService):
     MISSING_NOT_MADE = ('Score feed and Online co-op are saved with a project, and this one is not made yet: '
                         'extract the card into it on the Extract tab, then set them up here.')
     MISSING_TITLE = 'Score feed and Online co-op cannot be put on cards from this project: %s'
+    #: PAD-2185: a game build the app has no port for yet (sandro's Godzilla 1.17, new from Stern): the card is read
+    #: here and a port worked out, as the Modes tab does, so the boxes show once it is done
+    MISSING_READING = ('Working out how %s plays, so the Score feed and Online co-op can go on its cards. The first '
+                       'time takes a few minutes. They show here when it is done.')
+    MISSING_NO_IMAGE = ("the app does not know %s yet, and its card is not on this computer to work it out from. "
+                        "Put the card back where it was, or pick it again on the Extract tab.")
+    MISSING_READ_FAILED = "the app could not read the card of %s to work out how it plays: %s"
+    MISSING_NO_PORT = "the app could not work out how %s plays, so it cannot see when a game ends."
 
     def _online_missing(self, project):
-        """PAD-1486: why the Score feed and Online co-op boxes are not shown, or '' when they are (or do not apply)."""
+        """PAD-1486: why the Score feed and Online co-op boxes are not shown, or '' when they are (or do not apply).
+        PAD-2185: a build the app has no port for starts the card's read (:meth:`_read_new_build`)."""
+        self._feed_reading = False
         if not wifi_card.offered(self.mfr):
             return ''
         if not project:
@@ -392,29 +443,86 @@ class NetworkTab(TabService):
             return self.MISSING_NOT_MADE
         from ...plugins.stern import score_feed as SF
         try:
-            why = SF.title_refusal(SF.project_title(project))
+            prof = SF.project_title(project)
+            why = SF.title_refusal(prof)
         except Exception:                                   # noqa: BLE001 - a project the reader cannot place
-            why = SF.NO_TITLE
+            prof, why = None, SF.NO_TITLE
+        if prof is None:
+            return self._read_new_build(project) or self.MISSING_TITLE % why
         return self.MISSING_TITLE % why if why else ''
+
+    def _read_new_build(self, project):
+        """PAD-2185: for a project whose card names a Spike 2 build the app has no port for, start (or follow) the
+        Modes tab's read of the card, which works one out, and say so; '' when the card names no build."""
+        from ...plugins.stern import mode_project as MP
+        try:
+            card = MP.project_card(project)
+        except Exception:                                   # noqa: BLE001 - a record the reader cannot read
+            card = None
+        modes = self.window.service('modes')
+        if card is None or not card.game_dir or modes is None or not hasattr(modes, 'title_read_now'):
+            return ''
+        label = MP.title_label(card.game_dir, card.version)
+        kind, got = modes.title_read_now(card)
+        if kind == 'reading':
+            self._feed_reading = True
+            return self.MISSING_READING % label
+        if kind == 'none':
+            return self.MISSING_TITLE % (self.MISSING_NO_IMAGE % label)
+        if kind == 'failed':
+            return self.MISSING_TITLE % (self.MISSING_READ_FAILED % (label, str(got or '').rstrip('.') + '.'))
+        if kind == 'done' and not getattr(got, 'port_path', ''):
+            return self.MISSING_TITLE % (self.MISSING_NO_PORT % label)
+        return ''
+
+    def title_read_over(self):
+        """PAD-2185: the Modes tab's read of the project's card landed: the Score feed box again, shown or why not."""
+        if self.shown():
+            project = self._project()
+            self._publish_feed()
+            self._publish_online(project)
+
+    def _title_online(self):
+        """PAD-2137: ``(score_feed module, title label)`` when the selected card is a Jersey Jack, Spooky or Pinball
+        Brothers game's, whose online co-op is kept in its mode folder; else None (Stern's is kept in the project)."""
+        modes = self.window.service('modes')
+        try:
+            tf = modes._title_feed() if modes is not None else None
+        except Exception:                                   # noqa: BLE001 - no title: the project's
+            tf = None
+        return tf if tf and tf[1] and hasattr(tf[0], 'online_load') else None
+
+    def _online_state(self, project):
+        """The online co-op settings the box shows (the title's, else the project's), or None when there are none."""
+        from ...plugins.stern import online_coop as OC
+        tf = self._title_online()
+        if tf:
+            return tf[0].online_load(tf[1])
+        if not project or not os.path.isdir(project):
+            return None
+        return OC.load(project)
 
     def _publish_online(self, project, note='', kind=''):
         from ...plugins.stern import online_coop as OC
-        self.set(online_missing=self._online_missing(project))
-        if not project or not os.path.isdir(project):
+        tf = self._title_online()
+        self.set(online_missing='' if tf else self._online_missing(project),
+                 online_reading=False if tf else self._feed_reading)
+        st = self._online_state(project)
+        if st is None:
             self.set(online=None)
             return
-        st = OC.load(project)
         why = OC.problems(st) if st['on'] else []
         if st['on'] and not why and not note:
             note = 'Every game played on this machine is posted to %s for %s in campaign %s.' % (
                 st['url'], st['team'], st['campaign'])
         d = st['design']
         unit = 'points' if d.get('goal', {}).get('kind') == 'score' else (d.get('goal', {}).get('count') or '')
-        self.set(online=dict(
+        self.set(online=dict(title=bool(tf),
             on=st['on'], url=st['url'], campaign=st['campaign'], team=st['team'], machine=st['machine'],
             key=st['key'], design=d, teams=[t['name'] for t in d.get('teams', [])], unit=unit,
             problems=why, note=note or (why[0] if why else ''), kind=kind or ('err' if why else 'ok' if st['on'] else ''),
-            examples=[[k, v['title']] for k, v in OC.EXAMPLES.items()], counts=OC.counts_in_modes(project),
+            examples=[[k, v['title']] for k, v in OC.EXAMPLES.items()],
+            counts=tf[0].online_counts(tf[1]) if tf else OC.counts_in_modes(project),
             colours=list(OC.COLOURS), placeholder=OC.PLACEHOLDER, tip=OC.NOTE,
             limits=dict(teams=OC.TEAMS_MAX, regions=OC.REGIONS_MAX, word=OC.WORD_MAX, key=OC.KEY_MAX,
                         count=OC.COUNT_NAME_MAX),
@@ -424,10 +532,14 @@ class NetworkTab(TabService):
     def _online_save(self, **changes):
         from ...plugins.stern import online_coop as OC
         project = self._project()
-        if not project or not os.path.isdir(project):
+        tf = self._title_online()
+        if not tf and (not project or not os.path.isdir(project)):
             return False
         try:
-            OC.save(project, **changes)
+            if tf:                                          # PAD-2137: the title's, in its mode folder
+                tf[0].online_save(tf[1], **changes)
+            else:
+                OC.save(project, **changes)
         except OC.OnlineCoopError as e:
             self._publish_online(project, str(e), 'err')
             return False
@@ -459,7 +571,8 @@ class NetworkTab(TabService):
             return False
         project = self._project()
         changes = dict(design=OC.EXAMPLES[name])
-        if project and os.path.isdir(project) and not OC.load(project)['campaign']:
+        st = self._online_state(project)
+        if st is not None and not st['campaign']:
             changes['campaign'] = OC.EXAMPLES[name]['title']
         return self._online_save(**changes)
 
@@ -469,9 +582,9 @@ class NetworkTab(TabService):
         import json as _json
         from ...plugins.stern import online_coop as OC
         project = self._project()
-        if not project or not os.path.isdir(project):
+        st = self._online_state(project)
+        if st is None:
             return None
-        st = OC.load(project)
         why = OC.design_problems(st['design']) + ([OC.word_problem('campaign', st['campaign'])]
                                                   if OC.word_problem('campaign', st['campaign']) else [])
         if why:
@@ -495,7 +608,7 @@ class NetworkTab(TabService):
         import json as _json
         from ...plugins.stern import online_coop as OC
         project = self._project()
-        if not project or not os.path.isdir(project):
+        if self._online_state(project) is None:
             return False
         if not path:
             path = self.window.ask_open('online_campaign', 'Load a campaign file',
@@ -882,6 +995,27 @@ class NetworkTab(TabService):
             # PAD-1587: a JJP build (an install ISO with its Send record beside it)
             path = self.window.ask_open('send_image', 'Select the JJP build to send to the machine',
                                         filetypes=[('JJP install builds', '*.iso'), ('All files', '*.*')])
+        elif _maker(self.mfr) == 'pb':
+            # PAD-2157: a Pinball Brothers game update (its Send record beside it)
+            path = self.window.ask_open('send_image', 'Select the game update to send to the machine',
+                                        filetypes=[('Game updates', '*.upd'), ('All files', '*.*')])
+        elif _maker(self.mfr) == 'bof':
+            # PAD-2157: a Barrels of Fun game update (its Send record beside it)
+            path = self.window.ask_open('send_image', 'Select the game update to send to the machine',
+                                        filetypes=[('Game updates', '*.fun'), ('All files', '*.*')])
+        elif _maker(self.mfr) == 'spooky':
+            # PAD-2157: a Spooky game update (its Send record beside it)
+            path = self.window.ask_open('send_image', 'Select the game update to send to the machine',
+                                        filetypes=[('Game updates', '*.scooby *.beetlejuice *.ed *.looney *.pkg'),
+                                                   ('All files', '*.*')])
+        elif _maker(self.mfr) == 'ap':
+            # PAD-2157: an American Pinball game update (its Send record beside it)
+            path = self.window.ask_open('send_image', 'Select the game update to send to the machine',
+                                        filetypes=[('Game updates', '*.pkg'), ('All files', '*.*')])
+        elif _maker(self.mfr) == 'dp':
+            # PAD-2157: a Dutch Pinball game update (its Send record beside it)
+            path = self.window.ask_open('send_image', 'Select the game update to send to the machine',
+                                        filetypes=[('Game updates', '*.zip'), ('All files', '*.*')])
         else:
             path = self.window.ask_open('send_image', 'Select the card image to send to the machine',
                                         filetypes=[('SD card images', '*.raw *.img'), ('All files', '*.*')])
@@ -892,7 +1026,7 @@ class NetworkTab(TabService):
         # Simon (2026-11-27): "whatever they write it must be possible to change it to anything else" - a Send that
         # changes what kind of card the machine runs (deleting its games, or laying the card out for a multi-boot
         # image) asks that instead
-        if _maker(self.mfr) != 'jjp':
+        if _maker(self.mfr) not in ('jjp', 'pb', 'bof', 'spooky', 'ap', 'dp'):
             from ...core import remote_send
             try:
                 machine = remote_send.connect(address)
@@ -1118,18 +1252,24 @@ class NetworkTab(TabService):
         except Exception:                               # noqa: BLE001 - no rigs, the machine only
             runs = []
         for r in runs:
-            out.append({'id': 'rig:%d' % r['slot'], 'label': 'Emulator rig %d (%s)' % (r['slot'], r['game'])})
+            # parity: dispatch, Spike 3 rigs number their slots on their own
+            if r.get('emu') == 'spike3':                # PAD-2147: Spike 3 rigs number their slots on their own
+                out.append({'id': 'rig:spike3:%d' % r['slot'],
+                            'label': 'Spike 3 emulator rig %d (%s)' % (r['slot'], r['game'])})
+            else:
+                out.append({'id': 'rig:%d' % r['slot'], 'label': 'Emulator rig %d (%s)' % (r['slot'], r['game'])})
         return out, runs
 
     @rpc
-    def open_health(self, target=None):
+    def open_health(self, target=None, inline=False):
         """Open the Machine health page, following *target*: ``'machine'`` (the picked machine) or ``'rig:N'``
-        (the emulator's game on rig N); none given, the first there is."""
+        (the emulator's game on rig N); none given, the first there is.  *inline*: shown in My machines'
+        slide-out (Simon, 2026-12-13), so this tab does not draw its own page over it."""
         choices, runs = self._health_choices()
         ids = [c['id'] for c in choices]
         if target not in ids:
             target = ids[0] if ids else ''
-        self.set(health_open=True, health_choices=choices, health_target=target, health_pf=None,
+        self.set(health_open=True, health_inline=bool(inline), health_choices=choices, health_target=target, health_pf=None,
                  health=None, health_note='' if target else
                  'There is nothing to follow yet. Pick a machine on this tab, or start a game on the emulator.')
         self._health_start(target, runs)
@@ -1156,7 +1296,12 @@ class NetworkTab(TabService):
             run['stop'] = True
             src = run.get('src')
             if src is not None:
-                threading.Thread(target=src.stop, daemon=True, name='pad-health-stop').start()
+                th = threading.Thread(target=src.stop, daemon=True, name='pad-health-stop')
+                th.start()
+                # 2026-12-13 (My machines' Machine health tab): the old view's stop kills whatever the machine's pid
+                # file names - a new view started before it ran was killed with it ("The stream ended"). The next
+                # start waits for it (_health_start).
+                self._health_stopping = th
 
     def _health_start(self, target, runs):
         from ...core import machine_health
@@ -1176,11 +1321,23 @@ class NetworkTab(TabService):
                 except Exception:                       # noqa: BLE001 - a log line is never worth a crash
                     pass
 
+        stopping = getattr(self, '_health_stopping', None)
+
         def work():
+            if stopping is not None:
+                stopping.join(25)       # the old view's stop first: it kills what the pid file names
             try:
-                if target.startswith('rig:'):
+                if target.startswith('rig:spike3:'):
+                    slot = int(target[len('rig:spike3:'):])
+                    # parity: dispatch, Spike 3 rigs number their slots on their own
+                    s3run = next((r for r in runs if r.get('emu') == 'spike3' and r['slot'] == slot), {})
+                    src = machine_health.RigSource(slot, state, log=say, distro=s3run.get('distro') or None,
+                                                   emu='spike3', record=s3run.get('record', ''),
+                                                   top=s3run.get('pid', 0))
+                elif target.startswith('rig:'):
                     slot = int(target[4:])
-                    distro = next((r.get('distro') for r in runs if r['slot'] == slot), None) or None
+                    distro = next((r.get('distro') for r in runs if r['slot'] == slot and r.get('emu', 'spike2') ==
+                                   'spike2'), None) or None
                     src = machine_health.RigSource(slot, state, log=say, distro=distro)
                 else:
                     src = machine_health.RemoteSource(address, state, log=say)
@@ -1272,11 +1429,16 @@ class NetworkTab(TabService):
                 if target == 'zip':
                     ev = machine_check.evidence_from_zip(zip_path, names_for)
                 elif target.startswith('rig:'):
-                    slot = int(target[4:])
-                    r = next((r for r in runs if r['slot'] == slot), None)
+                    # PAD-2147: a Spike 3 rig ('rig:spike3:N') keeps its game's /dump in connectivity.up
+                    s3 = target.startswith('rig:spike3:')
+                    slot = int(target.rsplit(':', 1)[1])
+                    # parity: dispatch, Spike 3 rigs number their slots on their own
+                    r = next((r for r in runs if r['slot'] == slot and (r.get('emu') == 'spike3') == s3), None)
                     if not r or not r.get('root') or not r.get('distro'):
                         raise machine_check.CheckError('That emulator rig has stopped.')
-                    ev = machine_check.evidence_from_dir(machine_health._win_path(r['distro'], r['root']),
+                    # parity: dispatch, Spike 3 rigs write their own connectivity file
+                    root = r['root'].rstrip('/') + ('/connectivity.up' if s3 else '')
+                    ev = machine_check.evidence_from_dir(machine_health._win_path(r['distro'], root),
                                                          source='emulator rig %d' % slot, names_for=names_for,
                                                          emulated=True)
                 else:
@@ -1349,7 +1511,7 @@ class NetworkTab(TabService):
             rows = machine_care.status(m)
             self.ctx.loop.post(lambda: self.set(care_status=[list(r) for r in rows]))
             # the machine's own kind, not the maker picked in the app: My machines shows this panel for any
-            if machine_care.kind(m) != 'jjp':
+            if machine_care.kind(m) == 'stern':   # parity: remote buttons hook Stern's game program only
                 self._buttons_look(m)
             return 'Read from the machine at %s.' % time.strftime('%H:%M:%S')
         return self._care('Reading the status', work)
@@ -1440,7 +1602,7 @@ class NetworkTab(TabService):
 
         def work(m):
             from ...core import machine_care
-            if machine_care.kind(m) == 'jjp':
+            if machine_care.kind(m) != 'stern':   # parity: only Stern's game records its game history
                 return 'Only a Stern Spike 2 machine records its games.'
             res = machine_history.collect(m, cap_mb=cap, game=game,
                                           progress=self._care_progress)
@@ -2001,7 +2163,7 @@ class NetworkTab(TabService):
     def on_show(self):
         self.publish()
         self._show_machine()
-        if not self.get('cards_state') and _maker(self.mfr) != 'jjp':     # PAD-1587: no SD card on a JJP
+        if not self.get('cards_state') and _maker(self.mfr) not in ('jjp', 'pb', 'bof', 'spooky', 'ap', 'dp'):   # no SD card there
             self.refresh_cards()
 
     def on_hide(self):
@@ -2043,6 +2205,48 @@ class NetworkTab(TabService):
         if write is not None:
             write.reload_assets_tabs()
         return True
+
+    @rpc
+    def copy_pad_key(self):
+        """PAD-2173: this computer's own key on the clipboard, to paste into the box on another computer of yours."""
+        line = pad_ssh_key.public_line()
+        if line:
+            self.ctx.bus.publish("clipboard", text=line)
+            self.set(key_note='Copied. Paste it into this box on the computer that already reaches the machine.',
+                     key_kind='ok')
+        return bool(line)
+
+    @rpc
+    def keys_on_machine(self, public_keys):
+        """PAD-2173 (a reporter with two computers: "if PAD will do it, I'll save myself the hassle"): the keys in
+        the box, and this computer's, added to the ones the machine trusts now, over remote access. Nothing is
+        taken off and the machine does not restart (asked first)."""
+        from ...core import network_apply
+        address = self.get('address')
+        if not address or self.get('running'):
+            return False
+        try:
+            keys = card_extras.validate_keys(public_keys or '')
+        except card_extras.ExtrasError as e:
+            self.set(key_note=str(e), key_kind='err')
+            return False
+        if not compat.messagebox.askyesno(
+                'Let them in now',
+                "Add the keys in the box to the ones the machine at %s trusts?\n\nThe computers they belong to "
+                "can then reach it over your network. None of the keys it has now is taken off, and it does not "
+                "restart." % address, icon='warning'):
+            return False
+
+        def work(log, progress):
+            from ...core import remote_send
+            m = remote_send.connect(address)
+            try:
+                res = network_apply.keys_to_machine(m, keys, log=log)
+            finally:
+                m.close()
+            return ('The machine already lets these computers in; nothing was changed.' if res == 'already'
+                    else 'Done: the machine lets these computers in now.')
+        return self._direct_start('keys', 'Changing the machine', work)
 
     @rpc
     def configure_share(self, on, project):

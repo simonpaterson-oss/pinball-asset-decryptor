@@ -78,13 +78,20 @@ def wanted(project, honour_off=True):
     from . import scene_variants as SV
     sets = SV.load(project)                             # PAD-1390: IMAGE SET, when the project has image sets
     if sets:
-        jobs.append(E._ImageSetMenu(sets["names"], log))
+        # Simon (2026-12-16): THEMES picks the whole theme; IMAGE SET the pictures only, so only themes with pictures
+        jobs.append(E._ThemesMenu(sets["names"], log))
+        if sets.get("scenes"):
+            jobs.append(E._ImageSetMenu(sets["names"], log))
     from . import saved_progress as SP
     if SP.project_wants(project):                       # PAD-1402: SAVED PROGRESS, when a mode keeps progress
         jobs.append(E._SavedProgressMenu(log))
     from . import video_modes_setting as VMS
     if VMS.project_wants(project):                      # PAD-1668: VIDEO MODES, when the project has a video mode
         jobs.append(E._VideoModesMenu(log))
+    from . import battle_build as BB
+    if BB.row_wanted(project):                          # PAD-2078 round 6: BATTLE AUTO QUIT, with the battle
+        jobs.append(E._BattleIdleMenu(log, BB.idle_row_secs(project)))
+        jobs += E._battle_row_jobs(project, log)        # PAD-2169: its start menu entry, rounds, combos, abilities
     if FLIP_KEY in on_keys(project):                    # Simon: BOOT MENU FLIPPER, when ticked on the Service menu tab
         jobs.append(E._BootFlipMenu(log))
     if SHOW_KEY in on_keys(project):                    # Simon (2026-11-27): BOOT MENU and BOOT MENU TIMER
@@ -99,7 +106,9 @@ def wanted(project, honour_off=True):
     if MSEL_KEY in on_keys(project):                    # PAD-2004: MODE SELECT
         jobs.append(E._ModeSelectMenu(log))
         if PSAVE_KEY in on_keys(project):               # round 7: PRACTICE BALL SAVE, with Practice Mode only
-            jobs.append(E._PracticeSaveMenu(log))
+            jobs.append(E._PracticeSaveMenu(log, most_of(project, PSAVE_KEY)))
+        if PIDLE_KEY in on_keys(project):               # PAD-2069: PRACTICE AUTO QUIT, with Practice Mode only
+            jobs.append(E._PracticeIdleMenu(log, most_of(project, PIDLE_KEY)))
     # Simon (2026-12-03): CO-OP AWARDS, CHARACTER PICK TIME, PROLONGED COMPETITION - ticked, set up
     jobs += E._extra_row_jobs(project, log)
     jobs += E._start_menu_jobs(project, log)            # Simon (2026-12-14): MENU COUNTDOWN
@@ -116,8 +125,8 @@ def wanted(project, honour_off=True):
 
 #: the engine's order of the rows (engine.py's ``_menu_list``), before the owner's own order
 ENGINE_ORDER = ("music_mode",) + MS.MUSIC_GAINS + (
-                "audio_profile", "edition", "brightness", "contrast", "saturation", "coop_play", "alt_avail", "alt_style", "alt_pick", "difficulty", "handicap", "image_set", "saved_progress", "video_modes", "colour_blind", "spoken_scores",
-                "boot_flip", "boot_show", "boot_timer", "online_coop", "game_history", "mode_select", "practice_save", "coop_awards", "coop_pick_time",
+                "audio_profile", "edition", "brightness", "contrast", "saturation", "coop_play", "alt_avail", "alt_style", "alt_pick", "difficulty", "handicap", "themes", "image_set", "saved_progress", "video_modes", "battle_idle", "battle_menu", "battle_rounds", "battle_combo", "battle_power", "battle_allies", "battle_tourney", "colour_blind", "spoken_scores",
+                "boot_flip", "boot_show", "boot_timer", "online_coop", "game_history", "mode_select", "practice_save", "practice_idle", "coop_awards", "coop_pick_time",
                 "prolonged_comp", "menu_countdown", "custom_menus")
 
 
@@ -218,7 +227,8 @@ STAGED_KEY = "service_menu"
 #: Round 3 (DragonRR: "Everything should be unchecked by default - this is important"): these rows start unticked: a
 #: setting of them goes on the card only once the owner ticks its row (the sidecar's "on" list). The round-2 "off"
 #: list is read no more: everything is off until ticked.
-OFF_KEYS = ("music_mode", "edition", "image_set", "audio_profile")     # PAD-1908: AUDIO PROFILE too
+OFF_KEYS = ("music_mode", "edition", "image_set", "audio_profile",    # PAD-1908: AUDIO PROFILE too
+            "themes")                                               # Simon (2026-12-16): THEMES
 #: Simon (2026-11-25): BOOT MENU FLIPPER (:mod:`.boot_flip`) is ticked here too, and only here: it needs nothing in the
 #: project, so a ticked row is the real setting (never a placeholder) and an unticked one is not on the card
 FLIP_KEY = "boot_flip"
@@ -234,6 +244,8 @@ HISTORY_KEY = "game_history"
 MSEL_KEY = "mode_select"
 #: PAD-2004 round 7: PRACTICE BALL SAVE, ticked here; on the card only beside PRACTICE MODE
 PSAVE_KEY = "practice_save"
+#: PAD-2069: PRACTICE AUTO QUIT, ticked here; on the card only beside PRACTICE MODE
+PIDLE_KEY = "practice_idle"
 #: every row the "on" list can hold
 #: Simon (2026-12-02, with Nathan Hestley: "Alternative modes row is unnecessary"): MODES AVAILABLE, DEFAULT STYLE and
 #: STYLE SELECTION, each ticked on its own (coop_play.ALT_KEYS), no ALTERNATIVE MODES row
@@ -245,7 +257,7 @@ GAIN_KEYS = MS.MUSIC_GAINS
 #: Simon (2026-12-14): MENU COUNTDOWN (:mod:`.start_menu`), ticked here only: it needs nothing in the project (it
 #: starts at the Play options page's value)
 SMENU_KEYS = ("menu_countdown", "custom_menus")   # Simon (2026-12-17): CUSTOM START MENUS too
-TICK_KEYS = (OFF_KEYS + (FLIP_KEY, SHOW_KEY, TIMER_KEY, ONLINE_KEY, HISTORY_KEY, MSEL_KEY, PSAVE_KEY) + ALT_SUB_KEYS + EXTRA_KEYS
+TICK_KEYS = (OFF_KEYS + (FLIP_KEY, SHOW_KEY, TIMER_KEY, ONLINE_KEY, HISTORY_KEY, MSEL_KEY, PSAVE_KEY, PIDLE_KEY) + ALT_SUB_KEYS + EXTRA_KEYS
              + GAIN_KEYS + SMENU_KEYS)
 #: the rows that need nothing in the project (the boot menu's)
 BOOT_KEYS = (FLIP_KEY, SHOW_KEY, TIMER_KEY)
@@ -289,14 +301,15 @@ SPECIAL_ID = "special"
 #: folder takes the game's rows a page (two on Godzilla 1.16); more go on a sub-folder "<name> 2"
 DEFAULT_HOME = ("edition",)
 DEFAULT_FOLDERS = (
-    ("Look & Sound", ("image_set", "music_mode", "audio_profile"), (("Picture", ("brightness", "contrast", "saturation")),)),
+    ("Look & Sound", ("themes", "image_set", "music_mode", "audio_profile"), (("Picture", ("brightness", "contrast", "saturation")),)),
     ("Players", ("difficulty", "handicap", "saved_progress", "prolonged_comp"), ()),
     ("Co-op & Teams", ("alt_avail", "alt_pick", "coop_play"), (("Co-op Options", ("alt_style", "online_coop")),
                                                                 ("Characters & Awards", ("coop_pick_time",
                                                                                          "coop_awards")))),
     ("Accessibility", ("colour_blind", "spoken_scores"), ()),
     ("Boot Menu", ("boot_show", "boot_timer"), (("Flipper", ("boot_flip",)),)),
-    ("Extras", ("video_modes", "game_history", "mode_select", "practice_save"), ()),
+    ("Extras", ("video_modes", "game_history", "mode_select", "practice_save", "practice_idle"),
+     (("Split Flipper Battle", ("battle_menu", "battle_rounds", "battle_combo", "battle_power", "battle_allies", "battle_tourney", "battle_idle")),)),
     ("Start Menu", ("custom_menus", "menu_countdown"), ()),                                    # Simon (2026-12-14)
 )
 
@@ -312,7 +325,7 @@ DEFAULT_FOLDERS = (
 EXAMPLE_LAYOUT = {
     "machine": ["saved_progress", "edition"],
     "pages": [
-        {"id": "x_look", "name": "Look & Sound", "keys": ["image_set", "music_mode", "audio_profile"],
+        {"id": "x_look", "name": "Look & Sound", "keys": ["themes", "image_set", "music_mode", "audio_profile"],
          "under": "machine", "in": "x_cc"},
         {"id": "x_players", "name": "Players", "keys": ["difficulty", "handicap", "prolonged_comp"], "under": "machine", "in": "x_cc"},
         {"id": "x_alt", "name": "Alternative Modes", "keys": ["online_coop"], "under": "machine", "in": "x_cc"},
@@ -499,7 +512,7 @@ def load(project):
     (empty when none). *coop*: co-op play was switched on by ticking its row here (so unticking it there switches it
     off again). Simon (2026-12-02): *pages* and *names*, the owner's own (empty: PAD's)."""
     out = {"order": [], "on": [], "coop": False, "pages": [], "names": {}, "home": [], "machine": [], "values": {},
-           "roots": {}, "cleared": False, "helps": {}}
+           "roots": {}, "cleared": False, "helps": {}, "most": {}}
     if not project:
         return out
     from ...core import staged_changes
@@ -537,6 +550,8 @@ def load(project):
     if isinstance(raw, dict) and isinstance(raw.get("values"), dict):  # Simon: the value each setting starts at
         out["values"] = {k: int(v) for k, v in raw["values"].items()
                          if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 1}
+    if isinstance(raw, dict) and isinstance(raw.get("most"), dict):    # PAD-2068: a row's top value, seconds
+        out["most"] = _mosts_of(raw["most"])
     if isinstance(raw, dict) and isinstance(raw.get("roots"), dict):   # Simon (2026-12-03): the top pages' names
         out["roots"] = _roots_of(raw["roots"])
     return _special_as_folder(out)
@@ -572,6 +587,40 @@ def _special_as_folder(data):
 ROOT_NAMES = ("custom", "machine")
 
 
+#: PAD-2068: the rows whose top value the owner picks (PRACTICE BALL SAVE: mode_select.SAVE_MOSTS; PAD-2069 round 2,
+#: PRACTICE AUTO QUIT: mode_select.IDLE_MOSTS)
+MOST_KEYS = (PSAVE_KEY, PIDLE_KEY)
+
+
+def _most_choices(key):
+    from . import mode_select as MSel
+    return {PSAVE_KEY: MSel.SAVE_MOSTS, PIDLE_KEY: MSel.IDLE_MOSTS}.get(key, ())
+
+
+def most_default(key):
+    """The top row *key* offers when the owner picked none (seconds), or None for a row without one."""
+    from . import mode_select as MSel
+    return {PSAVE_KEY: MSel.SAVE_MOST_DEFAULT, PIDLE_KEY: MSel.IDLE_MOST_DEFAULT}.get(key)
+
+
+def _mosts_of(raw):
+    """PAD-2068: ``{key: top}`` kept from *raw*: a known row and one of its tops, the default left out."""
+    out = {}
+    for k, v in (raw or {}).items():
+        if k in MOST_KEYS and isinstance(v, int) and not isinstance(v, bool) and v in _most_choices(k):
+            if v != most_default(k):
+                out[k] = v
+    return out
+
+
+def most_of(project, key):
+    """PAD-2068: the top value the owner picked for row *key* (PRACTICE BALL SAVE: seconds), or None for the default."""
+    try:
+        return load(project)["most"].get(key)
+    except Exception:                                   # noqa: BLE001 - an unreadable sidecar: the default
+        return None
+
+
 def _roots_of(raw):
     return {k: _clean_name(v, PAGE_NAME_MAX) for k, v in raw.items()
             if k in ROOT_NAMES and isinstance(v, str) and _clean_name(v, PAGE_NAME_MAX)}
@@ -597,12 +646,13 @@ def save(project, data):
     values = {k: int(v) for k, v in (data.get("values") or {}).items() if isinstance(v, int) and v >= 1}
     roots = _roots_of(data.get("roots") or {})
     helps = {k: _clean_help(v) for k, v in (data.get("helps") or {}).items() if isinstance(k, str) and _clean_help(v)}
+    most = _mosts_of(data.get("most") or {})
     cleared = data.get("cleared") is True and not (pages or home or machine)
-    if order or on or coop or pages or names or home or machine or values or roots or cleared or helps:
+    if order or on or coop or pages or names or home or machine or values or roots or cleared or helps or most:
         side[STAGED_KEY] = {k: v for k, v in (("order", order), ("on", on), ("coop", coop), ("pages", pages),
                                               ("names", names), ("home", home), ("machine", machine),
                                               ("values", values), ("roots", roots), ("cleared", cleared),
-                                              ("helps", helps)) if v}
+                                              ("helps", helps), ("most", most)) if v}
     else:
         side.pop(STAGED_KEY, None)
     staged_changes.save(project, side)
@@ -642,6 +692,8 @@ def arrange(project, jobs, log=None):
         extra = {}
         if j.KEY in mine["values"]:
             extra["default"] = mine["values"][j.KEY]
+            if isinstance(getattr(j, "count", None), int) and j.count > 0:   # PAD-2068: a top lowered since
+                extra["default"] = min(extra["default"], j.count)
         if laid_out and j.KEY not in place:
             extra["pool"] = True
         if j.KEY in place:
@@ -772,6 +824,8 @@ def pages(raw, rows):
     sub_names = next((st.pages[9][2] for st in slots if len(st.pages) > 9), ())
     # Simon (2026-12-02): a sub-page hangs under Custom Code, Machine Settings or Adjustments
     parents = MS.page_parents(settings)
+    # Simon (2026-12-13): the folders the card lists after their parent's settings (menu_settings.AFTER_ROWS_BIT)
+    after = MS.pages_after(settings)
     machine_pg = MS.page_parent(t, MS.OWN_CATEGORY) if not wide else None
     adjust_pg = MS.page_parent(t, machine_pg) if machine_pg is not None else None
     # Simon (2026-12-03): the owner's names of Special Settings and Machine Settings, and the room each has
@@ -832,7 +886,7 @@ def pages(raw, rows):
              else category_names(t))
     # round 4: every Machine Settings page, in the menu's order, whether or not one of ours is on it (the menu as it
     # is, to see before adding to it), and any other page that carries one of ours after them
-    machine = _machine_pages(t, table)
+    machine = _machine_pages(t, table, names)
     # round 5: a page of our own (menu_settings.own_page) is listed in its place among them, by its new name
     machine = sorted(set(machine) | {s.category for s in own if s.category in MACHINE_PAGES})
     # Simon (2026-12-02): Custom Code is listed for its sub-pages too - when anything is left on it
@@ -855,9 +909,11 @@ def pages(raw, rows):
     placed0 = [x for x in settings if not MS.is_slot(x) and not MS.is_fixed(x) and (x.pages or not MS.is_shared(x))]
     # Simon (2026-12-02): the pages of ours under Machine Settings and Adjustments (a page's pages come before its
     # rows at the machine), and the settings on Machine Settings itself
-    out["machine_links"] = [{"name": sname, "link": sp, "help": _hp} for sp, _l, _h, sname, _hp in sub_names
+    out["machine_links"] = [{"name": sname, "link": sp, "help": _hp, "after": sp in after}
+                            for sp, _l, _h, sname, _hp in sub_names
                             if machine_pg is not None and parents.get(sp) == machine_pg]
-    out["adjust_links"] = [{"name": sname, "link": sp, "help": _hp} for sp, _l, _h, sname, _hp in sub_names
+    out["adjust_links"] = [{"name": sname, "link": sp, "help": _hp, "after": sp in after}
+                           for sp, _l, _h, sname, _hp in sub_names
                            if adjust_pg is not None and parents.get(sp) == adjust_pg]
     out["machine_rows"] = [_our_row(x, kinds) for x in placed0 if machine_pg is not None and x.category == machine_pg]
     # Simon (2026-12-02): a page's rows of ours in the order the card lists them (the owner's), EDITION wherever it is
@@ -888,11 +944,14 @@ def pages(raw, rows):
         name = names.get(category) or ((table.where(category) if hasattr(table, "where") else "") or "").split(
             " > ")[-1] or "Page %d" % category
         if category == MS.OWN_CATEGORY:
-            # Simon (2026-12-02): the sub-pages, listed first - the machine lists a page's pages above its rows
-            page[0:0] = [{"id": None, "key": "page:%d" % sp, "caption": sname, "help": shelp, "ours": True,
-                          "values": None, "value": "", "default": "", "link": sp, "name": sname}
-                         for sp, _line, _hp, sname, shelp in sub_names
-                         if parents.get(sp, MS.OWN_CATEGORY) == MS.OWN_CATEGORY]
+            # Simon (2026-12-02): the sub-pages, listed first - the machine lists a page's pages above its rows;
+            # Simon (2026-12-13): those marked to come after the rows below them
+            links = [{"id": None, "key": "page:%d" % sp, "caption": sname, "help": shelp, "ours": True,
+                      "values": None, "value": "", "default": "", "link": sp, "name": sname}
+                     for sp, _line, _hp, sname, shelp in sub_names
+                     if parents.get(sp, MS.OWN_CATEGORY) == MS.OWN_CATEGORY]
+            page = ([x for x in links if x["link"] not in after] + page
+                    + [x for x in links if x["link"] in after])
         out["pages"].append({"category": category, "name": name, "rows": page, "rank": page_rank,
                              "path": "Adjustments > %s > %s" % (names.get(3, "Machine Settings"), name),
                              "ours": any(r["ours"] for r in page)})
@@ -915,10 +974,13 @@ def pages(raw, rows):
         return "custom" if dad == MS.OWN_CATEGORY else "machine" if dad == machine_pg else "adjust"
     for sp, _line, _hp, sname, _shelp in sub_names:
         # Simon (2026-12-02: "ONE more folder level"): a folder lists the folders in it first, as the machine does
-        rows_here = [{"id": None, "key": "page:%d" % c, "caption": cname, "help": chelp, "ours": True, "values": None,
-                      "value": "", "default": "", "link": c, "name": cname}
-                     for c, _l, _h, cname, chelp in sub_names if parents.get(c) == sp and c != sp]
-        rows_here += [_our_row(x, kinds) for x in placed if x.category == sp]
+        links = [{"id": None, "key": "page:%d" % c, "caption": cname, "help": chelp, "ours": True, "values": None,
+                  "value": "", "default": "", "link": c, "name": cname}
+                 for c, _l, _h, cname, chelp in sub_names if parents.get(c) == sp and c != sp]
+        # Simon (2026-12-13): the folders marked to come after the folder's own settings list below them
+        rows_here = ([x for x in links if x["link"] not in after]
+                     + [_our_row(x, kinds) for x in placed if x.category == sp]
+                     + [x for x in links if x["link"] in after])
         dad = parents.get(sp, MS.OWN_CATEGORY)
         out["pages"].append({"category": sp, "name": sname, "rows": rows_here, "rank": None, "parent": dad,
                              "under": root_of(sp), "path": path_of(sp), "ours": True})
@@ -1000,12 +1062,22 @@ def category_names(t):
     return out
 
 
-def _machine_pages(t, table):
-    """The Machine Settings pages, in the menu's order: categories 8-17 that have rows (:data:`MACHINE_PAGES`)."""
+#: PAD-2204: Machine Settings pages a Spike 3 game fills itself as it runs (its node boards' devices and coils, its
+#: sound content), so the program's table gives them no rows, yet the machine lists them (WD Remastered LE 0.95 on
+#: the rig: Machine Operation, Device Enables, Coil Settings, LCD/Lamp, ... Audio Content, ...; Wireless Audio
+#: Devices, empty as well, is not listed)
+RUNTIME_PAGES = ("Device Enables", "Coil Settings", "Audio Content")
+
+
+def _machine_pages(t, table, names=None):
+    """The Machine Settings pages, in the menu's order: categories 8-17 that have rows (:data:`MACHINE_PAGES`), and
+    on Spike 3 the pages the game fills as it runs (:data:`RUNTIME_PAGES`, by their *names*)."""
     have = {c for c, k, _i in table.records if k == MS.KIND_ADJUSTMENT}
     if t.elem == 44:
         for i in range(FEATURE_FIRST, t.count):
             have.add(struct.unpack_from("<H", t.data, _desc(t, i) + OFF_CATEGORY)[0])
+    if getattr(t, "wide", False) and names:   # parity: dispatch, Spike 2 gives these pages rows of their own
+        have |= {c for c, n in names.items() if n in RUNTIME_PAGES}
     return sorted(c for c in have if c in MACHINE_PAGES)
 
 

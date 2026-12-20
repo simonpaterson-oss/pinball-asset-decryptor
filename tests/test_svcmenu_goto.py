@@ -25,7 +25,7 @@ def test_every_setting_but_game_history_has_a_place():
     where = _goto()
     from pinball_decryptor.webui.tabs import svcmenu
     keys = {row[0] for row in svcmenu.SETTINGS}       # Spike 3's Co-op Play and the Write tab's Picture settings too
-    missing = sorted(k for k in keys if k not in where and k not in ("game_history", "mode_select", "practice_save"))   # PAD-2004: set here only too
+    missing = sorted(k for k in keys if k not in where and k not in ("game_history", "mode_select", "practice_save", "practice_idle"))   # PAD-2004: set here only too
     assert not missing, missing
     assert "game_history" not in where and "mode_select" not in where and "practice_save" not in where
     js = _read("tabs", "svcmenu.js")
@@ -34,7 +34,7 @@ def test_every_setting_but_game_history_has_a_place():
 
 def test_every_place_is_marked_in_its_tab():
     files = {"playopts": "playopts.js", "write": "write.js", "audio": "audio.js", "modes": "modes.js",
-             "vmodes": "vmodes.js", "multiboot": "multiboot.js", "attractmenu": "attractmenu.js"}
+             "vmodes": "vmodes.js", "multiboot": "multiboot.js", "themes": "themes.js", "attractmenu": "attractmenu.js"}
     for key, (tab, sel) in _goto().items():
         cls = sel.lstrip(".")
         if tab == "images":

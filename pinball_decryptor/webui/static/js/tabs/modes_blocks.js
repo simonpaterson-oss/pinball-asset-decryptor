@@ -18,16 +18,17 @@
 // step, a run of typing or dragging in one box is one step, and Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z
 // work them as on the Color profile tab (a text box keeps its own undo).
 
-import { html, useEffect, useRef, useState, Button, Field, Select, Check, Note, tip, cx, call,
+import { html, useEffect, useRef, useState, Button, Field, Select, Check, Note, Icon, tip, cx, call,
          openMenu } from "../core/ui.js";
 import { PlayButton } from "./modes_dialogs.js";
 import { useShowNumber } from "./modes_shownum.js";   // PAD-1475 reopened
+import { paletteTip, paletteHelp } from "./modes_palette_help.js";   // PAD-2195: a tooltip of its own for each block
 
 const WHEN = [["any", "any time"], ["idle", "while it is not running"], ["running", "while it runs"]];
 const SPARE_CLOSED = [["low", "reads low when closed"], ["high", "reads high when closed"]];   // PAD-826
 // PAD-1402: "saved" keeps it on the card between games (each player's; "saved_all": one for everyone)
 const RESETS = [["ball", "each ball"], ["mode", "each time it starts"], ["game", "each game"],
-  ["saved", "never: saved, each player's"], ["saved_all", "never: saved, for everyone"]];
+  ["saved", "saved over games, each player's"], ["saved_all", "saved over games, for everyone"]];
 const SHARED_RESETS = RESETS.filter(([r]) => r !== "mode");
 // MODE_SDK.md "Display priority": a mode's 180 lets jackpots, starts and the tilt warning through
 const DISPLAY_PRIORITIES = [[0, "none"], [180, "a mode's (180)"], [190, "a wizard mode's (190)"]];
@@ -69,7 +70,6 @@ const TIP = {
   menuOpen: "Shows the menu in the middle of the screen until the player picks or its time runs out. The mode's clock waits meanwhile. Its end or the ball's closes it with nothing picked.",
   menuClose: "Takes the menu away with nothing picked.",
   menuPick: "The number of the item the player picked from the menu (1 = the first), the player up's last pick this game; 0 before they pick.",
-  palette: "Drag a block into a script, or press it to add it to the script you picked last (the one with the lit edge).",
   hat: "A script: what sets it off, and the blocks it runs, top to bottom.",
   vars: "A variable holds a number for each player. Reset says when it goes back to 0. A saved one never does: the card keeps it between games and over a power-off (a story's chapter, a character unlocked), each player's by their Insider login while they are logged in, else by their player number; \"for everyone\" is one number for the whole machine. The service menu's SAVED PROGRESS (Clear) and a factory reset clear them.",
   screen: "The build makes the mode a screen of its own: a panel with its name, and a line the Show words block writes. It costs a little build time.",
@@ -188,7 +188,9 @@ const keepHas = (ch, key, list, name) => {
   return has ? list.filter((x) => has.includes(name(x))) : list;
 };
 const JJP_WHEN = [["running", "while it runs"], ["idle", "while it is not running"], ["any", "at any time"]];
-const JJP_RESETS = [["mode", "each time it starts"], ["kept", "kept between runs"]];
+// PAD-2133: JJP, Pinball Brothers and Spooky keep saved ones on the machine as Stern does on the card
+const JJP_RESETS = [["mode", "each time it starts"], ["kept", "kept between runs"],
+  ["saved", "saved over games, each player's"], ["saved_all", "saved over games, for everyone"]];
 const JJP_VALUE_WORDS = { hits: "hits of a switch since it started", scored: "scoring shots made",
   all_played: "the player's start_all modes played", weapon_mult: "the weapon multiplier",
   setting: "a setting of the mode", video_result: "how its video mode went" };
@@ -817,6 +819,42 @@ function StmtBody({ b, path, ed }) {
   }
 }
 
+// PAD-2223: the checker's warnings, by the row they are about.  marks = [{text, paths, kind}], a path
+// being the row's place in the program (["scripts", 0, "do", 2] or ["scripts", 0, "hat"]).
+export function rowMarks(marks) {
+  const by = {};
+  for (const m of marks || []) for (const p of m.paths || []) {
+    const k = p.join("/");
+    if (!(by[k] || []).some((x) => x.text === m.text)) (by[k] = by[k] || []).push(m);
+  }
+  return by;
+}
+const rowOf = (ed, path) => (ed.marks || {})[path.join("/")] || [];
+function RowWarn({ list }) {
+  if (!list.length) return null;
+  const bad = list.some((m) => m.kind === "problem");
+  return html`<span class=${cx("bk-warn-icon", bad && "bad")} tabindex="0" role="img"
+    aria-label=${list.map((m) => m.text).join(" ")} ...${tip({ head: bad ? "This row has a problem" : "Check this row", lines: list.map((m) => m.text) })}
+    onClick=${(e) => e.stopPropagation()}><${Icon} name=${bad ? "error" : "warn"} /></span>`;
+}
+// Scroll to a warning's first row and flash it.
+export function showRow(paths) {
+  const el = (paths || []).map((p) => document.querySelector(`[data-bk-path="${p.join("/")}"]`)).find(Boolean);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.remove("bk-flash"); void el.offsetWidth; el.classList.add("bk-flash");
+  setTimeout(() => el.classList.remove("bk-flash"), 1600);
+}
+// A note at the top, with a way to its row when it is about one.
+export function MarkNote({ text, kind, paths }) {
+  const go = (paths || []).length ? html`<${Button} size="xs" kind="ghost" title="Scroll to the row this is about"
+    onClick=${() => showRow(paths)}>Show the row<//>` : null;
+  return html`<${Note} kind=${kind} action=${go}>${text}<//>`;
+}
+export function notePaths(marks, text) {
+  return (marks || []).filter((m) => m.text === text).flatMap((m) => m.paths || []);
+}
+
 function Stmt({ b, path, ed }) {
   const [stack, i] = [path.slice(0, -1), path[path.length - 1]];
   // only the grip drags (a drag that starts in a box would steal its text selection)
@@ -825,21 +863,23 @@ function Stmt({ b, path, ed }) {
       e.dataTransfer.setData("text/plain", "block"); const el = e.currentTarget.closest(".bk"); if (el) e.dataTransfer.setDragImage(el, 12, 12); }}
     onDragEnd=${() => { dragging = null; ed.setOver(null); }}>⋮⋮</span>`;
   if (b.op === "if") {
-    return html`<div class="bk bk-flow bk-c">
+    const warn = rowOf(ed, path);
+    return html`<div class=${cx("bk bk-flow bk-c", warn.length && "bk-marked")} data-bk-path=${path.join("/")}>
       <div class="bk-line">${grip}<span class="bk-w b">If</span>
         <${Slot} kind="bool" value=${b.cond} path=${[...path, "cond"]} ed=${ed} /><span class="bk-w">then</span>
         <span class="sp"></span>
         <${Check} checked=${Array.isArray(b.else)} label="else" onChange=${(on) => ed.set([...path, "else"], on ? (b.else || []) : null)} />
-        <${X} onClick=${() => ed.remove(stack, i)} /></div>
+        <${RowWarn} list=${warn} /><${X} onClick=${() => ed.remove(stack, i)} /></div>
       <div class="bk-in"><${Stack} list=${b.then || []} path=${[...path, "then"]} ed=${ed} /></div>
       ${Array.isArray(b.else) ? html`<div class="bk-line bk-else"><span class="bk-w b">else</span></div>
         <div class="bk-in"><${Stack} list=${b.else} path=${[...path, "else"]} ed=${ed} /></div>` : null}
       <div class="bk-foot"></div>
     </div>`;
   }
-  return html`<div class=${cx("bk", "bk-" + (STMT_CLASS[b.op] || "show"))}>
+  const warn = rowOf(ed, path);
+  return html`<div class=${cx("bk", "bk-" + (STMT_CLASS[b.op] || "show"), warn.length && "bk-marked")} data-bk-path=${path.join("/")}>
     <div class="bk-line">${grip}<${StmtBody} b=${b} path=${path} ed=${ed} />
-      <span class="sp"></span><${X} onClick=${() => ed.remove(stack, i)} /></div>
+      <span class="sp"></span><${RowWarn} list=${warn} /><${X} onClick=${() => ed.remove(stack, i)} /></div>
     ${b.op === "show" && b.show === "own" ? html`<${ShowSteps} steps=${b.steps || []} path=${[...path, "steps"]} ed=${ed} />` : null}
   </div>`;
 }
@@ -1101,10 +1141,11 @@ function jjpStmtBody(b, path, ed, set) {
 }
 
 export function Script({ s, si, n, ed }) {
+  const warn = rowOf(ed, ["scripts", si, "hat"]);
   return html`<div class="bk-script">
-    <div class="bk bk-hat"><div class="bk-line">
+    <div class=${cx("bk bk-hat", warn.length && "bk-marked")} data-bk-path=${`scripts/${si}/hat`}><div class="bk-line">
       <${HatBody} h=${s.hat || {}} path=${["scripts", si, "hat"]} ed=${ed} />
-      <span class="sp"></span>
+      <span class="sp"></span><${RowWarn} list=${warn} />
       <button type="button" class="bk-x" disabled=${si === 0} aria-label="Move this script up" ...${tip("Move this script up")} onClick=${() => ed.moveScript(si, -1)}>↑</button>
       <button type="button" class="bk-x" disabled=${si === n - 1} aria-label="Move this script down" ...${tip("Move this script down")} onClick=${() => ed.moveScript(si, 1)}>↓</button>
       <${X} title="Take this script out, with its blocks" onClick=${() => ed.removeScript(si)} />
@@ -1188,21 +1229,21 @@ function whyOff(t, ch) {
 }
 
 export function Palette({ ed }) {
-  const piece = (cls, label, tpl, onPress, title, off) => html`<button type="button" class=${cx("bk-pal", cls)} draggable=${off ? "false" : "true"}
+  const piece = (cls, label, tpl, onPress, part, off) => html`<button type="button" class=${cx("bk-pal", cls)} draggable=${off ? "false" : "true"}
     aria-disabled=${off ? "true" : undefined}
     onDragStart=${(e) => { if (off) { e.preventDefault(); return; } dragging = { tpl: clone(tpl) }; e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", "block"); }}
     onDragEnd=${() => { dragging = null; ed.setOver(null); }}
-    onClick=${off ? null : onPress} ...${tip(off || title || TIP.palette)}>${label}</button>`;
+    onClick=${off ? null : onPress} ...${tip(off ? [off, paletteHelp(ed.ch, part, tpl.hat || tpl)].filter(Boolean).join(" ") : paletteTip(ed.ch, part, tpl.hat || tpl))}>${label}</button>`;
   const vals = valueTemplates(ed.ch, ed.vars, ed.timers, ed.prog);
   return html`<div class="bk-palette" aria-label="Blocks">
     <div class="bk-pal-h">When</div>
-    ${hatTemplates(ed.ch, ed.timers, ed.prog.menus || []).map((h) => piece("bk-hat", isJjp(ed.ch) ? jjpHatLabel(h) : hatLabel(h), { hat: h }, () => ed.addScript(clone(h)), "Press to start a new script with this"))}
+    ${hatTemplates(ed.ch, ed.timers, ed.prog.menus || []).map((h) => piece("bk-hat", isJjp(ed.ch) ? jjpHatLabel(h) : hatLabel(h), { hat: h }, () => ed.addScript(clone(h)), "hat"))}
     ${stmtTemplates(ed.ch, ed.vars, ed.prog).filter(([_g, items]) => items.length).map(([group, items]) => html`<div class="bk-pal-h">${group}</div>
-      ${items.map((t) => piece("bk-" + (STMT_CLASS[t.op] || "show"), stmtLabel(t), t, () => ed.addToTarget(clone(t)), null, whyOff(t, ed.ch)))}`)}
+      ${items.map((t) => piece("bk-" + (STMT_CLASS[t.op] || "show"), stmtLabel(t), t, () => ed.addToTarget(clone(t)), "stmt", whyOff(t, ed.ch)))}`)}
     <div class="bk-pal-h">Values</div>
-    ${vals.map((t) => piece("bk-num", valueWord(ed.ch, t.k), t, null, TIP[t.k] && (t.k === "combo_chain" || t.k === "women_mult") ? TIP[t.k] : "Drag into a value slot (the round holes)"))}
+    ${vals.map((t) => piece("bk-num", valueWord(ed.ch, t.k), t, null, "value"))}
     <div class="bk-pal-h">Conditions</div>
-    ${condTemplates(ed.ch).map((t) => piece("bk-bool", COND_WORDS[t.k], t, null, "Drag into an If's condition slot"))}
+    ${condTemplates(ed.ch).map((t) => piece("bk-bool", COND_WORDS[t.k], t, null, "cond"))}
   </div>`;
 }
 
@@ -1724,6 +1765,7 @@ export function BlocksEditor({ s, c, pg }) {
   const b = c.blocks || {};
   const { prog } = pg;
   const ed = useEd(pg, { ...(b.choices || {}), mode_shows: s.mode_shows || [], show_pick: s.show_pick || {} });   // PAD-1476; PAD-1475 reopened
+  ed.marks = rowMarks(b.marks);   // PAD-2223
   // a hat dropped on the workspace starts a new script
   const wsDrop = {
     onDragOver: (e) => { if (dragging && dragging.tpl && dragging.tpl.hat) e.preventDefault(); },
@@ -1774,7 +1816,7 @@ export function BlocksEditor({ s, c, pg }) {
       <${Menus} prog=${prog} ed=${ed} />
       ${(prog.hud || {}).on ? html`<${Hud} prog=${prog} ed=${ed} />` : null}
       <${OwnMedia} prog=${prog} ed=${ed} s=${s} folder=${c.folder} />
-      ${(b.notes || []).map((t) => html`<${Note} key=${t}>${t}<//>`)}
+      ${(b.notes || []).map((t) => html`<${MarkNote} key=${t} text=${t} paths=${notePaths(b.marks, t)} />`)}
       <div class="bk-scripts">
         ${scripts.map((sc, si) => html`<${Script} key=${si} s=${sc} si=${si} n=${scripts.length} ed=${ed} />`)}
         <div class="bk-newscript small muted">${scripts.length ? "Drag a When block here, or press one on the left, for another script." : "Start with a When block from the left: drag it here or press it."}</div>

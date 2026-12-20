@@ -57,13 +57,17 @@ def card_types():
 def not_a_card():
     """The message for a file no manufacturer's printer can read."""
     from ..core import machines
-    whats = [k["what"] for k in machines.kinds().values()]
-    if len(whats) > 1:
-        whats = ", ".join(whats[:-1]) + " or " + whats[-1]
+    # PAD-2128: nine makers' "what"s made one sentence too long to read;
+    # name the makers instead
+    makers = sorted({k["maker"] for k in machines.kinds().values()},
+                    key=lambda m: (m != "Stern", m.lower()))
+    if len(makers) > 1:
+        makers = ", ".join(makers[:-1]) + " and " + makers[-1]
     else:
-        whats = "".join(whats) or "a card image"
+        makers = "".join(makers) or "Stern"
     return ("This file isn't one PAD can read the game and build of.\n\n"
-            "Pick the file your machine runs: %s." % whats)
+            "Pick the file your machine runs: its SD card image, install ISO "
+            "or update file. PAD reads files from %s." % makers)
 
 
 class MachinesMixin:
@@ -81,6 +85,11 @@ class MachinesMixin:
         self._mach_find = {"pct": 0, "note": "", "kind": ""}
         self._mach_found_once = False
         self._mach_remote = None        # PAD-1632: the address whose Remote panel is open; None = never chosen
+        # Simon (2026-12-13): the Remote panel is a slide-out showing "details" or the "boot" screen of the card
+        self._mach_remote_view = "boot"          # Simon (2026-12-13): "default to boot screen ... more relevant to a modder"
+        self._mach_looked_once = False
+        if hasattr(self, "_netlook_init"):
+            self._netlook_init()
         self.set(machines={"rows": [], "watch": False, "watch_text": "",
                            "checking": False, "open": False, "network": [], "newer_count": 0,
                            "online": {}, "finding": False, "find_pct": 0, "find_note": "",
@@ -140,9 +149,31 @@ class MachinesMixin:
         if self._mach_open:
             self._machines_probe()
 
+    def _mach_remember_waiting(self, address, shown):
+        """PAD-2215: a card read of the machine at *address* keeps the update it holds (or that it holds none) on
+        every row linked to it, so the row's Update to is still there after a restart."""
+        from ..core import machines
+        settings = self._mach_settings()
+        if settings is None or not address:
+            return
+        keep = waiting_of(shown)
+        last = getattr(self, "_mach_last", None)
+        # rows with the address stored, and rows linked to the machine by its game (link_network)
+        ids = {m["id"] for m in machines.entries(settings) if (m.get("address") or "") == address}
+        ids |= {r["id"] for r in (last[0] if last else []) if r.get("address") == address}
+        changed = False
+        for mid in ids:
+            changed = machines.set_waiting(settings, mid, keep) or changed
+        if last:
+            rows = [dict(r, waiting=keep) if r["id"] in ids else r for r in last[0]]
+            self._mach_last = (rows,) + tuple(last[1:])
+        if changed:
+            self._mach_save()
+
     def _machines_set(self):
         from ..core import machine_backups, remote_buttons
         rows, on, unlinked = self._mach_last
+        rows = machine_waiting(rows, getattr(self, "_survey", {}))
         settings = self._mach_settings() or {}
         self.set(machines={"rows": rows, "watch": on,
                            "watch_text": self._watch_text(rows, on),
@@ -154,6 +185,7 @@ class MachinesMixin:
                            "find_note": self._mach_find["note"], "find_kind": self._mach_find["kind"],
                            # PAD-1632: the Remote panel open on the page, and the service buttons it offers
                            "remote": self._mach_remote if self._mach_remote in self._mach_addresses() else "",
+                           "remote_view": self._mach_remote_view,
                            "buttons": [list(pair) for pair in remote_buttons.LABELS],
                            # PAD-1588: settings and score backups by themselves
                            "backup": {"auto": machine_backups.auto_on(settings),
@@ -282,6 +314,9 @@ class MachinesMixin:
                            else find_words(ours, moved, before, _network_machines())}
         self._mach_online = {}
         self._machines_refresh()
+        # Simon (2026-12-13): the sweep filled the neighbour table: the machines PAD can't read are looked for too
+        if hasattr(self, "_netlook_run") and not os.environ.get("PAD_UI_CAPTURE"):
+            self._netlook_run()
 
     @rpc
     def machines_find(self):
@@ -413,17 +448,24 @@ class MachinesMixin:
         return True
 
     @rpc
-    def machines_remote(self, address, on=True):
-        """Open (or close) the Remote panel of the machine at *address*: one at a time."""
+    def machines_remote(self, address, on=True, view=None):
+        """Open (or close) the slide-out of the machine at *address*: one at a time.  Simon (2026-12-13): *view*
+        "details" (the Remote panel: screen, status, logs...) or "boot" (its SD card: the boot screen, each item's
+        space, the partitions - read the first time it is shown)."""
         address = (address or "").strip()
         if not on or not address:
             self._remote_quiet()
             self._mach_remote = ""
             self._machines_set()
             return True
+        if view in ("details", "boot", "health"):     # Simon (2026-12-13): + Machine health
+            self._mach_remote_view = view
         if address not in self._mach_addresses() or not self._remote_open(address):
             return False
         self._machines_set()
+        if self._mach_remote_view == "boot" and hasattr(self, "machines_read_card") \
+                and address not in getattr(self, "_survey", {}) and self._mach_online.get(address) is not False:
+            self.machines_read_card(address)
         return True
 
     def _machines_online_tick(self):
@@ -443,6 +485,14 @@ class MachinesMixin:
             self.getting_started_close()
         self._machines_set()
         self._machines_refresh()
+        # Simon (2026-12-13): the machines PAD can't read and the router, looked for once a session by itself
+        # (Find my machines looks again); the ones seen before show straight away
+        if hasattr(self, "_netlook_set"):
+            self._netlook_set()
+            self._survey_set()
+            if not self._mach_looked_once and not os.environ.get("PAD_UI_CAPTURE"):
+                self._mach_looked_once = True
+                self._netlook_run()
         if not getattr(self, "_mach_online_ticking", False):
             self._mach_online_ticking = True
             self.ctx.loop.after(ONLINE_EVERY_MS, self._machines_online_tick)
@@ -459,13 +509,14 @@ class MachinesMixin:
     def machines_go_network(self, address=None):
         """The Network tab (remote access set up, Find my machine, Send an image): the maker's of the row at
         *address*, with that machine the one it acts on (PAD-1632); Stern's with no address (the empty page)."""
-        mfr = "stern"
+        mfr, card = "stern", ""
         if address:
             from ..core import pad_ssh_key
             pad_ssh_key.select_machine(address)
             row = next((r for r in self._mach_last[0] if r.get("address") == address), None)
             mfr = (row or {}).get("mfr") or "stern"
-        if not self._enter(mfr):
+            card = (row or {}).get("card") or ""
+        if not self._enter(mfr, card):
             return False
         try:
             self.window.select_tab("network")
@@ -538,7 +589,7 @@ class MachinesMixin:
         self._mach_save()
 
     def _machine_row(self, m, folders):
-        from ..core import code_watch, machines
+        from ..core import code_watch, machine_kinds, machines
         info = self._release_info(m)
         mfr = m.get("manufacturer") or ""
         found = machines.projects_for(m, folders)
@@ -566,20 +617,34 @@ class MachinesMixin:
                "project_how": found[0][1][0] if found else "",
                "game_projects": [{"folder": f, "name": os.path.basename(f)} for f in same],
                "newer": "", "newer_url": "",
+               # PAD-2208: the card's build as numbers, to compare with an update the machine downloaded
+               "version": list((info or {}).get("version") or []),
                # PAD-1585: the game it runs (to find it on the network) and the address remote access reaches it at
                "game": (info or {}).get("key") or "", "address": m.get("address") or "",
                # PAD-1585: Update on a multi-boot card updates every image of the game on it
-               "multi": mfr == "stern" and os.path.isfile(card) and _multi(card)}
+               # parity: gap, not ported yet: multi-boot Update for other makers' cards
+               "multi": mfr == "stern" and os.path.isfile(card) and _multi(card),
+               # PAD-2215: the update the machine was last seen holding (machine_waiting falls back to it)
+               "waiting": m.get("waiting") or None}
         # PAD-1632 (David: "I want this icon to be more informative ... if it's a multi-boot show it as such, or
         # if it's a single game, show its splash screen"): the games on the card, and a small picture of each
+        # parity: gap, not ported yet: game list and pictures on other makers' machine cards
         row["games"] = _games(card) if mfr == "stern" and not row["card_missing"] else []
         row["art"] = _art(card) if row["games"] else []
         row.update(self._backup_fields(m))
         if info and code_watch.has_source(mfr):
             newest = code_watch.newest(mfr, info["key"])
-            if newest and newest > tuple(info["version"]):
+            # PAD-2128: like with like (a dated base image is no "1.21"), never for a build the card doesn't say
+            if machine_kinds.newer(newest, info.get("version")):
                 row["newer"] = machines.version_words(mfr, newest)
                 row["newer_url"] = code_watch.page_url(mfr, info["key"])
+        # PAD-2122: a Spike 3 multi-boot card offers Update too, which says it can't update one in place yet
+        # (looked at only when there is newer code: it opens the card's encrypted games partition)
+        # parity: Spike 3 multi-boot games sit on an encrypted partition only Stern uses
+        row["multi_s3"] = bool(row["newer"] and mfr == "stern" and not row["multi"]
+                               and not row["card_missing"] and _multi_s3(card))
+        if row["multi_s3"]:
+            row["multi"] = True
         return row
 
     @staticmethod
@@ -1073,9 +1138,10 @@ class MachinesMixin:
                 return r
         return None
 
-    def _enter(self, mfr_key):
-        """Switch to the machine's manufacturer (Spike 2 era) as a click on
-        its picker card does.  False when it is not loaded or a run is on."""
+    def _enter(self, mfr_key, card=""):
+        """Switch to the machine's manufacturer as a click on its picker card
+        does, in the era of the machine's *card* (Spike 3 for a Spike 3 card,
+        else Spike 2).  False when it is not loaded or a run is on."""
         if getattr(self, "_mach_open", False):          # PAD-1585: the working view, not the page over it
             self._mach_open = False
             self._machines_set()
@@ -1090,15 +1156,19 @@ class MachinesMixin:
             self.window.pick_manufacturer(mfr_key)
         else:
             self.window.show_mfr_view()
-        if mfr_key == "stern" and getattr(mfr, "current_era", "spike2") != "spike2":
-            self.window.set_era("spike2")
+        # PAD-2122: a Spike 3 machine's Update, Write, Extract and Transfer ran the Spike 2 pipelines (its card
+        # "not a recognized Stern Spike card image"): the era is the card's own
+        # parity: dispatch, only Stern cards have eras, each with its own pipeline
+        era = "spike3" if mfr_key == "stern" and _is_spike3(card) else "spike2"
+        if mfr_key == "stern" and getattr(mfr, "current_era", "spike2") != era:
+            self.window.set_era(era)
         return True
 
     def _open_machine_project(self, mid):
         r = self._row(mid)
         if not r or not r["project"] or r["project_missing"]:
             return None
-        if not self._enter(r["mfr"]):
+        if not self._enter(r["mfr"], r["card"]):
             return None
         self._open_folder(r["project"])
         return r
@@ -1137,7 +1207,7 @@ class MachinesMixin:
                 log.exception("registry touch %s", folder)
         self._mach_save()
         self._machines_refresh()
-        if open_it and self._enter(m.get("manufacturer") or "stern"):
+        if open_it and self._enter(m.get("manufacturer") or "stern", m.get("card") or ""):
             self._open_folder(folder)
         return True
 
@@ -1159,7 +1229,7 @@ class MachinesMixin:
     def machines_extract(self, mid):
         """No project yet: the Extract tab with the machine's card picked."""
         r = self._row(mid)
-        if not r or r["card_missing"] or not self._enter(r["mfr"]):
+        if not r or r["card_missing"] or not self._enter(r["mfr"], r["card"]):
             return False
         self.window.extract_input_var.set(r["card"])
         self.window.select_tab("extract")
@@ -1198,7 +1268,7 @@ class MachinesMixin:
             return False
         if r.get("multi"):
             # every image of the game on the card, each with its own project: none is opened
-            if not self._enter(r["mfr"]):
+            if not self._enter(r["mfr"], r["card"]):
                 return False
         else:
             r = self._open_machine_project(mid)
@@ -1222,7 +1292,7 @@ class MachinesMixin:
                 "machine's settings, audits and high scores; a card write keeps them with Keep the card's own "
                 "settings." % (how, card))
 
-        def built(build, workspace, raw):
+        def built(build, workspace, raw, made_only=False):
             if r.get("address"):
                 # PAD-1585: the machine remote access reaches this one at is the one Send to machine uses
                 try:
@@ -1241,6 +1311,14 @@ class MachinesMixin:
             if touch is not None:
                 touch(workspace)
                 self.app._save_settings()
+            if made_only:
+                # PAD-2209: the new project only, no card yet: the machine keeps its card
+                w.select_tab("write")
+                compat.messagebox.showinfo(
+                    "New project made",
+                    "The new project is made:\n    %s\n\nCheck it, then build the card from the Write "
+                    "tab with Build / flash SD card." % workspace)
+                return
             if os.path.isfile(build):
                 self.machines_rebind(mid, build)
             w.select_tab("write")
@@ -1338,6 +1416,70 @@ def find_words(ours, moved, before, network):
     return text[:1].upper() + text[1:] + "."
 
 
+def _game_base(key):
+    """``godzilla_le`` -> ``godzilla``: one game whatever its edition (a multi-boot card holds the LE and the Pro)."""
+    for suffix in ("_le", "_pro", "_prem", "_premium"):
+        if (key or "").endswith(suffix):
+            return key[:-len(suffix)]
+    return key or ""
+
+
+def machine_waiting(rows, views):
+    """PAD-2208 (eyeamred2u: "I don't see what you are referring to in the Machine Row"): a Stern update the
+    machine has downloaded and is holding is newer code for its row too, so the row offers Update to it even with
+    the daily game-code check off.  *views* is address -> :func:`machine_card_view.view`.  Rows the daily check
+    already marked, and updates for another game than the row's, are left as they are."""
+    from ..core import machine_kinds, machines
+    out = []
+    for r in rows:
+        view = views.get(r.get("address") or "") if r.get("address") else None
+        # PAD-2215: a card not read since the app started: the update it was last seen holding
+        saved = (r.get("waiting") or {}) if view is None else {}
+        upd = (view or {}).get("stern_update") or saved
+        build = upd.get("build") or []
+        # the download's own name says its game (a multi-boot card may be running another of its games)
+        game = upd.get("game") or (view or {}).get("game_dir") or ""
+        # parity: Stern's Insider Connected is the only maker's updater PAD reads off a machine
+        if (r.get("mfr") == "stern" and not r.get("newer") and build
+                and _game_base(game) == _game_base(r.get("game"))
+                and machine_kinds.newer(build, r.get("version"))):
+            r = dict(r, newer=machines.version_words("stern", build), newer_from="machine")
+        # PAD-2215: the machine runs a PAD multi-boot card, but the card file the row has is a single game
+        runs_multi = view.get("kind") == "menu" if view is not None else bool(saved.get("multi"))
+        if runs_multi and not r.get("multi") and not r.get("card_missing"):
+            r = dict(r, card_mismatch=True)
+        r = dict(r, update_why=update_why(r))
+        out.append(r)
+    return out
+
+
+def waiting_of(view):
+    """PAD-2215: what :func:`machines.set_waiting` keeps of a card read (:func:`machine_card_view.view`): the
+    update the machine holds and whether it runs a multi-boot card; None when it holds no update."""
+    upd = (view or {}).get("stern_update") or {}
+    if not upd.get("build"):
+        return None
+    return {"build": list(upd["build"]), "game": upd.get("game") or view.get("game_dir") or "",
+            "multi": view.get("kind") == "menu", "seen": datetime.date.today().isoformat()}
+
+
+def update_why(r):
+    """PAD-2215 (eyeamred2u, after PAD-2208: "It is still not showing"): why the row's Update to can't run, said
+    on the button, which shows greyed out rather than not at all; "" when it can (or there is nothing newer)."""
+    if not r.get("newer"):
+        return ""
+    if r.get("card_missing"):
+        return ("PAD can't find this machine's %s on this computer. Pick it again with Change card in the "
+                "row's More menu." % (r.get("noun") or "card image"))
+    if r.get("card_mismatch"):
+        return ("The machine runs a multi-boot card, but this row has a single-game card image. Pick the "
+                "multi-boot card image with Change card in the row's More menu, then Update to can run.")
+    if not r.get("multi") and (not r.get("project") or r.get("project_missing")):
+        return ("PAD has no project of this card yet, so it has no changes to carry onto %s. Extract the card "
+                "or open its project first." % r["newer"])
+    return ""
+
+
 def link_network(rows, network):
     """*rows* with each one's network address - the one it was linked to, else the one machine remote access found
     running its game (several of the same game: none is guessed) - and the found machines no row runs.
@@ -1386,6 +1528,33 @@ def _multi(card):
         return len(multiimage.images_for_path(card)) > 1
     except Exception:                                   # noqa: BLE001
         return False
+
+
+_MULTI_S3 = {}
+
+
+def _is_spike3(card):
+    """True for a Spike 3 card image (or SD card) at *card*: a few sectors read, never raises."""
+    if not card:
+        return False
+    try:
+        from ..plugins.stern import spike3
+        return bool(spike3.is_spike3_card(card))  # parity: dispatch, each era has its own card detection
+    except Exception:                                   # noqa: BLE001 - no card, no plugin: Spike 2 as before
+        return False
+
+
+def _multi_s3(card):
+    """PAD-2122: True when *card* is a Stern Spike 3 multi-boot card (cached on the file's identity)."""
+    try:
+        st = os.stat(card)
+    except OSError:
+        return False
+    key = (os.path.normcase(os.path.abspath(card)), st.st_size, st.st_mtime_ns)
+    if key not in _MULTI_S3:
+        from ..core import game_update
+        _MULTI_S3[key] = game_update.spike3_multiboot(card)
+    return _MULTI_S3[key]
 
 
 def _and(words):

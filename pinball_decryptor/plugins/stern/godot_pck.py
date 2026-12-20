@@ -26,9 +26,12 @@ A ``.ctex`` (``GST2``) texture::
     u32 data_format u16 width u16 height u32 mipmaps u32 image_format
     (mipmaps + 1) x { u32 size, the level as a PNG / WebP file }
 
-for data_format 1 (PNG) and 2 (WebP); every one of Pokemon's is a lossless
-WebP, so a picture comes out and goes back exactly.  A level is
-``max(1, w >> i) x max(1, h >> i)``.
+for data_format 1 (PNG) and 2 (WebP); every one of Pokemon 0.87's is a
+lossless WebP, so a picture comes out and goes back exactly.  A level is
+``max(1, w >> i) x max(1, h >> i)``.  Pokemon 0.88 keeps nearly all of them as
+data_format 0 (the image's own bytes) in ETC2 (PAD-2090, :mod:`.etc2`): such a
+picture comes out decoded, and an edited one goes back as a lossless WebP
+texture of the same size and levels, which the game loads the same way.
 """
 
 from __future__ import annotations
@@ -43,16 +46,20 @@ CTEX_MAGIC = b"GST2"
 ALIGN = 16
 _HDR = 4 + 5 * 4 + 8 + 16 * 4          # through the reserved words
 _PACK_ENCRYPTED = 1
+_PACK_REL_FILEBASE = 2
 _FILE_ENCRYPTED = 1
 _FILE_REMOVAL = 2
 
 #: the clip files a pack carries as themselves (Godot plays them from there)
 VIDEO_EXTS = (".mp4", ".webm", ".ogv", ".mov", ".m4v")
 
-#: ctex data formats: the levels are image files
-DF_PNG, DF_WEBP = 1, 2
+#: ctex data formats: the image's own bytes; the levels are image files
+DF_IMAGE, DF_PNG, DF_WEBP = 0, 1, 2
 #: Godot Image::Format -> Pillow mode, the 8-bit ones a picture can be
 _MODES = {0: "L", 1: "LA", 4: "RGB", 5: "RGBA"}
+#: ETC2 formats a picture comes out of (PAD-2090): Pillow mode, and the
+#: 8-bit format the lossless picture that replaces it is saved in
+_ETC2 = {30: ("RGB", 4), 31: ("RGBA", 5)}
 
 
 class PckError(ValueError):
@@ -77,11 +84,15 @@ class Entry:
 class Pack:
     """A parsed pack: its header bytes, its entries in directory order."""
 
-    def __init__(self, header, file_base, entries):
+    def __init__(self, header, file_base, entries, origin=0):
         self.header = header
         self.file_base = file_base
         self.entries = entries
         self.by_path = {e.path: e for e in entries}
+        # where the pack starts in the file it is embedded in (PAD-2125):
+        # a pack without the relative-file-base flag keeps its file_base
+        # from the start of that file, and a rewrite has to as well
+        self.origin = origin
 
     def version(self):
         return struct.unpack_from("<4I", self.header, 4)
@@ -91,8 +102,12 @@ def is_pack(head):
     return head[:4] == MAGIC
 
 
-def parse(read):
-    """The pack *read* reads from (``read(offset, n) -> bytes``)."""
+def parse(read, origin=0):
+    """The pack *read* reads from (``read(offset, n) -> bytes``).  *origin* is
+    where the pack starts in the program it is embedded in (PAD-2125,
+    Spooky's Looney Tunes): a pack without the relative-file-base flag
+    counts its file_base from there, and offsets come out relative to
+    *read* all the same."""
     head = read(0, _HDR + 4)
     if len(head) < _HDR + 4 or head[:4] != MAGIC:
         raise PckError("not a Godot pack")
@@ -103,6 +118,8 @@ def parse(read):
     if flags & _PACK_ENCRYPTED:
         raise PckError("the pack's directory is encrypted")
     file_base, = struct.unpack_from("<Q", head, 24)
+    if origin and not flags & _PACK_REL_FILEBASE:
+        file_base -= origin
     count, = struct.unpack_from("<I", head, _HDR)
     blob = read(_HDR + 4, max(0, file_base - _HDR - 4))
     pos, entries = 0, []
@@ -121,7 +138,7 @@ def parse(read):
             entries.append(Entry(path, file_base + off, size, md5, fl, raw))
     except (struct.error, UnicodeDecodeError) as e:
         raise PckError("the pack's directory is damaged (%s)" % e) from None
-    return Pack(bytes(head[:_HDR]), file_base, entries)
+    return Pack(bytes(head[:_HDR]), file_base, entries, origin)
 
 
 def parse_file(path):
@@ -141,17 +158,33 @@ def _pad(n):
     return (-n) % ALIGN
 
 
-def rewrite(pack, read, out, subs, chunk=4 << 20):
+def raw_path(path):
+    """A new entry's directory bytes: the path, NUL-padded to 4 bytes."""
+    b = path.encode("utf-8")
+    return b + b"\0" * ((-len(b)) % 4)
+
+
+def rewrite(pack, read, out, subs, chunk=4 << 20, adds=None):
     """Write a pack to the file object *out*: *pack* (read through *read*)
-    with ``subs`` (``{entry path: new bytes}``) in place of those files.
+    with ``subs`` (``{entry path: new bytes}``) in place of those files, and
+    ``adds`` (``{path: bytes}``, PAD-2090) as new files after them.
     The files keep the pack's own order, each padded to 16 bytes; the
     directory's offsets, sizes and MD5s are the new ones.  Returns the
     number of bytes written."""
     missing = set(subs) - set(pack.by_path)
     if missing:
         raise PckError("not in the pack: %s" % ", ".join(sorted(missing)))
-    order = sorted(pack.entries, key=lambda e: e.offset)
-    dir_len = 4 + sum(4 + len(e.raw_path) + 36 for e in pack.entries)
+    adds = dict(adds or {})
+    clash = set(adds) & set(pack.by_path)
+    if clash:
+        raise PckError("already in the pack: %s" % ", ".join(sorted(clash)))
+    new = [Entry(p, 0, len(adds[p]), hashlib.md5(adds[p]).digest(), 0,
+                 raw_path(p)) for p in sorted(adds)]
+    subs = dict(subs)
+    subs.update(adds)
+    entries = list(pack.entries) + new
+    order = sorted(pack.entries, key=lambda e: e.offset) + new
+    dir_len = 4 + sum(4 + len(e.raw_path) + 36 for e in entries)
     file_base = _HDR + dir_len
     file_base += _pad(file_base)
     placed, pos = {}, 0
@@ -163,9 +196,11 @@ def rewrite(pack, read, out, subs, chunk=4 << 20):
         if e.path in subs:
             md5s[e.path] = hashlib.md5(subs[e.path]).digest()
     head = bytearray(pack.header)
-    struct.pack_into("<Q", head, 24, file_base)
-    body = bytearray(struct.pack("<I", len(pack.entries)))
-    for e in pack.entries:
+    flags, = struct.unpack_from("<I", head, 20)
+    struct.pack_into("<Q", head, 24, file_base + (
+        0 if flags & _PACK_REL_FILEBASE else getattr(pack, "origin", 0)))
+    body = bytearray(struct.pack("<I", len(entries)))
+    for e in entries:
         off, size = placed[e.path]
         body += struct.pack("<I", len(e.raw_path)) + e.raw_path
         body += struct.pack("<QQ", off, size)
@@ -223,15 +258,26 @@ def texture_sources(pack, read):
 # --------------------------------------------------------------------------
 
 class Texture:
-    """A ctex's header and its levels (the image files' bytes)."""
+    """A ctex's header and its levels (the image files' bytes, or for an
+    ETC2 texture its first level's raw bytes in ``raw``)."""
 
     def __init__(self, data):
         if data[:4] != CTEX_MAGIC or len(data) < 56:
             raise PckError("not a GST2 texture")
         self.prefix = bytes(data[:36])
+        # the size the game draws it at (an ETC2 image is padded to 4s)
+        self.draw_width, self.draw_height = struct.unpack_from("<II", data, 8)
         (self.data_format, self.width, self.height, self.mipmaps,
          self.image_format) = struct.unpack_from("<IHHII", data, 36)
         self.levels = []
+        self.raw = None
+        if self.data_format == DF_IMAGE and self.image_format in _ETC2:
+            from . import etc2
+            n = etc2.level_size(self.image_format, self.width, self.height)
+            if len(data) < 52 + n:
+                raise PckError("the texture ends inside its image")
+            self.raw = bytes(data[52:52 + n])
+            return
         if self.data_format not in (DF_PNG, DF_WEBP):
             return
         pos = 52
@@ -243,12 +289,24 @@ class Texture:
             pos += 4 + n
 
     @property
+    def is_etc2(self):
+        return self.raw is not None
+
+    @property
     def mode(self):
+        if self.is_etc2:
+            return _ETC2[self.image_format][0]
         return _MODES.get(self.image_format)
 
     def picture_ok(self):
         """Is this a texture a picture comes out of and goes back into?"""
-        return bool(self.levels) and self.mode is not None
+        return (bool(self.levels) or self.is_etc2) and self.mode is not None
+
+    def picture_size(self):
+        """The size of the picture that comes out of it (and goes back)."""
+        if self.is_etc2:
+            return self.draw_width, self.draw_height
+        return self.width, self.height
 
     def level_size(self, i):
         return max(1, self.width >> i), max(1, self.height >> i)
@@ -256,12 +314,17 @@ class Texture:
 
 def decode_texture(data):
     """The ctex *data*'s full-size picture (a Pillow image in its own mode),
-    or ``None`` for a texture that is not a PNG/WebP picture (a GPU-
-    compressed one)."""
+    or ``None`` for a texture that is not a picture PAD reads (a GPU-
+    compressed one other than ETC2 RGB8 / RGBA8)."""
     from PIL import Image
     tex = Texture(data)
     if not tex.picture_ok():
         return None
+    if tex.is_etc2:
+        from . import etc2
+        px = etc2.decode(tex.raw, tex.image_format, tex.width, tex.height)
+        w, h = tex.picture_size()
+        return Image.fromarray(px[:h, :w], tex.mode)
     im = Image.open(io.BytesIO(tex.levels[0]))
     im.load()
     if im.mode != tex.mode:
@@ -269,30 +332,74 @@ def decode_texture(data):
     return im
 
 
-def encode_texture(image, orig):
-    """A ctex like the original *orig* (its header, its level count and
-    format) holding the Pillow *image*: scaled to the texture's size when it
-    is not that size, every mip level made from it, each saved as the
-    original's levels are (lossless WebP / PNG)."""
+#: PAD-2166: bump when what encode_texture / new_texture make changes, so the
+#: texture cache (:mod:`.godot_textures`) stops handing back the old output
+ENCODE_REV = 1
+
+
+def _levels(im, width, height, mipmaps, data_format, fast=False):
+    """The image files of *im*'s *mipmaps* + 1 levels, each length-prefixed.
+    *fast* (PAD-2166, an emulator set): WebP method 0, still lossless, about
+    7x quicker than method 4 for files about a sixth bigger."""
     from PIL import Image
-    tex = Texture(orig)
-    if not tex.picture_ok():
-        raise PckError("this texture is not a picture PAD can rebuild")
-    im = image.convert(tex.mode)
-    if im.size != (tex.width, tex.height):
-        im = im.resize((tex.width, tex.height), Image.LANCZOS)
-    out = bytearray(tex.prefix)
-    out += struct.pack("<IHHII", tex.data_format, tex.width, tex.height,
-                       tex.mipmaps, tex.image_format)
-    for i in range(tex.mipmaps + 1):
-        size = tex.level_size(i)
+    out = bytearray()
+    for i in range(mipmaps + 1):
+        size = (max(1, width >> i), max(1, height >> i))
         lvl = im if size == im.size else im.resize(size, Image.LANCZOS)
         buf = io.BytesIO()
-        if tex.data_format == DF_WEBP:
-            lvl.save(buf, "WEBP", lossless=True, quality=100, method=4,
-                     exact=True)
+        if data_format == DF_WEBP:
+            lvl.save(buf, "WEBP", lossless=True, quality=100,
+                     method=0 if fast else 4, exact=True)
         else:
             lvl.save(buf, "PNG")
         b = buf.getvalue()
         out += struct.pack("<I", len(b)) + b
+    return bytes(out)
+
+
+def encode_texture(image, orig, fast=False):
+    """A ctex like the original *orig* (its header, its level count and
+    format) holding the Pillow *image*: scaled to the texture's size when it
+    is not that size, every mip level made from it, each saved as the
+    original's levels are (lossless WebP / PNG).  An ETC2 original becomes a
+    lossless WebP texture of its size and level count (PAD-2090): PAD does
+    not compress to ETC2, and the game draws either kind."""
+    from PIL import Image
+    tex = Texture(orig)
+    if not tex.picture_ok():
+        raise PckError("this texture is not a picture PAD can rebuild")
+    if tex.is_etc2:
+        width, height = tex.picture_size()
+        data_format, image_format = DF_WEBP, _ETC2[tex.image_format][1]
+    else:
+        width, height = tex.width, tex.height
+        data_format, image_format = tex.data_format, tex.image_format
+    im = image.convert(tex.mode)
+    if im.size != (width, height):
+        im = im.resize((width, height), Image.LANCZOS)
+    out = bytearray(tex.prefix)
+    out += struct.pack("<IHHII", data_format, width, height, tex.mipmaps,
+                       image_format)
+    out += _levels(im, width, height, tex.mipmaps, data_format, fast)
+    return bytes(out)
+
+
+#: a new texture's header flags and mipmap limit (no mipmaps, no limit)
+_NEW_FLAGS, _NO_LIMIT = 0, 0xFFFFFFFF
+
+
+def new_texture(image, fast=False):
+    """A ctex for a picture the game never had (PAD-2090): the Pillow *image*
+    at its own size, one level, a lossless WebP, RGBA when it has alpha."""
+    has_alpha = image.mode in ("RGBA", "LA", "PA") or (
+        image.mode == "P" and "transparency" in image.info)
+    mode, image_format = ("RGBA", 5) if has_alpha else ("RGB", 4)
+    im = image.convert(mode)
+    w, h = im.size
+    if w > 0xFFFF or h > 0xFFFF:
+        raise PckError("a picture of %dx%d is too big for a Godot texture" % (w, h))
+    out = bytearray(CTEX_MAGIC)
+    out += struct.pack("<5I", 1, w, h, _NEW_FLAGS, _NO_LIMIT) + b"\0" * 12
+    out += struct.pack("<IHHII", DF_WEBP, w, h, 0, image_format)
+    out += _levels(im, w, h, 0, DF_WEBP, fast)
     return bytes(out)

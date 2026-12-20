@@ -432,7 +432,8 @@ function DiskTree({ rows, sel, setSel, busy, head = "Location / manufacturer / i
           ${box(r, r.name)}
           <span class="sx-tn"><span class="sx-tn-1"><span class="ellip">${r.name}</span>
             ${group ? html`<span class="sx-tc">${r.count}</span>` : null}
-            ${r.live ? html`<span class="chip sm warn" ...${tip("Stop its game on the Emulate tab first.")}>in use</span>` : null}
+            ${r.held ? html`<span class="chip sm" ...${tip("The only copy of this card. It is never removed to make space.")}>last copy</span>`
+              : r.live ? html`<span class="chip sm warn" ...${tip("Stop its game on the Emulate tab first.")}>in use</span>` : null}
             ${r.saved ? html`<span class="chip sm warn" ...${tip("Settings, high scores or saves. Deleting this loses them for good.")}>not made again</span>` : null}
             ${r.kept && r.level === 2 ? html`<span class="chip sm" ...${tip(r.why || "Needed by the app.")}>needed</span>` : null}</span>
             ${r.hint ? html`<span class="sx-th">${r.hint}</span>` : null}</span>
@@ -1010,7 +1011,7 @@ function ExportFilesDialog({ close, folder }) {
     { key: "to", label: "Goes to", width: "minmax(0,1.6fr)", render: (r) => html`<span class="mono small ellip sx-cell" title=${r.to}>${r.to}</span>` },
     { key: "state", label: "", width: "110px", render: (r) => html`<span class=${cx("small", r.state === "already there" && "ok-ink")}>${r.state}</span>` },
   ];
-  return html`<${FloatWin} title="Export replacement files" icon="download" onClose=${close} cls="sx-export"
+  return html`<${FloatWin} title="Export replacements / backup modpack" icon="download" onClose=${close} cls="sx-export"
     footer=${html`<${Check} checked=${ex.repoint !== false} onChange=${(v) => call("shellx.export_set_repoint", v)}
         label="Use the copies in this project" title=${{ head: "Use the copies in this project", lines: [["On", "every slot is pointed at its copy, so the project builds from the export folder"], ["Off", "the project keeps using the files where they are now"]] }} />
       <span class="grow"></span>

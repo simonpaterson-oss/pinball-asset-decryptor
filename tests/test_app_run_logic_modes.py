@@ -2894,7 +2894,7 @@ def test_the_write_scan_says_a_mac_leaves_the_modes_out(manufacturers_by_key, tm
     project = str(tmp_path / "project")
     for _name, spec in MX.example_specs()[:2]:
         MP.new_mode(project, spec=spec)
-    monkeypatch.setattr(MW, "host_refusal", lambda platform=None: MW.MAC_REFUSAL)
+    monkeypatch.setattr(MW, "host_refusal", lambda platform=None: "a Mac cannot put files on this card")   # any host refusal
     rows = [r[0] for r in WS.mode_rows(stern, project, direct=False)]
     assert len(rows) == 2
     assert all("left out of this Write: a Mac cannot put" in r for r in rows), rows
@@ -3120,7 +3120,7 @@ def test_modes_help_names_every_port_and_the_tab_as_it_is(tmp_path):
     sections = HD.sections_for("Modes")
     assert [t for t, _b in sections] == [
         "What it's for", HD.MODES_LIMITS_TITLE, "Which games", "Co-op play", "Making a mode", "Try it",
-        "Several modes", "Modes made of blocks", "Modes written in C", "The game's own modes",
+        "Several modes", "Notes", "Modes made of blocks", "Modes written in C", "The game's own modes",
         "Cut from a video", "Copy and share", "The rules sheet", "Five things people ask for",
         "Why your mode always gives way", "Sizes", "Before you flash a real machine",
         "Asking for more"]

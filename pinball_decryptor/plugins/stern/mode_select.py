@@ -48,26 +48,91 @@ WHERE = ("Adds Practice Mode: start any of the game's modes at once and play it,
          "menu has no Practice entry and the game plays as usual.")
 
 #: PAD-2004 round 7 (DoomWalrus666: "an option to adjust the ball save time for practice mode ... a service menu row
-#: called Practice Ball Save"): seconds added to the game's own BALL SAVE TIME at each practice ball, stored as the
-#: index into SAVE_SECONDS (the runtime's prc_save_secs keeps the same list). Off by default.
+#: called Practice Ball Save"): seconds added to the game's own BALL SAVE TIME at each practice ball. Off (0) by default.
+#: PAD-2068 (DoomWalrus666: "The author in PAD should be able to determine which value is the maximum available in the
+#: machine service menu"): the row steps by SAVE_STEP seconds from 0 up to the top the owner picks on the Service menu
+#: tab (SAVE_MOSTS, 60 by default). The row stores the seconds themselves (menu_settings.STEPS), so the machine shows
+#: them; before, it stored an index into 0, 5, 10, 15, 20, 30, 45, 60 and the operator saw 0 to 7. 120 is PAD's ball save
+#: ceiling (pm_ball_save, block_modes.BALL_SAVE_MAX).
 SAVE_KEY = "practice_save"
-SAVE_SECONDS = (0, 5, 10, 15, 20, 30, 45, 60)
-SAVE_NAMES = ("Off",) + tuple(str(n) for n in SAVE_SECONDS[1:])
-SAVE_VALUES = len(SAVE_SECONDS)
+SAVE_STEP = 5
+SAVE_MOSTS = (10, 15, 20, 30, 45, 60, 90, 120)
+SAVE_MOST_DEFAULT = 60
+SAVE_CEILING = max(SAVE_MOSTS)
 SAVE_DEFAULT = 1
-SAVE_HELP = "Seconds added to the ball save of each practice ball"
+SAVE_HELP = "Seconds added to the ball save of each practice ball, 0 off"
 #: the game's own ball save adjustment the seconds go on top of
 SAVE_ADJ = "AD_BALL_SAVE_TIME"
-SAVE_WHERE = ("Adds seconds to the ball save of each practice ball, on top of the game's own ball save time. Pick "
-              "Off, or 5 to 60 seconds. The value here is where the row starts on the machine. Off by default. It "
-              "only works when Practice Mode is on the card too.")
+SAVE_WHERE = ("Adds seconds to the ball save of each practice ball, on top of the game's own ball save time. Off by "
+              "default. The first box is where the row starts on the machine. The second box is the most seconds "
+              "the operator can pick, 60 by default and up to 120. The row goes up in steps of 5 seconds. It only "
+              "works when Practice Mode is on the card too.")
+
+
+def save_most(most):
+    """PAD-2068: *most* (the owner's top, seconds) as one of :data:`SAVE_MOSTS`; anything else is the default."""
+    try:
+        most = int(most)
+    except (TypeError, ValueError):
+        return SAVE_MOST_DEFAULT
+    return most if most in SAVE_MOSTS else SAVE_MOST_DEFAULT
+
+
+def save_seconds(most=SAVE_MOST_DEFAULT):
+    """PAD-2068: the seconds PRACTICE BALL SAVE's row offers with top *most*: 0 (Off), 5, 10 ... *most*."""
+    return tuple(range(0, save_most(most) + 1, SAVE_STEP))
+
+
+def save_names(most=SAVE_MOST_DEFAULT):
+    """PAD-2068: the row's value names with top *most* (the Service menu tab's): Off, then the seconds."""
+    return ("Off",) + tuple(str(n) for n in save_seconds(most)[1:])
+
+
+SAVE_SECONDS = save_seconds()
+SAVE_NAMES = save_names()
+SAVE_VALUES = len(SAVE_SECONDS)
+
+#: PAD-2069 (DoomWalrus666: "practice mode stops and resets to the start menu if the flippers have not been used for 15
+#: seconds", and "Allow the author in pad to determine how many seconds"): PRACTICE AUTO QUIT, the seconds with no
+#: flipper pressed after which a practice game ends to the start menu (the game's own reset, as START MENU on the
+#: practice menu), on the practice menu too. Stored as the seconds, 0 (Off) to IDLE_MAX in steps of IDLE_STEP; the
+#: Service menu tab picks where the row starts (15 s unless changed).
+#: PAD-2069 round 2 (DoomWalrus666: "Can the author please define the maximum in PAD? The operator is offered the choice
+#: in service menu up to the maximum set in PAD"): as PRACTICE BALL SAVE's (PAD-2068), the owner picks the row's top on
+#: the Service menu tab (IDLE_MOSTS, 120 by default, so a card made before keeps its range).
+IDLE_KEY = "practice_idle"
+IDLE_STEP = 5
+IDLE_MAX = 120
+IDLE_VALUES = IDLE_MAX // IDLE_STEP + 1
+IDLE_MOSTS = (10, 15, 20, 30, 45, 60, 90, 120)
+IDLE_MOST_DEFAULT = IDLE_MAX
+IDLE_DEFAULT = 15 // IDLE_STEP + 1                      # 1 the first value (0): 15 s
+IDLE_HELP = "Seconds with no flipper before practice quits. 0 is off"
+IDLE_WHERE = ("Ends a practice game and goes back to the start menu when nobody presses a flipper for this many "
+              "seconds. It works on the practice menu too. The first box is where the row starts on the machine: "
+              "15 seconds unless you change it. The second box is the most seconds the operator can pick, 120 by "
+              "default. 0 turns it off. It only works when Practice Mode is on the card too.")
+
+
+def idle_most(most):
+    """PAD-2069 round 2: *most* (the owner's top, seconds) as one of :data:`IDLE_MOSTS`; anything else is the default."""
+    try:
+        most = int(most)
+    except (TypeError, ValueError):
+        return IDLE_MOST_DEFAULT
+    return most if most in IDLE_MOSTS else IDLE_MOST_DEFAULT
+
+
+def idle_values(most=IDLE_MOST_DEFAULT):
+    """PAD-2069 round 2: how many values PRACTICE AUTO QUIT's row offers with top *most*: 0, 5, 10 ... *most*."""
+    return idle_most(most) // IDLE_STEP + 1
 
 
 def save_adj_of(game_elf):
     """PAD-2004 round 7: the id of the game's BALL SAVE TIME adjustment in program *game_elf* (bytes), or None."""
     try:
         from .adjustments import AdjustmentTable
-        return AdjustmentTable(bytes(game_elf)).by_name.get(SAVE_ADJ)
+        return AdjustmentTable(bytes(game_elf), wide_ok=True).by_name.get(SAVE_ADJ)   # PAD-2141: Spike 3's too
     except Exception:                                   # noqa: BLE001 - a program the reader cannot read: no id
         return None
 
@@ -253,14 +318,15 @@ def write_font(path):
 
 
 def cfg_text(live, modes=(), only=False, buttons=(), ball_line=None, reset=None, gfx=None, save_row=None,
-             save_adj=None):
+             save_adj=None, idle_row=None):
     """``modeselect.cfg``: the row's value word *live* (the game's address of the value, or the runtime's shared word
     on the MORE SETTINGS rows), ``only`` for a card of nothing else, the BALL line pick's *buttons* (the left and right
     flipper buttons' switch ids, then Action's or None) as ``left``, ``right`` and ``action``, the *ball_line*
     ``(table, line)`` of :func:`ball_line_of` as ``table`` and ``ball`` (a port with no table), then each of *modes*
     (:func:`.game_mode_start.modes`' dicts) as ``mode <route> <n> TAB <name>``. PAD-2004 round 6: *reset*, the game's
     own reset (:func:`reset_of`), as ``reset``, and *gfx*, the practice menu's font set's file name, as ``gfx``. Round 7:
-    PRACTICE BALL SAVE's value word *save_row* as ``save_row``, the BALL SAVE TIME id *save_adj* as ``save_adj``."""
+    PRACTICE BALL SAVE's value word *save_row* as ``save_row``, the BALL SAVE TIME id *save_adj* as ``save_adj``.
+    PAD-2069: PRACTICE AUTO QUIT's value word *idle_row* as ``idle_row``."""
     lines = ["row\t0x%08x" % (int(live) & 0xffffffff)]
     if only:
         lines.append("only")
@@ -281,6 +347,8 @@ def cfg_text(live, modes=(), only=False, buttons=(), ball_line=None, reset=None,
         lines.append("save_row 0x%08x" % (int(save_row) & 0xffffffff))
         if save_adj is not None:
             lines.append("save_adj %d" % int(save_adj))
+    if idle_row:
+        lines.append("idle_row 0x%08x" % (int(idle_row) & 0xffffffff))
     for m in modes:
         name = " ".join(str(m.get("label", "")).split())[:39]
         if name and m.get("route") and str(m.get("n", "")).isdigit():

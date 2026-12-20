@@ -25,7 +25,9 @@ callables so this sequencing is testable without a card:
 * ``stage(workspace)`` — materialize the transferred Replace assignments
   into the workspace's files (the same staging a Write does).
 * ``write(raw, workspace, output)`` — build *output* from *raw* + the
-  staged workspace.
+  staged workspace.  It may return a short note on how it built the card
+  (PAD-2174: "built for a 16 GB SD card, ..."), added to the target's
+  report line.
 
 Each callable raises on failure; a failed target is reported and the run
 CONTINUES with the next target — four ports shouldn't die at one bad card.
@@ -75,7 +77,9 @@ def run_ports(jobs, extract, transfer, stage, write, log, cancel):
     """Run the chain for every job from :func:`plan_ports`, sequentially.
 
     Returns ``[(job, status, detail)]`` with status ``"ok"`` / ``"skipped"``
-    (a :class:`PortSkip` — nothing transferred) / ``"failed"`` /
+    (a :class:`PortSkip` — nothing transferred)  A job with ``build``
+    False (PAD-2209) stops after the transfer: its new project is made and
+    "ok", nothing staged or built / ``"failed"`` /
     ``"cancelled"``.  Cancellation stops between steps; the target being
     cancelled and every target after it report ``"cancelled"``."""
     results = []
@@ -95,11 +99,21 @@ def run_ports(jobs, extract, transfer, stage, write, log, cancel):
                 results.extend((j, "cancelled", "") for j in jobs[i:])
                 break
             detail = transfer(job["workspace"])
+            if not job.get("build", True):
+                # PAD-2209: the new project only; its card is built later
+                log("The new project is made at %s. Check it, then build "
+                    "the card on its Write tab." % job["workspace"], "info")
+                results.append((job, "ok", detail or ""))
+                continue
             stage(job["workspace"])
             if cancel():
                 results.extend((j, "cancelled", "") for j in jobs[i:])
                 break
-            write(job["raw"], job["workspace"], job["output"])
+            # (a write may say how it built the card: PAD-2174, built for
+            # a bigger SD card than the original's)
+            note = write(job["raw"], job["workspace"], job["output"])
+            if isinstance(note, str) and note:
+                detail = "%s; %s" % (detail, note) if detail else note
             results.append((job, "ok", detail or ""))
         except PortSkip as e:
             log("Port of %s skipped: %s" % (name, e), "warning")
@@ -121,7 +135,10 @@ def summarize(results):
     lines = []
     for job, status, detail in results:
         name = os.path.basename(job["raw"])
-        if status == "ok":
+        if status == "ok" and not job.get("build", True):
+            lines.append("%s -> new project %s, not built yet\n    (%s)"
+                         % (name, job["workspace"], detail or "made"))
+        elif status == "ok":
             lines.append("%s -> %s\n    (%s)"
                          % (name, job["output"], detail or "built"))
         elif status == "skipped":

@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 
+from ...core import mode_notes as MN
 from . import block_modes as BM
 
 #: the display names of the JJP titles, by GAMENAME (setenv.sh) - a port report carries the
@@ -56,7 +57,8 @@ MAX_MODES = 24
 #: mkjjpmodes.KEYS appears exactly once - tests hold it to that)
 FORM_GROUPS = (
     ("Mode", ("name", "title", "start", "start_count", "shots", "points", "seconds", "complete",
-              "complete_points", "game_modes", "hold_multiballs", "allow_game_modes")),
+              "complete_points", "game_modes", "hold_multiballs", "allow_game_modes",
+              "use_handicap")),   # PAD-2130
     # PAD-1354: what else starts it, from the game's own events
     ("Starts", ("start_on", "start_after", "start_score", "start_combo", "combo_seconds",
                 "start_count_reset", "start_once", "start_at")),
@@ -83,6 +85,7 @@ FORM_GROUPS = (
                                         "score_table_font_line", "score_table_every", "score_table_seconds")),
     # PAD-2019: its rows in the game's operator menu (SETTINGS, CUSTOM CODE); its code reads them
     ("Operator settings", ("setting",)),
+    ("Online co-op", ("online",)),   # PAD-2137
 )
 #: mode keys the form does not show: ``code`` is set when a mode is made with blocks or in C++
 #: (the New mode window, PAD-1384) and shown as how the mode is made
@@ -96,6 +99,11 @@ DEFAULTS = {
     "hold_multiballs": "yes", "sound_channel": "fanfare", "picture_at": "0 0 100 100",
     "video_at": "0 0 100 100", "video_loop": "yes",
     "coil_hold_on": "shots", "coil_holds": "off",
+    "use_handicap": "yes", "handicap": "off", "difficulty": "off",   # PAD-2130
+    "coop": "off",   # PAD-2137
+    "competition": "off",   # PAD-2131
+    "practice": "off",   # PAD-2132
+    "colour_blind": "off", "spoken_scores": "off",   # PAD-2138
     "combo_seconds": "5", "start_count_reset": "game", "start_once": "no",
     "points_ladder": "fixed",
     "game_sounds": "all", "hold_ball": "no",    # PAD-1971
@@ -163,6 +171,16 @@ LABELS = {
     "coil_start": "Coil at the start", "coil_shot": "Coil on each shot",
     "coil_complete": "Coil on completion", "coil_hold": "Hold a coil",
     "coil_hold_on": "Hold it on", "coil_holds": "Coil holds on this title",
+    # PAD-2130: rows in the operator menu that make our modes easier or harder
+    "handicap": "Handicap for each player", "difficulty": "Custom mode difficulty",
+    "use_handicap": "Handicap and difficulty change it",
+    # PAD-2137: a row in the operator menu that lets the players of one game play as one team or two
+    "coop": "Co-op and teams",
+    # PAD-2131: a row in the operator menu that makes every game a fair competition game until power off
+    "competition": "Prolonged Competition",
+    "practice": "Practice mode",
+    "colour_blind": "Color-blind insert colors", "spoken_scores": "Spoken scores",   # PAD-2138
+    "online": "Online co-op counts (one a line: start, shot, won or end, then a count and a number)",
     "start_on": "Starts on a game event", "start_after": "Starts after a game mode ends",
     "start_score": "Starts at a score", "start_combo": "Starts on a combo (in order)",
     "combo_seconds": "Combo seconds between shots", "start_count_reset": "Start count resets every",
@@ -209,7 +227,7 @@ LABELS = {
 #: title.cfg keys the title settings show (game is fixed by the port report)
 TITLE_FORM = ("font_title", "font_value", "font_timer", "title_color", "value_color", "timer_color",
               "panel_color", "panel", "panel_at", "title_at", "value_at", "timer_at",
-              "game_modes", "hold_multiballs", "ingame_state", "coil_holds", "hud_bar",
+              "game_modes", "hold_multiballs", "ingame_state", "coil_holds", "handicap", "difficulty", "coop", "competition", "practice", "colour_blind", "spoken_scores", "hud_bar",
               "game_type_normal", "game_type_title", "game_type_hint", "game_type_at",
               "game_type_panel_color", "game_type_bar_color", "game_type_title_color", "game_type_item_color",
               "game_type_pick_color", "game_type_pick_bar_color", "game_type_hint_color",
@@ -326,6 +344,17 @@ def titles():
 
 def _squash(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def label_for_sounds(rels):
+    """PAD-2134: the label of the title (one that can run modes) whose port's sounds the project's sound files
+    match best, or ``""``: a JJP project says nothing else of the game it came from."""
+    from .. import mode_sounds as MS
+    ports = {}
+    for t in titles():
+        if t.get("can_run"):
+            ports[t["label"]] = load_port(t["label"]) or {}
+    return MS.guess_label(rels, ports)
 
 
 def label_for_card(path):
@@ -683,6 +712,7 @@ def duplicate_mode(label, fn):
         if os.path.isfile(os.path.join(d, code + BM.SUFFIX)):
             with open(os.path.join(d, code + ".cpp"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(BM.to_cpp(BM.load(os.path.join(d, code + BM.SUFFIX)), v["name"], code))
+    MN.copy_notes(MN.notes_path(title_dir(label), fn), MN.notes_path(title_dir(label), new))   # PAD-2221
     write_mode(label, new, v)
     return new
 
@@ -691,6 +721,7 @@ def delete_mode(label, fn):
     code = code_of(label, fn)
     video = read_mode(label, fn).get("video_mode", "")
     os.unlink(os.path.join(title_dir(label), _safe(fn)))
+    MN.remove_notes(MN.notes_path(title_dir(label), fn))         # PAD-2221: its notes go with it
     if video and not any(read_mode(label, f).get("video_mode") == video for f in mode_files(label)):
         from . import video_modes as JV            # PAD-1674: its document and machine files go with it
         JV.delete(label, video)
@@ -873,7 +904,7 @@ def runtime_path(iso):
     h = hashlib.sha256()
     h.update(("%s|%d|%d|" % (os.path.normcase(os.path.abspath(iso)), st.st_size, int(st.st_mtime))).encode())
     eng = os.path.join(os.path.dirname(os.path.dirname(tools_dir())), "pinball_decryptor", "core", "video_mode", "engine")
-    srcs = [os.path.join(tools_dir(), s) for s in ("jjpmodes.c", "jjp_vmode.c", "jjp_trace.c", "buildmods.sh",
+    srcs = [os.path.join(tools_dir(), s) for s in ("jjpmodes.c", "jjp_vmode.c", "jjp_trace.c", "jjp_feed.c", "buildmods.sh",
                                                    os.path.join("modes", "sdk", "jjp_mode.h"))]   # PAD-1384: its API too
     srcs += [os.path.join(eng, n) for n in ("vm_engine.c", "vm_engine.h", "vm_tables.h", "vm_kinds2.c", "vm_rules.c")]
     for src in srcs:                   # PAD-1674: the video mode engine it links

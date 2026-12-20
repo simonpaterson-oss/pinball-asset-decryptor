@@ -205,6 +205,10 @@ def shot_lit_words(lit):
 #: sound bank be rewritten). They need only the record lookup, not the resolver or the menu setting.
 #: Not here: every build older than its game's latest.
 TURN_PROVEN = frozenset({
+    # PAD-2185 2026-12-16 (turnjob.sh, sets built by engine.write_overrides, stock 1.17 cards, rig at 1x): LE idx 25 and Pro
+    # idx 2174 fired six times; the runtime played files 1 2 3 1 2 3 and the recording held 500 / 1000 / 2000 Hz in that
+    # order, each at its fire (turncheck's 1.6 s cut spans the next tone there: the capture leaves out the silence)
+    "godzilla_le-1.17", "godzilla_pro-1.17",
     # PAD-1555 2026-11-25 (newbuild/turnjob.sh + turncheck.py; sets built by engine.write_overrides: a slot one request
     # plays alone replaced by a 500 Hz tone, its files 2 and 3 in turn 1000 / 2000 Hz in the app's sound bank; the
     # request fired six times in attract): the tone after each fire was the file the runtime said it played, in turn;
@@ -1180,6 +1184,47 @@ def load(project):
     return modes
 
 
+def left_off_notes(project):
+    """PAD-2206: plain sentences for sound files the project holds that a build leaves off the card, because the
+    Service menu row that picks them is not ticked (the engine drops them with only a log line).  Side-effect free:
+    no :data:`PROFILE_LAYOUT` reset, so the Write and Emulate tabs may call it any time.  ``[]`` when nothing is."""
+    if not project:
+        return []
+    from ...core import staged_changes
+    from . import service_menu, audio_profiles
+    try:
+        off = service_menu.off_keys(project)
+        staged = staged_changes.load(project)
+    except Exception:                                   # noqa: BLE001 - an unreadable sidecar: say nothing
+        return []
+    if not isinstance(staged, dict):
+        return []
+    out = []
+    if "music_mode" in off:
+        try:
+            modes = clean(staged.get(STAGED_KEY))
+        except Exception:                               # noqa: BLE001
+            modes = Modes()
+        files = sum(len(m) for m in modes.slots.values())
+        turns = sum(len(fs) for m in modes.mode_turns.values() for fs in m.values())
+        if files or turns:
+            n = files + turns
+            text = ("Your %d sound file(s) for music modes 2 and up won't go on the card, because Music Mode is not "
+                    "ticked on the Service menu tab." % n)
+            if turns:
+                text += " That includes the %d you set to play in turn." % turns
+            out.append(text + " Each sound will play only its own file. Tick Music Mode there to add them: the "
+                       "card then gets a Music Mode row in the operator menu to pick which mode plays.")
+    if "audio_profile" in off:
+        prof = audio_profiles.load(project)
+        n = len((prof or {}).get("names") or ())
+        if n > 1:
+            out.append("Only audio profile 1 of your %d goes on the card, because Audio Profile is not ticked on "
+                       "the Service menu tab. Tick Audio Profile there to add the others, with an Audio Profile row "
+                       "in the operator menu to pick one." % n)
+    return out
+
+
 def own_top(project):
     """PAD-1637: the highest music mode one of the project's game modes has a sound file of its own for (0: none)."""
     from . import mode_project as _MP
@@ -1187,7 +1232,23 @@ def own_top(project):
         specs, _broken = _MP.list_modes(project)
     except Exception:                                   # noqa: BLE001 - unreadable: none
         return 0
-    return max((m for _slug, spec in specs for _k, m, _f in _MP.own_mode_files(spec)), default=0)
+    top = max((m for _slug, spec in specs for _k, m, _f in _MP.own_mode_files(spec)), default=0)
+    return max(top, battle_top(project))
+
+
+def battle_top(project):
+    """PAD-2078 round 6: the highest music mode the Split Flipper Battle has music of its own for (0: none, or the
+    battle is off) - its music section's other music modes need the card's MUSIC MODE row."""
+    from . import split_battle as _SB
+    from ...core import staged_changes
+    try:
+        raw = staged_changes.load(project).get(_SB.STAGED_KEY) if project else None
+    except Exception:                                   # noqa: BLE001
+        return 0
+    if not isinstance(raw, dict) or not raw.get("on") or not isinstance(raw.get("music"), dict):
+        return 0
+    return max((int(k.split("@")[1]) for k, v in raw["music"].items()
+                if v and "@" in str(k) and k in _SB.MUSIC_KEYS), default=0)
 
 
 def coop_top(project):
@@ -1304,9 +1365,9 @@ def attract_refusal(prof):
     it is built (:func:`.mode_sounds.own_calls`)."""
     if prof is None:
         return NO_TITLE_ATTRACT
-    from .spike3_music import LEFT_OUT as _S3_LEFT, other_refusal as _s3_other
-    if _s3_other(prof, _S3_LEFT["attract"]):               # PAD-1324: a Spike 3 card's are the music modes only
-        return _s3_other(prof, _S3_LEFT["attract"])
+    # parity: dispatch, Spike 3 has its own attract-sound refusal
+    if getattr(prof, "arch", "arm") == "a64":             # PAD-2145: a Spike 3 build's presses are its switch edges
+        return attract_refusal_a64(prof)
     if title_key(prof) in ATTRACT_NO_KEYS:
         return NO_ATTRACT % (prof.label, "the app cannot tell which of its sound records each of its "
                              "sounds plays")
@@ -1320,6 +1381,33 @@ def attract_refusal(prof):
             x not in port.get("value", {}) for x in ATTRACT_VALUES):
         return NO_ATTRACT % (prof.label, "the app has not found where its game program reads the "
                              "switches or looks its sounds up")
+    return ""
+
+
+#: PAD-2145: what a Spike 3 port needs for them: the switch edges (PAD-1322, ``site switch_edge`` and the values that
+#: read a switch record), the mode mask (attract or a game), the record lookup and the sound play
+ATTRACT_SITES_A64 = ("switch_edge", "sound_lookup", "sound_play")
+ATTRACT_VALUES_A64 = ("switch_record_reg", "switch_id_at", "switch_level_at", "switch_desc_via", "switch_flags_at",
+                      "switch_polarity_at")
+ATTRACT_DATA_A64 = ("mode_mask",)
+
+
+def attract_refusal_a64(prof):
+    """PAD-2145: :func:`attract_refusal` of a Spike 3 build: its port's switch edges, mode mask, lookup and play, and a
+    request the game never plays (:func:`.accessibility.carrier_calls`)."""
+    from . import mode_project as MP
+    from . import accessibility as AC
+    try:
+        port = MP.read_port(MP.port_path(prof))
+    except OSError:
+        return NO_ATTRACT % (prof.label, "the app has no map of its game program")
+    if any(x not in port["site"] for x in ATTRACT_SITES_A64) or any(
+            x not in port.get("data", {}) for x in ATTRACT_DATA_A64) or any(
+            x not in port.get("value", {}) for x in ATTRACT_VALUES_A64):
+        return NO_ATTRACT % (prof.label, "the app has not found where its game program reads the "
+                             "switches or looks its sounds up")
+    if not AC.carrier_calls(prof):
+        return NO_ATTRACT % (prof.label, "the app has not found a sound of it the game never plays")
     return ""
 
 
@@ -1371,9 +1459,9 @@ def shot_refusal(prof):
     (C++ rule titles; a plain-C title's modes have none)."""
     if prof is None:
         return NO_TITLE_SHOTS
-    from .spike3_music import LEFT_OUT as _S3_LEFT, other_refusal as _s3_other
-    if _s3_other(prof, _S3_LEFT["shots"]):                  # PAD-1324
-        return _s3_other(prof, _S3_LEFT["shots"])
+    # parity: gap, not ported yet: sounds on the shots of a Spike 3 game's modes
+    if getattr(prof, "arch", "arm") == "a64":             # PAD-2145: no Spike 3 port names the game's mode objects
+        return NO_SHOTS % (prof.label, "the app cannot yet tell when one of its modes runs")
     if title_key(prof) in ATTRACT_NO_KEYS:
         return NO_SHOTS % (prof.label, "the app cannot tell which of its sound records each of its "
                            "sounds plays")
@@ -1501,6 +1589,7 @@ def title_refusal(prof, turns=False):
     if prof is None:
         return NO_TITLE if not turns else NO_TITLE.replace("give it a MUSIC MODE",
                                                            "play its sounds in turn")
+    # parity: dispatch, Spike 3 has its own music-mode rules
     if getattr(prof, "arch", "arm") == "a64":          # PAD-1324: a Spike 3 build's own rules
         from . import spike3_music
         return spike3_music.title_refusal(prof, turns=turns)
@@ -1561,6 +1650,7 @@ def offer(project, rels, probe=True):
     why = title_refusal(prof)
     if why:
         return why, {}
+    # parity: dispatch, the bank-song room table lists Spike 2 builds
     full = (getattr(prof, "arch", "arm") != "a64" and title_key(prof) in BANK_SONG_NO_ROOM)
 
     def why_not(rel):

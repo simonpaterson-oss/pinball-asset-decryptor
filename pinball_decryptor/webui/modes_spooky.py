@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 
+from ..core import mode_notes as MN
 from ..plugins.spooky import custom_modes as SM
 from . import modes_maker_views as MV
 from .tabs.base import rpc
@@ -111,6 +112,8 @@ class SpookyModesMixin:
                 st["form"] = dict(SM.read_mode(self._spk_label, self._spk_file)) if self._spk_file else {}
                 # PAD-1675: a video mode's row has its own page; New video mode only where the runtime plays one
                 st["kind"] = SM.mode_kind(self._spk_label, self._spk_file) if self._spk_file else "form"
+                # PAD-2221: the mode maker's own notes on it, beside it as <name>.notes.md
+                st["notes"] = MN.read_notes(MN.notes_path(SM.title_dir(self._spk_label), self._spk_file)) if self._spk_file else ""
                 # PAD-2039: New mode offers blocks where the title's runtime plays them
                 st["blocks_ok"] = SM.plays_blocks(self._spk_label)
                 st["blocks"] = self._spk_blocks_state(port) if st["kind"] == "blocks" else None
@@ -137,11 +140,24 @@ class SpookyModesMixin:
         prog = SM.read_blocks(self._spk_label, self._spk_file)
         choices = SM.blocks_names(port, folder)
         choices["playfield_rpc"] = "modes.spk_blocks_playfield"   # PAD-2041
+        marks = []
         return {"program": prog, "choices": choices, "cpp": "",
-                "problems": SM.mk().spk().problems(prog, SM.mk().blocks_names(port, folder), port),
+                "problems": SM.mk().spk().problems(prog, SM.mk().blocks_names(port, folder), port, marks=marks),
+                "marks": [dict(m, kind="problem") for m in marks if m["paths"]],   # PAD-2223
+                "notes": SM.mk().spk().notes(prog, port),          # PAD-2133: pinHeck keeps saved ones till power-off
                 "code": self._spk_file[:-5]}
 
     # ------------------------------------------------------------------ video modes (PAD-1675)
+    def _spk_access_words(self, mode_dir):
+        """PAD-2138: the spoken scores' words into the title's mode folder when its title.cfg asks for them
+        (plugins/mode_access.py), so the build carries them."""
+        from ..plugins import mode_access as MA
+        try:
+            return MA.sync(mode_dir, log=self.log)
+        except Exception as e:                              # noqa: BLE001
+            self.log("Spooky modes: the spoken scores' words could not be made (%s)." % e, "warning")
+            return 0
+
     @rpc
     def spk_new_video_mode(self, name="My video mode", kind=None):
         """New video mode: the document in the title's mode folder and the .mode that plays it, opened in the Video
@@ -317,6 +333,16 @@ class SpookyModesMixin:
         self._spk_publish(blocks=self._spk_blocks_state(port), check=self._spk_check_state())
 
     @rpc
+    def spk_notes_save(self, text, fn=""):
+        """PAD-2221: the Notes page's text, written as the open mode's notes. *fn* is the mode it was typed
+        for: one opened since is left alone. ``{"ok", "error", "notes"}``."""
+        if not self._spk_label or not self._spk_file or (fn and os.path.basename(fn) != self._spk_file):
+            return {"ok": False, "error": "That mode is not open.", "notes": ""}
+        res = MN.save(MN.notes_path(SM.title_dir(self._spk_label), self._spk_file), text)
+        self._spk_publish(notes=res["notes"])
+        return res
+
+    @rpc
     def spk_duplicate(self):
         if self._spk_file:
             self._spk_file = SM.duplicate_mode(self._spk_need(), self._spk_file)
@@ -427,6 +453,7 @@ class SpookyModesMixin:
             raise ValueError("Say where the new update goes first")
         if os.path.normcase(os.path.abspath(stock)) == os.path.normcase(os.path.abspath(out)):
             raise ValueError("The new update cannot replace the stock one")
+        self._spk_access_words(SM.title_dir(label))
         modes, problems = SM.check(label)
         if problems:
             raise ValueError("Fix the %d problem(s) the check found first" % len(problems))
@@ -456,7 +483,10 @@ class SpookyModesMixin:
             os.makedirs(os.path.dirname(out), exist_ok=True)
             SM.mk().build(stock, SM.title_dir(label), out, SM.load_port(label), log=log, progress=progress,
                           cancelled=lambda: self._spk_cancel)
-            ok, msg = True, "Built %s (%.1f GB)." % (os.path.basename(out), os.path.getsize(out) / 1e9)
+            if os.path.isdir(out):                          # PAD-2155: Dutch Pinball's modes folder
+                ok, msg = True, "Made the folder %s. Add it to the card on the Multi-boot tab." % os.path.basename(out)
+            else:
+                ok, msg = True, "Built %s (%.1f GB)." % (os.path.basename(out), os.path.getsize(out) / 1e9)
         except Exception as e:                              # noqa: BLE001 - the card says why
             msg = "Build canceled." if self._spk_cancel else "The build stopped: %s" % e
         self.ctx.loop.post(self._spk_build_end, ok, msg)
@@ -498,6 +528,7 @@ class SpookyModesMixin:
         stock = self._spk_build_state().get("iso") or ""
         if not stock or not os.path.isfile(stock):
             raise ValueError("Pick the stock update of %s first (under Build)" % SM.display_name(label))
+        self._spk_access_words(SM.title_dir(label))
         _modes, problems = SM.check(label)
         if problems:
             raise ValueError("Fix the %d problem(s) the check found first" % len(problems))

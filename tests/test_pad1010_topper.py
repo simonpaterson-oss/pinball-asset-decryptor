@@ -8,6 +8,7 @@ for a playfield board).  Only the topper wrapper must be rewritten.  The real
 builds run where the card library is (David's PC); the emulator proof that the
 patch unlocks Venom's Ghost Rider host is in the ticket.
 """
+from tests import stern_cards
 import os
 import struct
 
@@ -185,7 +186,7 @@ def _program(card):
 
 @pytest.mark.parametrize("card", sorted(_EXPECT))
 def test_every_build(card):
-    path = os.path.join(_LIB, card)
+    path = stern_cards.in_library(_LIB, card)
     if not os.path.isfile(path):
         pytest.skip("the card library is not on this machine")
     elf = bytes(_program(path))
@@ -216,11 +217,11 @@ def test_offered_only_for_registered_games():
     """plan() is per-game: offered for registered games with the right strategy, nothing otherwise."""
     for card in ("venom_le-1_07_0.Release.8G.sdcard.raw", "jaws_le-1_02_0.Release.16G.sdcard.raw",
                  "mando_le-1_45_0.Release.8G.sdcard.raw"):
-        if not os.path.isfile(os.path.join(_LIB, card)):
+        if not os.path.isfile(stern_cards.in_library(_LIB, card)):
             pytest.skip("the card library is not on this machine")
-    venom = bytes(_program(os.path.join(_LIB, "venom_le-1_07_0.Release.8G.sdcard.raw")))
-    jaws = bytes(_program(os.path.join(_LIB, "jaws_le-1_02_0.Release.16G.sdcard.raw")))
-    mando = bytes(_program(os.path.join(_LIB, "mando_le-1_45_0.Release.8G.sdcard.raw")))
+    venom = bytes(_program(stern_cards.in_library(_LIB, "venom_le-1_07_0.Release.8G.sdcard.raw")))
+    jaws = bytes(_program(stern_cards.in_library(_LIB, "jaws_le-1_02_0.Release.16G.sdcard.raw")))
+    mando = bytes(_program(stern_cards.in_library(_LIB, "mando_le-1_45_0.Release.8G.sdcard.raw")))
     # Venom (wrapper strategy): the plan carries the feature text and the device_usable-wrapper sites
     pv = T.plan(venom, "venom_le")
     assert pv and pv["feature"] == T.FEATURES["venom_le"][0] and pv["sites"] == T._find(venom)["sites"]
@@ -249,7 +250,7 @@ _JW = {
 
 @pytest.mark.parametrize("card", sorted(_JW))
 def test_john_wick_board_call(card):
-    path = os.path.join(_LIB, card)
+    path = stern_cards.in_library(_LIB, card)
     if not os.path.isfile(path):
         pytest.skip("the card library is not on this machine")
     title, site = _JW[card]
@@ -264,3 +265,31 @@ def test_john_wick_board_call(card):
     assert len(out) == len(elf) and _word_at_elf(out, site) == 0xE3A00001
     # another title's strategy does not apply, and a plain device_usable gate is still not there
     assert T._find(elf) is None and T.plan(elf, "jaws_le") is None
+
+
+#: PAD-2104 Godzilla (fitted_fn strategy): {card: the entry of the game's "is the topper fitted" function, the one
+#: that checks the topper board's part number}.  Rig-proven (Pro and LE 1.16, topper off): KING OF THE MONSTERS TIME
+#: ATTACK is listed on the start menu, picked and played.  Premium runs the LE program.
+_GZ = {
+    "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw": ("godzilla_le", 0x183A40),
+    "godzilla_pro-1_16_0_spike2.Release.8G.sdcard.raw": ("godzilla_pro", 0x180068),
+}
+
+
+@pytest.mark.parametrize("card", sorted(_GZ))
+def test_godzilla_fitted_fn(card):
+    path = stern_cards.in_library(_LIB, card)
+    if not os.path.isfile(path):
+        pytest.skip("the card library is not on this machine")
+    title, entry = _GZ[card]
+    elf = bytes(_program(path))
+    p = T.plan(elf, title)
+    assert p and p["feature"] == T.FEATURES[title][0] and "Time Attack" in p["feature"]
+    # exactly the one function, turned into "return fitted"; the game's other topper checks are left alone
+    assert [(va, new) for va, _old, new in p["sites"]] == [(entry, 0xE3A00001), (entry + 4, 0xE12FFF1E)]
+    assert (p["sites"][0][1] & 0xFFFF4000) == 0xE92D4000            # it was the function's push
+    out = T.patched_bytes(elf, p)
+    assert len(out) == len(elf) and _word_at_elf(out, entry) == 0xE3A00001
+    assert T._fitted_fn_sites(out) is None                          # patched once, nothing left to find
+    # the Jaws strategy would flip every inline topper check in this game, not just the fitted one
+    assert len(T._validity_fn_sites(elf)) > len(p["sites"])

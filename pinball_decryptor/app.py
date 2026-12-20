@@ -2348,11 +2348,14 @@ class App:
             if os.path.exists(out):
                 out = os.path.join(os.path.dirname(in_path), "%s (original)%s" % (stem, ext or ".raw"))
             return {"original_out": out}
+        # parity: a Spike 3 card is encrypted and keeps no undo data
+        why = ("a Spike 3 card never keeps them" if POC.is_spike3(in_path)      # PAD-2146
+               else "the card had no room for them")
         messagebox.showinfo(
             "Pick the original card",
-            "This card's project was written without the original card's bytes (the card had no room for them), "
+            "This card's project was written without the original card's bytes (%s), "
             "so PAD needs the card it was built from: %s.\n\nPick that card image next. It is the official "
-            "release, downloadable from Stern." % name)
+            "release, downloadable from Stern." % (why, name))
         picked = self.window.ask_open("extract_input", "Pick the original card image (%s)" % name)
         if not picked:
             return None
@@ -2761,6 +2764,9 @@ class App:
             return False
         cats = (self._collect_extract_category_kwargs()
                 .get("extract_categories"))
+        if getattr(self._current_mfr.capabilities if self._current_mfr
+                   else None, "extract_categories_extra", False):
+            cats = None
         try:
             if not cats:
                 return bool(os.listdir(output_path))
@@ -3114,6 +3120,8 @@ class App:
             log_cb, phase_cb, progress_cb, done_cb,
             **write_kwargs,
         )
+        # PAD-2140: another maker's default settings ride inside its build
+        self._hand_default_settings(self.pipeline, assets_dir)
         # DragonRR (2026-12-07, PLAN-progress-bar.md): the line under the bar
         self._wire_pipeline(self.pipeline)
         threading.Thread(
@@ -3906,16 +3914,26 @@ class App:
             return
         self.window.remember_browse_dir("mod_pack", zip_path)
 
+        # PAD-2080: the movies / albums the clips were cut from, to leave those out
+        sources = None
+        if self._pack_own_media():
+            sources = filedialog.askdirectory(
+                title="Folder with the movies and music your clips came from",
+                initialdir=self.window.last_browse_dir("own_media"))
+            if not sources:
+                return
+            self.window.remember_browse_dir("own_media", sources)
+
         self.window.append_log("Exporting mod pack...", "info")
         if modes:
             # PAD-1408: with the modes the pack is a whole game (core.game_file)
             threading.Thread(target=self._share_game_worker,
-                             args=(assets_dir, zip_path, files), daemon=True).start()
+                             args=(assets_dir, zip_path, files, sources), daemon=True).start()
             return
         threading.Thread(target=self._export_worker,
-                         args=(assets_dir, zip_path), daemon=True).start()
+                         args=(assets_dir, zip_path, sources), daemon=True).start()
 
-    def _export_worker(self, assets_dir, zip_path):
+    def _export_worker(self, assets_dir, zip_path, sources=None):
         """Worker-thread body of Export Mod Pack.
 
         Replace-tab assignments materialize on disk only at build time, so
@@ -3945,12 +3963,13 @@ class App:
             skipped = (f"\n\n{len(failures)} assigned replacement(s) "
                        f"couldn't be converted and are NOT in the pack "
                        f"(see the log)." if failures else "")
+            own = self._strip_own_media(path, sources)
             self.msg_queue.put(LogMsg(
                 f"Mod pack: {n} file(s) → {path}", "success"))
             self.root.after(0, lambda: messagebox.showinfo(
                 "Export Complete",
                 f"Mod pack saved to:\n{path}\n\n"
-                f"Contains {n} modified file(s).{skipped}"))
+                f"Contains {n} modified file(s).{skipped}{own}"))
         except Exception as e:
             self.msg_queue.put(LogMsg(f"Export failed: {e}", "error"))
             self.root.after(0, lambda e=e: messagebox.showerror(
@@ -3990,7 +4009,12 @@ class App:
         # mod pack: judged as one, none of its files "belong to this extract"
         # and the box blamed the card
         # PAD-1408: a shared game holds a mod pack and more: load it whole
-        from .core import game_file
+        from .core import game_file, own_media
+        # PAD-2080: a pack that left out its movie / music clips: made from the owner's copy first
+        ab = own_media.about(zip_path)
+        if ab is not None:
+            self.root.after(0, lambda: self._ask_own_media(zip_path, assets_dir, ab))
+            return
         head = game_file.game_file_about(zip_path)
         if head is not None:
             self.root.after(0, lambda: self._confirm_load_game(
@@ -4019,6 +4043,51 @@ class App:
             return
         self.root.after(0, lambda: self._confirm_import(
             zip_path, assets_dir, plan))
+
+    def _ask_own_media(self, zip_path, assets_dir, ab):
+        """PAD-2080, main thread: name the films / albums the pack's clips come from, ask for
+        the folder with the owner's copies, and make the pack whole from them on a worker."""
+        from .core import own_media
+        srcs = "\n".join("  " + w for w in own_media.sources_words(ab))
+        if not messagebox.askokcancel(
+                "Import Mod Pack",
+                "This pack leaves out %s, cut from:\n%s\n\nPick the folder with your own copy. It "
+                "can be a different rip or format: PAD finds each clip in it and makes the file "
+                "again." % (own_media.count_words(ab["names"]), srcs)):
+            return
+        folder = filedialog.askdirectory(
+            title="Folder with your copy of the movies and music",
+            initialdir=self.window.last_browse_dir("own_media"))
+        if not folder:
+            return
+        self.window.remember_browse_dir("own_media", folder)
+        self.window.append_log("Making the pack's clips from %s..." % folder, "info")
+        threading.Thread(target=self._own_media_rebuild_worker,
+                         args=(zip_path, assets_dir, folder), daemon=True).start()
+
+    def _own_media_rebuild_worker(self, zip_path, assets_dir, folder):
+        from .core import own_media
+        log = lambda t, l="info": self.msg_queue.put(LogMsg(t, l))      # noqa: E731
+        scratch = pad_temp.mkdtemp(prefix="pad-ownmedia-")
+        out = os.path.join(scratch, os.path.basename(zip_path))
+        try:
+            res = own_media.rebuild_zip(
+                zip_path, out, [folder], log_cb=log,
+                progress_cb=lambda c, t, d="": self.msg_queue.put(ProgressMsg(c, t, d)))
+        except Exception as e:                                   # noqa: BLE001
+            log("Import failed: %s" % e, "error")
+            self.root.after(0, lambda e=e: messagebox.showerror("Import Failed", str(e)))
+            return
+        log("Made %d file(s) from your copy." % len(res.rebuilt), "success")
+        if res.missing:
+            for rel in res.missing:
+                log("  not found in your copy: %s" % rel, "warning")
+            need = ", ".join(res.needed) or "the pack maker's sources"
+            text = ("%d of the pack's file(s) were not found in %s, so they are not imported "
+                    "(the log names them). They come from %s. The rest of the pack is imported "
+                    "as usual." % (len(res.missing), folder, need))
+            self.root.after(0, lambda: messagebox.showwarning("Import Mod Pack", text))
+        self._import_inspect_worker(out, assets_dir)
 
     def _offer_modes_file(self, path, about, where):
         """PAD-1050, main thread: ``path`` (a zip, or a folder one was unzipped
@@ -4081,6 +4150,7 @@ class App:
             except Exception:                                    # noqa: BLE001
                 return True
         files = ticked("pack_files_var")
+        # parity: gap, not ported yet: packing mode projects on other makers
         modes = ticked("pack_modes_var") and self._current_mfr.key == "stern"
         if modes:
             try:
@@ -4092,7 +4162,53 @@ class App:
                 modes = True              # say "nothing to share" rather than "tick something"
         return files, modes
 
-    def _share_game_worker(self, assets_dir, zip_path, files=True):
+    def _pack_own_media(self):
+        """PAD-2080: whether Export leaves out what was cut from a movie or an album."""
+        var = getattr(self.window, "pack_own_media_var", None)
+        try:
+            return bool(var is not None and var.get())
+        except Exception:                                        # noqa: BLE001
+            return False
+
+    def _strip_own_media(self, zip_path, sources):
+        """PAD-2080, worker: take the media found in *sources* (a folder) out of the finished
+        pack *zip_path*.  Returns the words the Export Complete box adds ("" when not asked)."""
+        if not sources:
+            return ""
+        from .core import own_media
+        log = lambda t, l="info": self.msg_queue.put(LogMsg(t, l))      # noqa: E731
+        log("Looking for the pack's videos, sounds and pictures in %s..." % sources)
+        try:
+            res = own_media.strip_zip(
+                zip_path, [sources], log_cb=log,
+                progress_cb=lambda c, t, d="": self.msg_queue.put(ProgressMsg(c, t, d)))
+        except Exception as e:                                   # noqa: BLE001
+            log("Could not leave out the movie and music clips: %s" % e, "error")
+            return ("\n\nNothing was left out: %s The pack holds every file, as without the "
+                    "tick." % (str(e).rstrip(".") + "."))
+        for rel in res.left_out:
+            log("  left out: %s" % rel)
+        for rel in res.changed:
+            log("  kept, changed after the cut: %s" % rel)
+        changed = ""
+        if res.changed:
+            changed = (" %d file(s) you changed after cutting them (a caption, a color grade, "
+                       "a new speed) stay in the pack as you made them." % len(res.changed))
+        if not res.left_out:
+            if res.changed:
+                return ("\n\nNothing was left out.%s" % changed)
+            return ("\n\nNone of the pack's videos, sounds or pictures were found in %s, so the "
+                    "pack holds them all." % sources)
+        names = ", ".join(s["name"] for s in res.sources[:3])
+        more = " and %d more" % (len(res.sources) - 3) if len(res.sources) > 3 else ""
+        missing = len(res.kept) - len(res.changed)
+        return ("\n\nLeft out: %s, cut from %s%s. Whoever imports the pack picks their own "
+                "copy, and PAD makes them from it.%s%s"
+                % (own_media.count_words(res.left_out), names, more, changed,
+                   " %d file(s) not found there are in the pack." % missing
+                   if missing else ""))
+
+    def _share_game_worker(self, assets_dir, zip_path, files=True, sources=None):
         from .core import game_file
         try:
             if files:     # as a plain pack: Replace-tab picks reach the disk at build time
@@ -4105,13 +4221,14 @@ class App:
                 log_cb=lambda t, l="info": self.msg_queue.put(LogMsg(t, l)),
                 progress_cb=lambda c, t, d="": self.msg_queue.put(ProgressMsg(c, t, d)))
             n_stock = len(head.get("stock") or ())
+            own = self._strip_own_media(zip_path, sources)
             text = ("Mod pack saved to:\n%s\n\n%s\n\nNo file of the manufacturer's is in it%s: an "
                     "owner imports it into the project of their own card (Import Mod Pack...) and "
                     "writes it to their card, or builds it as an Edition beside the original on the "
                     "Multi-boot tab."
                     % (zip_path, game_file.game_file_words(head),
                        " (%d file(s) that are the card's own are taken from the owner's card "
-                       "instead)" % n_stock if n_stock else ""))
+                       "instead)" % n_stock if n_stock else "")) + own
             self.msg_queue.put(LogMsg("Mod pack saved: %s" % zip_path, "success"))
             self.root.after(0, lambda: messagebox.showinfo("Export Complete", text))
         except Exception as e:                                   # noqa: BLE001
@@ -4802,6 +4919,9 @@ class App:
                           % res["sound_modes"])
         if res.get("defaults"):
             tags_note += ", %d staged default(s)" % res["defaults"]
+        tags_note += mod_transfer.carried_words(res).replace("; ", ", ")
+        for level, line in res.get("carry_lines") or ():
+            self.window.append_log(line, level)
         # An earlier transfer of the same mods onto this folder is replaced,
         # not added to — say so, and say it in the log as well as the dialog
         # (PAD-108: the run that fixes the first run's over-broad result must
@@ -5065,6 +5185,11 @@ class App:
         if self.window._running:
             messagebox.showinfo("Update", "Finish or cancel the current operation first.")
             return False
+        if card and game_update.spike3_multiboot(card):
+            # PAD-2122: the Spike 3 multi-boot builder cannot read a card back or update one in place, and the
+            # one-game way would build a one-game card over the machine's multi-boot one
+            messagebox.showinfo("Update", game_update.SPIKE3_MULTI_WORDS)
+            return False
         raw = filedialog.askopenfilename(
             title="The new card image from Stern, for this machine",
             initialdir=os.path.dirname(card) if card else None,
@@ -5084,21 +5209,33 @@ class App:
         # the project going forward, next to the old one (never inside it,
         # and never shared by two projects of one folder)
         job.update(workspace=game_update.workspace_for(project, new_label), project=project)
-        if not messagebox.askyesno(
-                "Update to %s?" % new_label,
-                "This machine's project:\n    %s\n\nis carried onto %s%s:\n"
-                "    %s\n\nThe new image is extracted first%s. Before anything "
-                "is built you are told what can't be carried, and choose.\n\n"
-                "The update is built as:\n    %s\n\nStart?"
-                % (project, new_label, (" (from %s)" % old_label) if old_label else "",
-                   raw, "" if not mod_port.has_baseline(job["workspace"])
-                   else " (an earlier extract of it is reused)", job["output"])):
+        # PAD-2209: Yes makes the new project and builds the card; No makes
+        # the project only, to be checked and built later from its Write tab
+        answer = messagebox.askyesnocancel(
+            "Update to %s?" % new_label,
+            "This machine's project:\n    %s\n\nis carried onto %s%s:\n"
+            "    %s\n\nThe new image is extracted first%s. Before anything "
+            "is built you are told what can't be carried, and choose.\n\n"
+            "The new project is made in:\n    %s\n\nThe card is built as:\n    %s\n\n"
+            "Yes makes the new project and builds the card. No makes the new "
+            "project only, so you can check it and build it later on its Write "
+            "tab. Cancel stops here."
+            % (project, new_label, (" (from %s)" % old_label) if old_label else "",
+               raw, "" if not mod_port.has_baseline(job["workspace"])
+               else " (an earlier extract of it is reused)", job["workspace"],
+               job["output"]))
+        if answer is None:
             return False
+        job["build"] = bool(answer)
 
         def after(results):
             built = [j for j, st, _d in results if st == "ok"]
             if built and on_built is not None:
-                on_built(built[0]["output"], built[0]["workspace"], built[0]["raw"])
+                j = built[0]
+                if j.get("build", True):
+                    on_built(j["output"], j["workspace"], j["raw"])
+                else:
+                    on_built(j["output"], j["workspace"], j["raw"], made_only=True)
 
         self._run_update_jobs([job], raw, new_label, after)
         return True
@@ -5112,11 +5249,12 @@ class App:
         except Exception:                               # noqa: BLE001
             return False
 
-    def _update_gate(self, projects, raw, new_label):
+    def _update_gate(self, projects, raw, new_label, builds=None):
         """The question an update asks after each job's transfer is planned
         and before anything is applied or built (see _run_port_chain's
         *gate*): what can't be carried, the modes checked by shot name.
-        *projects* maps each job's workspace to its project."""
+        *projects* maps each job's workspace to its project; *builds* each
+        workspace to whether its card is built (PAD-2209: or the project only)."""
         from .core import game_update, mod_port, mod_transfer
         mfr = self._current_mfr
 
@@ -5141,7 +5279,8 @@ class App:
             report = game_update.carry_report(
                 plan, mod_transfer.plan_detail_lines(plan), modes_line, blocked, new_label,
                 modes_left=modes_left)
-            title, message = game_update.question(report)
+            title, message = game_update.question(
+                report, build=(builds or {}).get(ws, True))
             if report["clean"]:
                 return post
             if len(projects) > 1:
@@ -5169,7 +5308,8 @@ class App:
         """Start the port chain for an update's *jobs* (each naming its own
         ``project``), the question asked per job; *after(results)* on the UI
         thread at the end."""
-        gate = self._update_gate({j["workspace"]: j["project"] for j in jobs}, raw, new_label)
+        gate = self._update_gate({j["workspace"]: j["project"] for j in jobs}, raw, new_label,
+                                 builds={j["workspace"]: j.get("build", True) for j in jobs})
         self._record_path_history(write_output=os.path.dirname(jobs[0]["output"]))
         self._save_settings()
         self._active_mode = "write"
@@ -5363,9 +5503,11 @@ class App:
         builds of one generation, so another generation's card is refused
         here in words instead of failing half way through the chain."""
         era = getattr(self._current_mfr, "_era", None)
+        # parity: mods only exist on Stern Spike 2 and Spike 3 cards
         if era not in ("spike2", "spike3"):
             return ""
         from .plugins.stern.mode_project import card_arch
+        # parity: dispatch, each era has its own card architecture
         want = "a64" if era == "spike3" else "arm"
         try:
             odd = [r for r in raws if card_arch(r) != want]
@@ -5373,6 +5515,7 @@ class App:
             return ""
         if not odd:
             return ""
+        # parity: dispatch, each era names the other generation
         this, that = (("Spike 3", "Spike 2") if era == "spike3"
                       else ("Spike 2", "Spike 3"))
         return ("This project is a Stern %s card's, and %s %s card "
@@ -5677,10 +5820,12 @@ class App:
                        % totals["flagged"], "warning")
             res = mod_transfer.apply_transfer(src, ws, plan,
                                               include_flagged=False)
+            for level, line in res.get("carry_lines") or ():
+                log_cb(line, level)
             more = post(ws) if callable(post) else ""
-            return ("%d audio, %d video, %d image, %d text transferred%s%s%s"
+            return ("%d audio, %d video, %d image, %d text transferred%s%s%s%s"
                     % (res["audio"], res["video"], res["image"],
-                       res["text"],
+                       res["text"], mod_transfer.carried_words(res),
                        ("; %d slot(s) with random clips"
                         % res["video_variants"])
                        if res.get("video_variants") else "",
@@ -5711,8 +5856,42 @@ class App:
             err = build_output.ensure_dir_for(out)
             if err:
                 raise RuntimeError(err)
-            run_sub(self._current_mfr.make_write_pipeline(
-                raw, ws, out, log_cb, phase_cb, progress_cb, step_done))
+            # PAD-2174: DoomWalrus666's 16 GB project ported onto Stern's 8 GB
+            # card of the new code was refused for room.  A card the project
+            # doesn't fit at its own size is built again for the smallest SD
+            # card size that holds it (card_size.port_grow), for this card
+            # alone; the replacements the first try converted are reused.
+            tried = []
+            try:
+                while True:
+                    pipe = self._current_mfr.make_write_pipeline(
+                        raw, ws, out, log_cb, phase_cb, progress_cb, step_done)
+                    try:
+                        run_sub(pipe)
+                        break
+                    except RuntimeError:
+                        refusal = getattr(pipe, "card_size_refusal", None)
+                        if refusal is None or self._cancel_requested:
+                            raise
+                        from .plugins.stern import card_size as cs
+                        grow = cs.port_grow(refusal, tried)
+                        if not grow:
+                            raise
+                        tried.append(grow)
+                        log_cb("The project doesn't fit on %s at its own size, "
+                               "so it is built again for a %s SD card, the "
+                               "smallest that holds it. The machine needs an "
+                               "SD card of %s or bigger for it."
+                               % (os.path.basename(raw), cs.words(grow),
+                                  cs.words(grow)), "warning")
+                        os.environ[self._CARD_SIZE_ENV] = grow
+            finally:
+                os.environ.pop(self._CARD_SIZE_ENV, None)
+            if tried:
+                from .plugins.stern import card_size as cs
+                return ("built for a %s SD card, so the machine needs one "
+                        "that big" % cs.words(tried[-1]))
+            return None
 
         # The SD card size on the Write tab (PAD_STERN_CARD_SIZE, process-wide)
         # is the size of the SD card in THIS project's machine.  The cards a
@@ -5721,14 +5900,16 @@ class App:
         # size; the Write tab's choice is back in force when the chain ends.
         # PAD_STERN_CARD_SIZE_FIXED tells a ported card that runs out of room
         # to build that card on its own for a bigger size, never to set a
-        # size this chain ignores.
+        # size this chain ignores.  PAD-2174: write() builds such a card
+        # again for the smallest size that holds it before it gives up.
         fixed_env = "PAD_STERN_CARD_SIZE_FIXED"     # card_size.FIXED_ENV
         asked = os.environ.pop(self._CARD_SIZE_ENV, None)
         os.environ[fixed_env] = "1"
         if asked:
-            log_cb("Each ported card is built at its own original's size: "
-                   "the SD card size on the Write tab (%s) is for this "
-                   "project's own card." % (
+            log_cb("Each ported card is built at its own original's size, "
+                   "or bigger when the project doesn't fit there: the SD "
+                   "card size on the Write tab (%s) is for this project's "
+                   "own card." % (
                        "smaller 16 GB" if asked == "16S"    # card_size.SMALL
                        else asked.replace("G", " GB")), "info")
         try:
@@ -6030,11 +6211,22 @@ class App:
         try:
             # PAD-1774: each sound's EQ, as the Replace Audio tab saved it
             from .core import staged_changes as _sc
-            eqs = (_sc.load(assets_dir) or {}).get("audio_eq") or {}
+            sidecar = _sc.load(assets_dir) or {}
+            eqs = sidecar.get("audio_eq") or {}
+            levels, rule = None, None
+            mfr = getattr(self, "_current_mfr", None)
+            if mfr is not None and getattr(mfr.capabilities,
+                                           "audio_level_at_staging", False):
+                # PAD-2124: these makers' games play the staged file as it
+                # is, so it is leveled here, as a Stern encoder levels it
+                from .plugins.stern import audio_profiles as _APr
+                levels, eqs = _APr.shown_set(sidecar)
+                rule = self._audio_level_rule()
             staged, failures = stage_replacements(
                 slots_by_rel, assignments, trim_to_length=trim, log_cb=log_cb,
                 assets_dir=assets_dir, keep_full_rels=keep_full,
-                eq_by_rel=eqs, progress_cb=progress_cb)
+                eq_by_rel=eqs, progress_cb=progress_cb,
+                level_by_rel=levels, level_rule=rule)
             self.msg_queue.put(LogMsg(
                 f"Applied {staged} audio replacement(s)."
                 + (f"  {len(failures)} could not be converted (see above)."
@@ -6051,6 +6243,20 @@ class App:
             self.msg_queue.put(LogMsg(
                 f"Audio replacement failed: {e}", "error"))
             return (len(assignments), 0, [("audio replacements", str(e))])
+
+    def _audio_level_rule(self):
+        """PAD-2124: how staging levels replacements, from the Advanced Audio
+        Options' Replacement loudness row: ``{"how", "project"}``, "how" the
+        match to the stock sound (the default) or the file's own level."""
+        from .core import audio_balance as AB
+        d = dict(self._AUDIO_ADV_DEFAULTS)
+        d.update(self._settings.get("audio_advanced") or {})
+        try:
+            ldb = int(d.get("loudness_db") or 0)
+        except (TypeError, ValueError):
+            ldb = 0
+        return {"how": AB.MATCH if d.get("loudness", "match") == "match" else AB.OWN,
+                "project": max(min(ldb, AB.OFFSET_MAX), -AB.OFFSET_MAX)}
 
     def _stage_pending_video(self, assets_dir, cancel_cb=None,
                              progress_cb=None, staging=None):
@@ -6846,6 +7052,14 @@ class App:
         if is_extract and success and self._last_extract_io:
             in_path, out_path = self._last_extract_io
             write_extract_source(out_path, in_path)
+            # PAD-2108: the ignore file (and the repository) the project's pick asks for
+            from .core import project_vcs
+            vcs_var = getattr(self.window, "vcs_var", None)
+            threading.Thread(
+                target=project_vcs.apply,
+                args=(out_path, vcs_var.get() if vcs_var else project_vcs.DEFAULT,
+                      lambda t, l: self.window.append_log(t, l)),
+                daemon=True, name="extract-vcs").start()
             mfr = self._current_mfr
             if os.path.isfile(in_path):
                 # Off-thread: the probes open the multi-GB image, and this
@@ -6926,7 +7140,11 @@ class App:
                         f"{h:02d}:{m:02d}:{s:02d}.", "success")
                 # Bake in the auto-apply Default Settings preset, if any, so a
                 # user who set it up never has to revisit the Defaults tab.
-                self._defaults_baked = False
+                # (PAD-2140: a non-Stern Write set it when it took the values)
+                # parity: dispatch, Stern bakes defaults after the build, other makers inside it
+                self._defaults_baked = bool(
+                    getattr(self, "_defaults_baked", False)
+                    and getattr(self._current_mfr, "key", "") != "stern")
                 if not flash_run:
                     self._apply_active_preset_to_build()
                     # Then the folder's staged settings (Defaults tab "Apply
@@ -6956,6 +7174,10 @@ class App:
                 if chain_send:
                     # PAD-1397: Write tab's Send to machine - the fresh build goes over the network instead
                     address, image_path = chain_send
+                    # PAD-2157: a Pinball Brothers build from a restore image names its update itself
+                    # (a Barrels of Fun one its .fun)
+                    image_path = (getattr(self.pipeline, "output_upd", None)
+                                  or getattr(self.pipeline, "output_fun_path", None) or image_path)
                     self.window.append_log("Build complete — sending its changes to the machine...", "info")
                     self.root.after(0, lambda: self._start_send(image_path, address))
                 if chain_flash:
@@ -9125,20 +9347,22 @@ class App:
         return True
 
     def _apply_spike3_default_settings(self, out, vals, source, ranges=None,
-                                       names=None):
+                                       names=None, expose=None):
         """PAD-1998: bake staged/preset default settings (and high-score
         initials / names) into a built Spike 3 card's game program, through
         its encrypted games volume.  Returns True when *out* is a Spike 3 card
         (handled here), False to fall through to the Spike 2 path."""
         from .plugins.stern import spike3
+        # parity: dispatch, each era has its own card writer
         if not spike3.is_spike3_card(out):
             return False
-        if not vals and not ranges and not names:
+        if not vals and not ranges and not names and not expose:
             return True
         try:
             from .plugins.stern import spike3_settings
+            # PAD-2154: the menu reveal and the start volume ride along
             n = spike3_settings.bake(out, vals, ranges=ranges, names=names,
-                                     log=self.window.append_log)
+                                     log=self.window.append_log, expose=expose)
             if n:
                 self.window.append_log(
                     "Applied %s (%d setting(s)) to the built Spike 3 card."
@@ -9151,6 +9375,41 @@ class App:
                 "warning")
         return True
 
+    def _defaults_for_run(self, assets_dir):
+        """PAD-2140: what a non-Stern Write bakes into its build - the
+        active Default Settings preset, then the project's staged settings
+        and high-score names over it (``core.default_settings.for_run``).
+        None for Stern (baked after the build, below) and for a maker the
+        tab doesn't cover."""
+        # parity: dispatch, Stern bakes defaults after the build, other makers inside it
+        mfr = self._current_mfr
+        if (mfr is None or getattr(mfr, "key", "") == "stern"
+                or not getattr(mfr.capabilities, "settings_editor", False)):
+            return None
+        from .core import default_settings
+        from .plugins.stern.adjustments import PRESET_RANGES_KEY
+        blob = self._settings.get("default_settings_presets") or {}
+        active = blob.get("active")
+        preset = dict((blob.get("presets") or {}).get(active) or {})
+        preset.pop(PRESET_RANGES_KEY, None)
+        staged, names = {}, {}
+        if assets_dir and os.path.isdir(assets_dir):
+            try:
+                staged = self.window.staged_default_settings(assets_dir)
+                names = self.window.staged_high_scores(assets_dir)
+            except AttributeError:
+                pass
+        want = default_settings.for_run(preset, staged, names)
+        return None if default_settings.is_empty(want) else want
+
+    def _hand_default_settings(self, pipeline, assets_dir):
+        self._defaults_baked = False
+        want = self._defaults_for_run(assets_dir)
+        if want is None or not hasattr(pipeline, "default_settings"):
+            return
+        pipeline.default_settings = want
+        self._defaults_baked = True
+
     def _apply_active_preset_to_build(self):
         """After a successful Stern build, bake the active Default Settings
         preset into the output card image (only the adjustments that title
@@ -9160,6 +9419,9 @@ class App:
         if mfr is None or not getattr(mfr.capabilities, "settings_editor",
                                       False):
             return
+        # parity: dispatch, Stern bakes defaults after the build, other makers inside it
+        if getattr(mfr, "key", "stern") != "stern":
+            return          # PAD-2140: baked inside the build itself
         from .plugins.stern.adjustments import PRESET_RANGES_KEY
         blob = self._settings.get("default_settings_presets") or {}
         active = blob.get("active")
@@ -9211,6 +9473,13 @@ class App:
         default only for a setting it still has at the old one, and keeps any
         changed on it (emulator-proven, plugins/stern/machine_settings.py).
         A reporter read the build's "Applied" as the machine's settings."""
+        # parity: dispatch, Stern bakes defaults after the build, other makers inside it
+        if getattr(self._current_mfr, "key", "stern") != "stern":
+            self.window.append_log(
+                "The build carries your default settings. A fresh machine, "
+                "or one after a factory reset, starts with them. A machine "
+                "that already has settings of its own keeps those.", "info")
+            return
         from .plugins.stern.machine_settings import RESET_PATH
         self.window.append_log(
             "These are the card's default settings. A fresh card starts with "
@@ -9231,6 +9500,9 @@ class App:
         if mfr is None or not getattr(mfr.capabilities, "settings_editor",
                                       False):
             return
+        # parity: dispatch, Stern bakes defaults after the build, other makers inside it
+        if getattr(mfr, "key", "stern") != "stern":
+            return          # PAD-2140: baked inside the build itself
         assets_dir = self.window.write_assets_var.get().strip()
         if not assets_dir or not os.path.isdir(assets_dir):
             return
@@ -9267,7 +9539,7 @@ class App:
             return
         if self._apply_spike3_default_settings(
                 out, vals, "staged default setting(s)", ranges=ranges,
-                names=names):
+                names=names, expose=expose):
             return
         try:
             from .plugins.stern.adjustments import resolve_overrides
@@ -9577,6 +9849,7 @@ class App:
         encoder drops idxNNNN_machine_render.wav files there; cleared
         otherwise so a stale dir never collects files from a later build."""
         cfg = self._settings.get("audio_advanced") or {}
+        # parity: the audio preview renders come from Stern's sound encoder only
         on = (bool(cfg.get("previews"))
               and self._current_mfr is not None
               and self._current_mfr.key == "stern"

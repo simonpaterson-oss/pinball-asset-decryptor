@@ -49,7 +49,10 @@ from ..modes_tryit import TryItMixin
 from ..modes_jjp import JjpModesMixin         # PAD-1350: the tab on a JJP game
 from ..modes_spooky import SpookyModesMixin   # PAD-1417: the tab on a Spooky game
 from ..modes_pb import PbModesMixin   # PAD-2032: the tab on a Pinball Brothers game
+from ..modes_bof import BofModesMixin   # PAD-2156: the tab on a Barrels of Fun game
+from ..modes_proc import ApModesMixin, CgModesMixin, DpModesMixin, S1ModesMixin   # PAD-2155: American Pinball, Dutch Pinball; PAD-2162: Spike 1
 from .base import TabService, rpc
+from ...core import mode_notes as MN
 from ...core import pad_temp
 from ...core.hidden_data import bring_in as _bring_in
 
@@ -62,6 +65,7 @@ _BOOL_FIELDS = ("screen", "countdown", "lights", "advanced", "stack", "light_sho
                 "coil_wait_0", "coil_wait_1", "coil_wait_2",                       # PAD-621
                 "shield",                                                          # PAD-392
                 "shake_on_start", "shake_on_shot", "shake_on_end",                 # PAD-414
+                "toy_on_start", "toy_on_shot",                                     # PAD-2074
                 "online_on_start", "online_on_shot", "online_on_won", "online_on_end",   # PAD-1479
                 "seq_reset_any",                                                   # PAD-314
                 "layer", "layer_pause", "layer_shots")                             # PAD-1401
@@ -87,6 +91,7 @@ _STR_FIELDS = (
     "layer_priority", "inside",                                                       # PAD-1401
     "shake_what_start", "shake_what_shot", "shake_what_end",                          # PAD-414
     "shake_s_start", "shake_s_shot", "shake_s_end", "shake_shot",
+    "toy_move_start", "toy_move_shot", "toy_shot",                                    # PAD-2074
     "online_count_start", "online_count_shot", "online_count_won", "online_count_end",    # PAD-1479
     "online_n_start", "online_n_shot", "online_n_won", "online_n_end", "online_shot",
     "show_start", "show_end", "show_hit",                                             # PAD-418; PAD-642
@@ -96,7 +101,8 @@ _STR_FIELDS = (
     "challenge_launch", "challenge_launch_s",                                         # PAD-643
     "place_mode",                                                                     # PAD-710
     "done_count",                                                                     # PAD-747
-    "with_mode")                                                                      # PAD-1537
+    "with_mode",                                                                      # PAD-1537
+    "select_title")                                                                   # PAD-2107
 _DEFAULTS = {
     "screen": True, "countdown": True, "lights": False, "advanced": False, "stack": True,
     "light_shots_on": False, "panel_color": "#000000", "title_color": "#000000",
@@ -119,11 +125,14 @@ _DEFAULTS = {
     "place_mode": "",                                                               # PAD-710: by its name
     "done_count": "4",                                                              # PAD-747
     "with_mode": "",                                                                # PAD-1537: by its name
+    "select_title": "",                                                             # PAD-2107: "" = CHOOSE A MODE
     # PAD-414: the shaker - as it starts, on a shot, as it ends; a shake of the mode's own (strength + seconds) or
     # one of the game's ("game:<name>")
     "shake_on_start": False, "shake_on_shot": False, "shake_on_end": False,
     "shake_what_start": "hard", "shake_what_shot": "game:jackpot", "shake_what_end": "soft",
     "shake_s_start": "0.5", "shake_s_shot": "0.5", "shake_s_end": "1", "shake_shot": "",
+    # PAD-2074: a toy any mode may move (Pokemon's Meowth balloon) - a move as it starts, one on every hit of a shot
+    "toy_on_start": False, "toy_on_shot": False, "toy_move_start": "", "toy_move_shot": "", "toy_shot": "",
     # PAD-1479: online co-op counts - as it starts, on a shot, when it is won, as it ends
     "online_on_start": False, "online_on_shot": False, "online_on_won": False, "online_on_end": False,
     "online_count_start": "", "online_count_shot": "", "online_count_won": "", "online_count_end": "",
@@ -251,7 +260,7 @@ def _show_name(sh, reading, num):
     return ""
 
 
-class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, TryItMixin, GameCheckMixin, StockRemapMixin, StockRewriteMixin,
+class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, BofModesMixin, ApModesMixin, DpModesMixin, S1ModesMixin, CgModesMixin, TitleReadMixin, TryItMixin, GameCheckMixin, StockRemapMixin, StockRewriteMixin,
                RulesSheetMixin, HowItWorksMixin, TabService):
     ns = "modes"
     key = "Modes"
@@ -475,7 +484,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                  spk_on=False, spk_note="", spk_note_kind="", spk_shown=False, spk_tip=self.SPK_TIP)
         from ...plugins.stern import mode_project as _MPk
         self.set(keeps_ic_head=_MPk.KEEPS_IC_HEAD, keeps_ic_note=_MPk.KEEPS_IC_NOTE)   # PAD-1204: their own group
-        self.set(feed_on=False, feed_url="", feed_note="", feed_note_kind="", feed_shown=False,   # PAD-1204
+        self.set(feed_on=False, feed_url="", feed_note="", feed_note_kind="", feed_shown=False, feed_modes=False,   # PAD-1204, PAD-2101
                  feed_tip=self.FEED_TIP, feed_url_tip=self.FEED_URL_TIP, feed_placeholder="", feed_contract=None,
                  feed_live=False, feed_live_label="", feed_live_tip="", feed_live_note="",   # PAD-1575
                  feed_overlay_tip="")
@@ -611,8 +620,12 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         if self._spk_on():
             self._post(self.spk_refresh)        # the sound folder may follow the project
             return
-        if self._pb_on():
-            return                              # PAD-2032: a PB title's modes need no project
+        if self._pb_on() or self._bof_on():
+            return                              # PAD-2032, PAD-2156: a PB or BoF title's modes need no project
+        proc = self._proc_on()
+        if proc:
+            self._post(getattr(self, proc + "_refresh"))    # PAD-2155: the sound folder may follow the project
+            return
         if self._jjp_on():
             self._post(self.jjp_refresh)        # the sound folder may follow the project
             return
@@ -641,9 +654,31 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
     # -- hooks ------------------------------------------------------------
     def rail_needs(self):
         # PAD-1350: a JJP title's modes need no project (they are the person's own folder)
-        return "none" if self._jjp_on() or self._spk_on() or self._pb_on() else None
+        return "none" if (self._jjp_on() or self._spk_on() or self._pb_on() or self._bof_on()
+                          or self._proc_on()) else None
+
+    def _proc_on(self):
+        """PAD-2155: the namespace of the American Pinball / Dutch Pinball editor this card's
+        maker has (``apm`` / ``dpm``; PAD-2162: ``s1m`` for Spike 1, ``cgm`` for Chicago Gaming), else ""."""
+        return "apm" if self._apm_on() else "dpm" if self._dpm_on() else "s1m" if self._s1m_on() else "cgm" if self._cgm_on() else ""
 
     def on_manufacturer(self, mfr):
+        if self._bof_on():                      # PAD-2156
+            self.set(jjp={"on": False}, spk={"on": False}, pb={"on": False}, apm={"on": False}, dpm={"on": False},
+                     s1m={"on": False}, cgm={"on": False})
+            if self._load_now():
+                self.bof_refresh()
+            return
+        self.set(bof={"on": False})
+        proc = self._proc_on()                  # PAD-2155
+        for ns in ("apm", "dpm", "s1m", "cgm"):
+            if ns != proc:
+                self.set(**{ns: {"on": False}})
+        if proc:
+            self.set(jjp={"on": False}, spk={"on": False}, pb={"on": False})
+            if self._load_now():
+                getattr(self, proc + "_refresh")()
+            return
         if self._pb_on():                       # PAD-2032
             self.set(jjp={"on": False}, spk={"on": False})
             if self._load_now():
@@ -672,6 +707,13 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         (another tab or the person may have changed the modes folder); the open mode is
         reopened only when the project changed or it is gone, or the card the modes are for
         changed (PAD-434: a card saved into the same folder)."""
+        if self._bof_on():                      # PAD-2156
+            self.bof_refresh()
+            return
+        proc = self._proc_on()                  # PAD-2155
+        if proc:
+            getattr(self, proc + "_refresh")()
+            return
         if self._pb_on():
             self.pb_refresh()
             return
@@ -869,12 +911,14 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         on = bool(project) and _CP.load(project)
         prof = _CP.project_title(project) if project else None
         why = _CP.title_refusal(prof) if project else ""
+        # parity: dispatch, a Spike 3 game has its own 64-bit co-op
         a64 = getattr(prof, "arch", "arm") == "a64"                      # PAD-1326: a Spike 3 game's co-op
         locked = self._coop_locked(why) and not on
         note, kind = (why, "") if locked else ("", "")
         if on:
             if why:
                 note, kind = why, "err"
+            # parity: dispatch, Spike 3 co-op has its own wording
             elif a64:
                 note = ("On the card: " + _CP.HOW_A64[0].upper() + _CP.HOW_A64[1:] + ". Its scores stay off "
                         "Insider Connected. " + _CP.A64_LEFT_OUT[0].upper() + _CP.A64_LEFT_OUT[1:] + ".")
@@ -882,6 +926,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                 note = ("On the card: " + _CP.HOW[0].upper() + _CP.HOW[1:] + ". " + _CP.INSIDER_HOW
                         + ("" if not getattr(self, "_slugs", ()) and not getattr(self, "_code_list", ())
                            else " This project's modes keep the card's scores off Insider Connected anyway."))
+            # parity: dispatch, Spike 3 co-op has its own wording
             rows = _CP.alt_ticked(project) if not a64 else []
             if rows:                                    # Simon (2026-12-02): the service menu's co-op rows
                 names = {"alt_avail": "Modes Available", "alt_style": "Default Style", "alt_pick": "Style Selection"}
@@ -898,6 +943,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                  coop_style_tip=self.COOP_STYLE_TIP,
                  # Nathan Hestley (2026-12-01): the Co-op & Teams grid and ALTERNATIVE MODES (Play options); the
                  # Modes tab's "Style picked" is gone (STYLE SELECTION is the operator's)
+                 # parity: dispatch, the co-op grid is Spike 2 only, Spike 3 has its own row
                  **self._coop_grid_state(project, on and kind != "err" and not a64))
         self._coop_dots(project)
 
@@ -1167,6 +1213,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                           "bonus": bool(chars.get("bonus")),                                     # PAD-1123
                           "picked_max": _CP.PICKED_MAX_SECONDS, "still_s": _CP.PICKED_STILL_SECONDS,
                           # PAD-2015: Spike 3 draws the cards over its whole display, and its videos as short loops
+                          # parity: dispatch, a Spike 3 game has its own 64-bit co-op
                           "drawn": bool(prof is not None and getattr(prof, "arch", "") == "a64"),
                           "film_s": _CP.DRAWN_FILM_SECONDS,
                           "videos": "" if prof is None or _CP.can_video(prof) else (
@@ -2124,6 +2171,9 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
     def _publish_feed(self, project):
         """PAD-1204: the Score feed tick, shown for a game whose end the app can see, its address box once ticked, and
         under it what the card does, or in red why it cannot."""
+        if self._title_feed():                               # PAD-2101: a JJP or Spooky game's is kept with its modes
+            self._publish_feed_title()
+            return
         from ...plugins.stern import score_feed as _SF
         prof = _SF.project_title(project) if project else None
         shown = bool(project) and prof is not None and not _SF.title_refusal(prof)
@@ -2136,16 +2186,103 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             else:
                 note = _SF.NOTE
         live = bool(project) and _SF.live_on(project)                   # PAD-1575: also during the game
-        self.set(feed_shown=shown or on, feed_on=on, feed_url=url, feed_note=note, feed_note_kind=kind,
+        self.set(feed_shown=shown or on, feed_modes=False, feed_tip=self.FEED_TIP, feed_on=on, feed_url=url, feed_note=note, feed_note_kind=kind,
                  feed_placeholder=_SF.PLACEHOLDER, feed_contract=_SF.contract(url),   # the Network tab shows it
                  feed_live=live, feed_live_label=_SF.LIVE_LABEL, feed_live_tip=_SF.LIVE_TIP,
                  feed_live_note=_SF.LIVE_NOTE if on and live and kind != "err" else "",
                  feed_overlay_tip=_SF.OVERLAY_TIP)
 
+    def _title_feed(self):
+        """PAD-2101: ``(score_feed module, title label)`` when the selected card is a Jersey Jack or Spooky game's,
+        whose feed is kept in its mode folder; else None (Stern's is kept in the project)."""
+        if self._jjp_on():
+            from ...plugins.jjp import custom_modes as _CM, score_feed as _JF
+            return _JF, _CM.label_for_card(self._jjp_card())
+        if self._spk_feed_on():
+            from ...plugins.spooky import custom_modes as _CM, score_feed as _KF
+            return _KF, _CM.label_for_card(self._spk_card())
+        if self._pb_feed_on():                              # PAD-2120: a Pinball Brothers game's, the same way
+            from ...plugins.pb import custom_modes as _CM, score_feed as _PF
+            return _PF, _CM.label_for_card(self._pb_card())
+        if self._bof_feed_on():                             # PAD-2156: a Barrels of Fun game's, the same way
+            from ...plugins.bof import custom_modes as _CM, score_feed as _BF
+            return _BF, _CM.label_for_card(self._bof_card())
+        proc = self._proc_feed_on()                         # PAD-2155: American Pinball / Dutch Pinball
+        if proc:
+            from ...plugins import proc_modes as _PM
+            key = proc[:2]
+            return _PM.score_feed(key), _PM.maker(key).label_for_card(getattr(self, "_%s_card" % proc)())
+        return None
+
+    def _pb_feed_on(self):
+        try:
+            return self._pb_on()
+        except AttributeError:                              # no window (the tests' bare tab)
+            return False
+
+    def _bof_feed_on(self):
+        try:
+            return self._bof_on()
+        except AttributeError:                              # no window (the tests' bare tab)
+            return False
+
+    def _proc_feed_on(self):
+        try:
+            proc = self._proc_on()
+            return proc if proc in ("apm", "dpm") else ""      # PAD-2162: Spike 1 has no score feed
+        except AttributeError:                              # no window (the tests' bare tab)
+            return ""
+
+    def _spk_feed_on(self):
+        try:
+            return self._spk_on()
+        except AttributeError:                              # no window (the tests' bare tab)
+            return False
+
+    def _publish_feed_title(self):
+        """PAD-2101: the Score feed for the selected Jersey Jack or Spooky card's game (plugins/mode_feed.py): shown
+        for a game whose end its mode runtime can see, kept in the game's mode folder and sent with its modes."""
+        JF, label = self._title_feed()
+        why = JF.title_refusal(label)
+        on, url = JF.load(label)
+        note, kind = "", ""
+        if on:
+            bad = why or JF.url_problem(url)
+            note, kind = (bad, "err") if bad else (JF.NOTE, "")
+        live = JF.live_on(label)
+        self.set(feed_shown=not why or on, feed_modes=True, feed_on=on, feed_url=url, feed_note=note,
+                 feed_note_kind=kind, feed_tip=JF.TIP, feed_url_tip=self.FEED_URL_TIP,
+                 feed_placeholder=JF.PLACEHOLDER, feed_contract=JF.contract(url),
+                 feed_live=live, feed_live_label=JF.LIVE_LABEL, feed_live_tip=JF.LIVE_TIP,
+                 feed_live_note=JF.LIVE_NOTE if on and live and kind != "err" else "",
+                 feed_overlay_tip=JF.OVERLAY_TIP)
+
+    def _title_feed_changed(self, label):
+        self._publish_feed_title()
+        for mine, refresh in (("_jjp_label", "jjp_refresh"), ("_spk_label", "spk_refresh"), ("_pb_label", "pb_refresh"),
+                              ("_bof_label", "bof_refresh"), ("_apm_label", "apm_refresh"),
+                              ("_dpm_label", "dpm_refresh"), ("_s1m_label", "s1m_refresh"),
+                              ("_cgm_label", "cgm_refresh")):
+            if label and getattr(self, mine, None) == label:   # the Modes tab's build / stick read it too
+                try:
+                    getattr(self, refresh)()
+                except Exception:                           # noqa: BLE001 - the Modes tab catches up when shown
+                    pass
+
     @rpc
     def set_score_feed_live(self, on):
         """PAD-1575: tick or untick "Also during the game": the events while a game is played posted too."""
         from ...core import history_log
+        tf = self._title_feed()                              # PAD-2101: a JJP or Spooky game's, kept with its modes
+        if tf:
+            _JF, label = tf
+            if _JF.title_refusal(label):
+                return False
+            _JF.save_live(label, bool(on))
+            self._say("score feed: %s" % ("the events while a game is played are posted too" if on
+                                          else "only each game's final scores are posted"))
+            self._title_feed_changed(label)
+            return True
         from ...plugins.stern import score_feed as _SF
         project = self.project()
         if not project:
@@ -2180,6 +2317,18 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
     def set_score_feed(self, on, url=None):
         """Tick or untick the score feed for this project, or (*url*) change where it posts (PAD-1204)."""
         from ...core import history_log
+        tf = self._title_feed()                              # PAD-2101: a JJP or Spooky game's, kept with its modes
+        if tf:
+            _JF, label = tf
+            if on and _JF.title_refusal(label):
+                return False
+            _JF.save(label, bool(on), url)
+            now_on, now_url = _JF.load(label)
+            why = _JF.url_problem(now_url)
+            self._say("score feed: %s" % ("off" if not now_on else "posting to %s once it is on the machine" % now_url
+                                          if not why else "not sent until the address is right: %s" % why))
+            self._title_feed_changed(label)
+            return True
         from ...plugins.stern import score_feed as _SF
         project = self.project()
         if not project:
@@ -2697,7 +2846,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             f = self.f
             for key in ("name", "start_shot", "screen_title", "panel_color", "title_color",
                         "clip", "clip_title", "clip_when", "light_color", "light_on_raw",
-                        "light_off_raw"):
+                        "light_off_raw", "select_title"):
                 f[key] = str(getattr(spec, key) or "")
             for key in ("start_count", "seconds", "award"):
                 try:
@@ -2736,6 +2885,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         self._dirty = False
         self.set(save_state="saved", code=None, game_mode=None,
                  screen_laid_out=bool(MA.clean_layout(spec.screen_layout)))
+        self._publish_notes(slug)
         self._after_change()
 
     def collect(self):
@@ -2751,7 +2901,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                 return 0
 
         for key in ("name", "start_shot", "screen_title", "panel_color", "title_color", "clip",
-                    "clip_title", "clip_when", "light_color", "light_on_raw", "light_off_raw"):
+                    "clip_title", "clip_when", "light_color", "light_on_raw", "light_off_raw", "select_title"):
             setattr(spec, key, self.f[key])
         spec.start_count, spec.seconds, spec.award = num("start_count"), num("seconds"), num("award")
         spec.clip_seconds = num("clip_seconds", float)
@@ -3231,6 +3381,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         shot = getattr(spec, "building_shot", "")
         f["building_shot"] = shot if isinstance(shot, str) and shot else self.MB_ON_START
         self._load_shakes(f, spec)                                                 # PAD-414
+        self._load_toys(f, spec)                                                   # PAD-2074
         self._load_online(f, spec)                                                 # PAD-1479
         # PAD-381: the other mechanisms, one row each in the profile's held_coils order
         rows = {r[0]: r for r in (getattr(spec, "coil_holds", None) or []) if r}
@@ -3268,6 +3419,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         shot = str(self.f["building_shot"]).strip()
         spec.building_shot = "" if not spec.building_floor or shot == self.MB_ON_START else shot
         spec.shakes = self._collect_shakes()                                                 # PAD-414
+        spec.toy_moves = self._collect_toys()                                                # PAD-2074
         spec.online = self._collect_online()                                                 # PAD-1479
         held = list(getattr(self._shown or self._profile, "held_coils", ()) or ())      # PAD-381
         spec.coil_holds = []
@@ -3342,6 +3494,35 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                 f["shake_s_" + when] = "%g" % (ms / 1000.0) if ms else str(what)
             if when == "shot":
                 f["shake_shot"] = row[3] or ""
+
+    def _mode_toy(self):
+        """PAD-2074: the first toy any mode may move on the shown title, as ``(name, label, actions)``, or None."""
+        toys = getattr(self._shown or self._profile, "mode_toys", ()) or ()
+        return toys[0] if toys else None
+
+    def _load_toys(self, f, spec):
+        """PAD-2074: the mode's first move of the toy as it starts and its first on a shot onto the form's two rows."""
+        toy = self._mode_toy()
+        rows = [r for r in (getattr(spec, "toy_moves", None) or [])
+                if isinstance(r, (list, tuple)) and len(r) == 4 and toy and r[0] == toy[0]]
+        for when in ("start", "shot"):
+            row = next((r for r in rows if r[2] == when), None)
+            f["toy_on_" + when] = row is not None
+            f["toy_move_" + when] = row[1] if row else (list(toy[2])[0 if when == "start" else -1] if toy else "")
+            if when == "shot":
+                f["toy_shot"] = (row[3] or "") if row else ""
+
+    def _collect_toys(self):
+        """PAD-2074: the form's ticked toy rows as the mode's ``toy_moves``."""
+        toy = self._mode_toy()
+        if toy is None:
+            return []
+        out = []
+        for when in ("start", "shot"):
+            if self.f["toy_on_" + when]:
+                out.append([toy[0], str(self.f["toy_move_" + when]).strip(), when,
+                            str(self.f["toy_shot"]).strip() if when == "shot" else ""])
+        return out
 
     def _collect_shakes(self):
         """PAD-414: the form's ticked shake rows as the mode's ``shakes``."""
@@ -3498,6 +3679,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                                  else "challenge" if MP.starts_on_challenge(spec)
                                  else "game_mode" if MP.starts_on_place(spec)
                                  else "with_game" if MP.starts_on_with(spec)
+                                 else "select" if MP.starts_on_select(spec)                  # PAD-2107
                                  else "completed" if MP.starts_on_done(spec) else "shot")
         roster = list(getattr(self._shown or self._profile, "roster", ()) or ())     # PAD-589: by its name
         slot = MP._int_or_none(getattr(spec, "roster_slot", -1))
@@ -3555,6 +3737,8 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             spec.starts_on = "completed"
         elif self.f["starts_kind"] == "with_game":       # PAD-1537
             spec.starts_on = "with_game"
+        elif self.f["starts_kind"] == "select":          # PAD-2107
+            spec.starts_on = "select"
         else:
             spec.starts_on = "shot"
         roster = list(getattr(self._shown or self._profile, "roster", ()) or ())     # PAD-589
@@ -3686,7 +3870,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
 
     def _blank_form(self):
         """No mode open: the greyed form shows no values of the mode that was open before."""
-        for key in ("name", "start_shot", "start_count", "seconds", "award", "screen_title",
+        for key in ("name", "start_shot", "start_count", "seconds", "award", "screen_title", "select_title",
                     "clip_title", "clip_seconds", "light_on_raw", "light_off_raw",
                     "clip_both_title", "balls", "ball_save", "add_ball_max", "start_save_s",
                     "magnet_s", "scoop_s", "coil_s_0", "coil_s_1", "coil_s_2"):
@@ -3728,7 +3912,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                     "held_coils": [], "shield_rule": "", "building_floors": [], "building_rule": "", "roster": [], "challenges": [],
                     "places": [], "place_found": False, "done_modes": [], "done_found": False,
                     "follows": [], "follow_found": False,
-                    "game_shows": [], "show_numbers": 0, "shakes": [], "shake_max": [],
+                    "game_shows": [], "show_numbers": 0, "shakes": [], "shake_max": [], "mode_toys": [],
                     "game_wizards": [], "wizard_shot": "", "wizard_lights": [], "wizard_claims": False}
         names = [n for n, _m in p.shots]
         choices = [{"label": "%s (%d)" % (label, number), "number": number}
@@ -3756,6 +3940,8 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                 "roster_found": bool(getattr(p, "roster", ())) or "has found" in p.why_not("roster"),
                 # PAD-706: ... and whether a pick counts as the battle it replaced (Completed, the city's win)
                 "roster_counts": bool(getattr(p, "roster_counts", False)),
+                # PAD-2152: the runtime draws the modes' screens (Spike 3): placed by the app, no HUD scene to lay out in
+                "drawn_screens": bool(getattr(p, "drawn_screens", False)),
                 # PAD-615: the game's challenges a mode may take the place of, and whether it names any at all
                 "challenges": list(getattr(p, "challenges", ()) or ()),
                 # PAD-619: a build whose start menu takes only challenges of the modes' own (Deadpool, Mando, Star Wars,
@@ -3784,6 +3970,9 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
                             if not any(getattr(p, "shake_max_ms", ()) or ()) or MP.shake_max_ms(p, k)]
                            + [{"value": "game:" + n, "label": lab} for n, lab in getattr(p, "shakes", ())]),
                 "shake_max": list(getattr(p, "shake_max_ms", ()) or ()),
+                # PAD-2074: the toys any mode may move, and the moves each makes
+                "mode_toys": [{"name": n, "label": lab, "actions": list(acts)}
+                              for n, lab, acts in (getattr(p, "mode_toys", ()) or ())],
                 "game_shows": self._game_show_rows(p),                           # PAD-418
                 "show_numbers": int(getattr(p, "show_numbers", 0) or 0),          # PAD-1476
                 # PAD-436: the game's own mini-wizards a mode can hand over, and the shot that starts a lit one
@@ -4908,6 +5097,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             self._save_job = None
         self._dirty = False
         self._slug, self._spec, self._code_slug = None, None, None
+        self.set(notes={})
 
     def refresh_after_revert(self):
         """PAD-569 Reset…: the modes folder may be gone; list what is there now."""
@@ -5045,6 +5235,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         self._add_blocks(data, project, slug)
         self._game_mode = None
         self.set(code=data, status="", save_state="", game_mode=None)
+        self._publish_notes(slug)
         self._grey_what_the_title_cannot(False)
         self._publish_rows()
 
@@ -5227,27 +5418,36 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             return ""
         return "Not on this game: " + (p.why_not("magnet") or p.why_not("coils"))
 
-    def _blocks_check(self, program, folder=None):
+    def _blocks_check(self, program, folder=None, marks=None):
         """``(problems, notes)`` of a program on the shown title (its shots, events and mechanisms),
-        its own clips and sounds looked for in ``folder``."""
+        its own clips and sounds looked for in ``folder``. PAD-2223: ``marks``, a list, is given
+        ``{"text", "paths", "kind"}`` for each, the rows of the Blocks page it is about (kind problem or note)."""
         p = self._shown or self._profile
         modes = [s for s, _n in self._blocks_modes()] if self.project() else None                     # PAD-600
-        problems = BM.problems(program, folder=folder, modes=modes, **BM.card_checks(p))             # PAD-658: one list
+        pm = []
+        problems = BM.problems(program, folder=folder, modes=modes, marks=pm, **BM.card_checks(p))   # PAD-658: one list
         if self._code_slug and self.project() and self._blocks_own_challenge(program):   # PAD-615 round 3
             problems += self._own_challenge_problems(blocks=(self._code_slug, program)).get(self._code_slug, [])
-        notes = BM.notes(program)
-        notes += BM.white_shot_notes(program, getattr(p, "white_shots", ()) if p is not None else ())   # PAD-733
+        nm = BM.note_marks(program, getattr(p, "white_shots", ()) if p is not None else ())   # PAD-733, PAD-2223
+        scripts = [sc for sc in program.get("scripts") or [] if isinstance(sc, dict)]
         if (p is not None and getattr(p, "roster", ()) and not getattr(p, "roster_counts", False)
-                and any((s.get("hat") or {}).get("kind") == "battle" for s in program.get("scripts") or [])):
-            notes.append("On %s the pick counts only toward the player's city: the game does not count the mode as "
-                         "its battle (no Completed, no city win), and its end lights the ramps again." % p.label)   # PAD-706
+                and any((s.get("hat") or {}).get("kind") == "battle" for s in scripts)):
+            nm.append({"paths": [["scripts", si, "hat"] for si, sc in enumerate(scripts)
+                                 if (sc.get("hat") or {}).get("kind") == "battle"],
+                       "text": "On %s the pick counts only toward the player's city: the game does not count the mode "
+                               "as its battle (no Completed, no city win), and its end lights the ramps again."
+                               % p.label})   # PAD-706
         counts = {i: c for i, _nm, c in getattr(p, "places", ()) or ()} if p is not None else {}
-        for sc in program.get("scripts") or []:                                                   # PAD-710
+        for si, sc in enumerate(scripts):                                                        # PAD-710
             h = sc.get("hat") or {}
             if h.get("kind") == "game_mode" and BM._int_ok(h.get("mode"), 0, BM.PLACE_MAX - 1)                     and int(h["mode"]) in counts and not counts[int(h["mode"])]:
-                notes.append("On %s the mode runs in the place of the game's %s but does not count as it: the app "
-                             "does not know this build's mode framework." % (p.label, BM.place_name(h)))
-        return problems, notes
+                nm.append({"paths": [["scripts", si, "hat"]], "text": "On %s the mode runs in the place of the game's "
+                           "%s but does not count as it: the app does not know this build's mode framework."
+                           % (p.label, BM.place_name(h))})
+        if marks is not None:
+            marks.extend(dict(m, kind="problem") for m in pm if m["paths"])
+            marks.extend(dict(m, kind="note") for m in nm if m["paths"])
+        return problems, [m["text"] for m in nm]
 
     def _add_blocks(self, data, project, slug):
         """A code mode made of blocks: its program, what is wrong with it, and the C it makes,
@@ -5261,13 +5461,14 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             data["blocks"] = {"error": "Its blocks could not be read: %s" % e}
             return
         from ...plugins.stern import code_modes as CM
-        problems, notes = self._blocks_check(program, MP.mode_folder(project, slug))
+        marks = []
+        problems, notes = self._blocks_check(program, MP.mode_folder(project, slug), marks)
         try:
             with open(CM.source_path(project, slug), "r", encoding="utf-8", errors="replace") as f:
                 c_text = f.read()
         except OSError:
             c_text = ""
-        data["blocks"] = {"program": program, "problems": problems, "notes": notes,
+        data["blocks"] = {"program": program, "problems": problems, "notes": notes, "marks": marks,   # PAD-2223
                           "summary": BM.summary(program), "c": c_text,
                           "choices": self._blocks_choices()}
         if not self._refusal():
@@ -5616,6 +5817,24 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             pass
         return {"ok": True, "error": ""}
 
+    # PAD-2221: the mode maker's own notes on a mode: notes.md in its folder, never read by the build
+    def _publish_notes(self, slug):
+        project = self.project()
+        text = MN.read_notes(MN.notes_path(MP.mode_folder(project, slug))) if project and slug else ""
+        self.set(notes={"slug": slug or "", "text": text})
+
+    @rpc
+    def notes_save(self, text, slug=""):
+        """The Notes page's text, written as the open mode's notes (its folder's notes.md). *slug* is the mode it
+        was typed for: one opened since is left alone. Nothing is built again. ``{"ok", "error", "notes"}``."""
+        open_slug = self._code_slug or self._slug
+        project = self.project()
+        if not project or not open_slug or (slug and slug != open_slug):
+            return {"ok": False, "error": "That mode is not open.", "notes": ""}
+        res = MN.save(MN.notes_path(MP.mode_folder(project, open_slug)), text)
+        self.set(notes={"slug": open_slug, "text": res["notes"]})
+        return res
+
     @rpc
     def open_sdk_doc(self):
         self.open_path(self.sdk_doc())
@@ -5761,6 +5980,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
             elif SPK2.is_package_name(card):
                 # PAD-1644: Stern's game code download extracts, but no mode runs on it
                 out = ("game code, not an SD card image", "err", SPK2.not_a_card_words(card))
+            # parity: dispatch, a Spike 3 card is told apart from a Spike 2 card
             elif S3.is_spike3_card(card) and self._spike3_no_port(card, run):
                 # PAD-1269/1272: a Spike 3 card (a quick partition-table peek) takes modes
                 # once the app knows how to run them on its game build: until then, the
@@ -6354,7 +6574,7 @@ class ModesTab(JjpModesMixin, SpookyModesMixin, PbModesMixin, TitleReadMixin, Tr
         self._code_slug = None
         self._game_mode = mode_id
         self._set_editor_state(False)
-        self.set(code=None, status="", save_state="")
+        self.set(code=None, status="", save_state="", notes={})
         if mode_id in self._port_rule_ids():     # its Shots and Advanced sections
             self.refresh_stock_remap()
             self.refresh_stock_rewrite()

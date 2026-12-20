@@ -57,6 +57,26 @@ table.po-gridt input { width: 16px; height: 16px; accent-color: var(--accent); }
 .po-rows .chip { justify-self: start; }
 .po-rows.greyed { opacity: .55; }
 
+/* PAD-2078: the Split Flipper Battle page */
+.bt-rounds { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bt-rounds th { text-align: left; font-weight: 500; color: var(--ink-3); padding: 2px 6px 6px 0; white-space: nowrap; }
+.bt-rounds td { padding: 3px 6px 3px 0; vertical-align: middle; }
+.bt-kvs { margin-top: 4px; }
+.bt-h { margin: 12px 0 4px; font-size: 13.5px; font-weight: 600; }
+.bt-shots { grid-template-columns: minmax(0, 1fr) 120px; }
+.bt-swap { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.bt-place { gap: 6px; margin-top: 6px; }
+.bt-file { gap: 2px; }
+.bt-sides { gap: 6px; align-items: center; }
+.bt-fighters { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow: auto; padding-right: 4px; }
+.bt-fighter { padding: 8px 10px; border-radius: 8px; background: var(--bg-2); }
+.bt-color { width: 34px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+.bt-does { flex: 1 1 200px; }
+/* PAD-2078 round 15: the fighters' quick colours */
+.bt-swatches { gap: 4px; margin-top: 4px; align-items: center; }
+.bt-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 3px; cursor: pointer; }
+.bt-swatch.on { outline: 2px solid var(--fg, #fff); outline-offset: 1px; }
+
 /* Flipper Techniques (Simon, 2026-12-12) */
 .po-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .po-ftq-preview { width: 100%; max-height: 260px; object-fit: contain; background: #0c101e; border-radius: 6px; margin-top: 8px; }

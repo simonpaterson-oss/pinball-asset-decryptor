@@ -277,6 +277,17 @@ def read_logs(path):
             names = set(z.namelist())
             # PAD-1805: a Jersey Jack machine's logs keep the game's own logs under jjpe/
             jjp = any(n.startswith("jjpe/") for n in names)
+            # PAD-2157: a Pinball Brothers machine's logs keep its game folder's nvram and its log disk's files
+            pb = not jjp and ("nvram.tar" in names or any(n.startswith("mnt/log/") for n in names))
+            # PAD-2157: a Barrels of Fun machine's logs keep its game's user folder (app_userdata.tar)
+            bof = not jjp and not pb and "app_userdata.tar" in names
+            # PAD-2157: a Spooky machine's logs keep its settings from /game (game.tar); its games are in the
+            # pad_logs PAD's modes put on the USB stick (read above when the zip has them)
+            spooky = not jjp and not pb and not bof and "game.tar" in names
+            # PAD-2157: an American Pinball machine's logs keep its settings folder (local_config.tar)
+            ap = not jjp and not pb and not bof and not spooky and "local_config.tar" in names
+            # PAD-2157: a Dutch Pinball machine's logs keep its settings folder (database.tar)
+            dp = not jjp and not pb and not bof and not spooky and not ap and "database.tar" in names
 
             def text(name):
                 return z.read(name).decode("utf-8", "replace") if name in names else ""
@@ -315,7 +326,8 @@ def read_logs(path):
         title, version = (mm.group(1), mm.group(2)) if mm else ("", "")
         games, flight = _with_flight_games(games, flight_blobs, title, version)
     return Logs(path, games, build, padmode, settings if isinstance(settings, dict) else None, mode_log, title,
-                chip, flight=flight, maker="jjp" if jjp else "stern")
+                chip, flight=flight, maker=("jjp" if jjp else "pb" if pb else "bof" if bof else "spooky" if spooky else "ap" if ap
+                     else "dp" if dp else "stern"))
 
 
 def _with_flight_games(trace_games, blobs, title, version):
@@ -395,6 +407,22 @@ def why_no_games(logs):
     if logs.mode_log:
         return ("The modes on this card are older than the game recorder. Put the modes on the card again, play "
                 "a game, then grab the logs.")
+    if logs.maker == "spooky":
+        return ("These logs have no games in them. A Spooky game's games are recorded by PAD's modes on the "
+                "machine's USB stick, and no stick was in when the logs were taken. Open the pad_logs folder "
+                "on the stick instead.")
+    if logs.maker == "ap":
+        return ("These logs have no games in them. American Pinball games don't record the games played where "
+                "PAD can read them, so there is no game to replay.")
+    if logs.maker == "dp":
+        return ("These logs have no games in them. Dutch Pinball games don't record the games played where "
+                "PAD can read them, so there is no game to replay.")
+    if logs.maker == "bof":
+        return ("These logs have no games in them. Barrels of Fun games don't record the games played where PAD "
+                "can read them, so there is no game to replay.")
+    if logs.maker == "pb":
+        return ("These logs have no games in them. PAD's modes for Pinball Brothers games don't record the games "
+                "played, so there is no game to replay.")
     if logs.maker == "jjp":
         return ("These logs have no games in them. The machine needs PAD's modes installed to record its games "
                 "(the Modes tab's USB stick puts them on).")
@@ -559,6 +587,7 @@ def build_recording(logs, game, dest, card_wsl, card_size=None, modes_dir=None):
             with open(p, "wb") as f:
                 f.write(data)
         nvram["nv/" + title] = _sha1_tree(nv)
+        # parity: dispatch, Spike 3 needs its own settings tar
         if platform == "spike3":
             # PAD-1804: the machine's own tar as well - Spike 3's settings files carry modes (setuid, group read,
             # root's) the game reads as "this record is whole"; a copy through Windows loses them and the game boots
@@ -604,6 +633,7 @@ def build_recording(logs, game, dest, card_wsl, card_size=None, modes_dir=None):
                 shutil.copy2(os.path.join(modes_dir, n), os.path.join(dest, "modes", n))
                 names.append(n)
         info["modes"] = names
+        # parity: dispatch, only Spike 2 loads the mode library
         if platform == "spike2":
             info["env"]["PAD_MODE_SO"] = "/lib/pad_mode.so"
     with open(os.path.join(dest, "run.json"), "w", encoding="utf-8") as f:

@@ -129,6 +129,7 @@ public static class Loader {
             if (!ported) { ported = true; Port.WriteIfAsked(); }
             Glue.Poll(Runtime);
             Runtime.Frame();
+            try { PadLights.Frame(); } catch (Exception e) { Log("light shows: " + e); }   // PAD-2139
         } catch (Exception e) { Log("frame: " + e); }
     }
 }
@@ -178,6 +179,12 @@ public class CMode : IBMode {
     public string Needs = "", Pattern = "", Inside = "";
     public CMode NeedsMode, InsideMode;      // start_needs; inside: the mode of ours it runs inside
     public List<At> SoundAt = new List<At>();
+    // PAD-2130: the values as written (each start scales them for the player up), and use_handicap = no
+    public int Seconds0, Complete0, BallSave0, MbSave0;
+    public bool HcOff;
+    // PAD-2137: its online lines (Coop.Online), and in a teams game the other team's progress, kept while it is not up
+    public List<Onl> Online = new List<Onl>();
+    public Dictionary<int, SideState> Sides = new Dictionary<int, SideState>();
 
     public string Get(string k, string dflt) {
         string v;
@@ -203,15 +210,20 @@ public class CMode : IBMode {
 public class Also { public List<int> Sw; public int Count = 1, Got; }
 // sound_at: a sound at N seconds left, once a run (PAD-1508)
 public class At { public int Secs; public string Sound; public bool Done; }
+// PAD-2137: an online line (when 0 start, 1 shot, 2 won, 3 end; Sw the switch a shot line names, else -1)
+public class Onl { public int When, Sw = -1; public string Count; public long N; }
+// PAD-2137: a team's progress toward a mode's start, kept while the other team plays (Coop.BallStart)
+public class SideState { public int Hits, RunsGame; public bool RanThisGame; public int[] Also; public float EndedAt; }
 
 public class PadRuntime {
     // keys a mode file may give on several lines (PAD-1508), newline-joined as the check reads them
     static readonly Dictionary<string, int> Repeatable = new Dictionary<string, int> {
-        { "shot_points", 8 }, { "start_also", 3 }, { "sound_at", 8 } };
+        { "shot_points", 8 }, { "start_also", 3 }, { "sound_at", 8 }, { "attract_item", 16 }, { "online", 8 } };   // online: PAD-2137
     public const int ModeId = 9001;
     public string Dir;
     public List<CMode> All = new List<CMode>();
     public Dictionary<string, string> Title = new Dictionary<string, string>();
+    public static Dictionary<string, string> TitleKeys = new Dictionary<string, string>();
     public long Scale = 1;
     // the start-hold challenge this game is (PAD-1623): the glue sets it at the game's first ball,
     // null in a normal game
@@ -232,13 +244,17 @@ public class PadRuntime {
         Dir = Environment.GetEnvironmentVariable("PADMODES_DIR");
         if (string.IsNullOrEmpty(Dir))
             Dir = Path.Combine(Path.GetDirectoryName(typeof(Loader).Assembly.Location) ?? ".", "modes");
+        Feed.Make(Dir);            // PAD-2101: the score feed, modes or none
         if (!Directory.Exists(Dir)) { Loader.Log("no mode folder " + Dir + ": no custom modes"); return; }
         if (System.IO.File.Exists(Path.Combine(Dir, "off"))) { Loader.Log(Dir + "/off is there: custom modes are off"); return; }
+        PadLights.Load(Dir);            // PAD-2139: the light shows (PadLights.cs), modes or none
         string tp = Path.Combine(Dir, "title.cfg");
         if (System.IO.File.Exists(tp))
             foreach (var kv in Parse(System.IO.File.ReadAllText(tp))) Title[kv.Key] = kv.Value;
         long.TryParse(Get(Title, "points_scale", "1"), out Scale);
+        TitleKeys = Title;                    // PAD-2137: co-op's banner in title.cfg's fonts
         Trace.Make(Dir, Title, Loader.LogPath);
+        PadLevels.Load(Title, Dir);           // PAD-2130: title.cfg's handicap and difficulty, then the operator's saved ones
         traceLamps = System.IO.File.Exists(Path.Combine(Dir, "trace_lamps"));
         placeTrace = System.IO.File.Exists(Path.Combine(Dir, "trace_place"));   // PAD-2042 proofs: every start the game makes
         if (Scale < 1) Scale = 1;
@@ -270,6 +286,10 @@ public class PadRuntime {
             m.Challenge = m.Get("start_hold", "no").ToLowerInvariant() == "yes";
             LampsCoilsBalls(m);
             Spike2Rules(m);
+            // PAD-2130: the values as written; each start scales them for the player up
+            m.Seconds0 = m.Seconds; m.Complete0 = m.Complete; m.BallSave0 = m.BallSave; m.MbSave0 = m.MbSave;
+            m.HcOff = m.Get("use_handicap", "yes").Trim().ToLowerInvariant() == "no";
+            Coop.ReadOnline(m);                                   // PAD-2137: online co-op counts
             if (m.Get("video_mode", "").Length > 0) {            // PAD-1675: a video mode (PadVideo.cs)
                 Loader.Log(PadVideo.Prepare(this, m));
                 m.Cooldown = Math.Max(m.Cooldown, 5);              // the ball is still on its start switch when it ends
@@ -309,6 +329,17 @@ public class PadRuntime {
         Loader.Log(All.Count + " custom mode(s) from " + Dir + "; points scale " + Scale);
         bhost = new BlocksHost(this);
         Blocks = new BPlayer(bhost, All.Cast<IBMode>());
+        Coop.Ready();                                // PAD-2137: co-op's records
+        PadLevels.Saved(Title, Dir, All.Any(m => m.Blk != null && m.Blk.SKey.Count > 0));   // PAD-2133
+        PadLevels.CompBoot();                        // PAD-2131: a power on: the row Off
+        Blocks.Store = PadLevels.Store;
+        Blocks.PlayerUp = () => Glue.HasPlayers() ? Glue.Player() + 1 : 0;
+        if (PadLevels.CpOn || PadLevels.HcOn || PadLevels.DfOn || PadLevels.CoOn || PadLevels.SvOn || PadLevels.PrOn || PadSounds.Rowed || PadAccess.Any) {      // PAD-2130, PAD-2131, PAD-2132, PAD-2138: the operator's page, in attract
+            try { PadPage.Ready(Title); } catch (Exception e) { Loader.Log("settings page: FAIL - " + e); }
+        }
+        try { PadAttract.Ready(Title, Dir); } catch (Exception e) { Loader.Log("attract items: FAIL - " + e); }   // PAD-2136
+        try { PadSounds.Ready(this); } catch (Exception e) { Loader.Log("sounds: FAIL - " + e); }                 // PAD-2134
+        try { PadAccess.Ready(); } catch (Exception e) { Loader.Log("accessibility: FAIL - " + e); }              // PAD-2138
         if (PlaceWanted()) {             // PAD-2042: a mode takes the place of one of the game's own
             try { Loader.Log("in the place of the game's modes: " + Glue.Place(this)); }
             catch (Exception e) { Loader.Log("in the place of the game's modes cannot work: " + e.Message); }
@@ -386,7 +417,7 @@ public class PadRuntime {
         public void Paint(string lamp, int rgb) {
             if (rgb < 0) { lit.Remove(lamp); Glue.LampRelease(lamp); return; }
             lit[lamp] = rgb;
-            Glue.LampSet(lamp, Rgb(rgb));
+            Glue.LampSet(lamp, PadAccess.Ours(lamp, Rgb(rgb)));       // PAD-2138
         }
 
         static Color32 Rgb(int v) { return new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255); }
@@ -396,7 +427,7 @@ public class PadRuntime {
             float now = Time.unscaledTime;
             if (now - litAt < 0.25f) return;
             litAt = now;
-            foreach (var kv in lit) Glue.LampSet(kv.Key, Rgb(kv.Value));
+            foreach (var kv in lit) Glue.LampSet(kv.Key, PadAccess.Ours(kv.Key, Rgb(kv.Value)));   // PAD-2138
         }
 
         public ICollection<string> GameModes() { return new HashSet<string>(Glue.RunningModes()); }
@@ -492,7 +523,7 @@ public class PadRuntime {
                 "; hold " + (m.HoldCoil ?? "-") + " " + m.HoldMs + " ms " + m.HoldPower + "/32 on " + m.HoldWhen);
     }
 
-    static Dictionary<string, string> Parse(string text) {
+    internal static Dictionary<string, string> Parse(string text) {
         var d = new Dictionary<string, string>();
         foreach (var raw in text.Split('\n')) {
             var line = raw.Trim();
@@ -510,7 +541,7 @@ public class PadRuntime {
         return d;
     }
 
-    static string Get(Dictionary<string, string> d, string k, string dflt) {
+    internal static string Get(Dictionary<string, string> d, string k, string dflt) {
         string v;
         return d.TryGetValue(k, out v) && v.Length > 0 ? v : dflt;
     }
@@ -557,13 +588,19 @@ public class PadRuntime {
     // ------------------------------------------------------------------ the game's messages
     public void OnNewGame() {
         if (Trace.On != null) Trace.On.GameStart();
+        if (Feed.On != null) Feed.On.GameStart();
+        PadLevels.CompGameStart();               // PAD-2131: Prolonged Competition, latched before co-op
+        Coop.GameStart();                        // PAD-2137: Co-op Play as it is now, for this game
+        Practice.GameStart(this);                // PAD-2132: a practice game when the menu was on a mode
         foreach (var m in All) {
             Stop(m, null);
             m.Hits = 0; m.ComboAt = 0; m.RanThisGame = false; m.ScoreFired.Clear();
             m.RunsGame = 0; m.EndedAt = 0f;
             foreach (var a in m.StartAlso) a.Got = 0;
+            m.Sides.Clear();
         }
         extraSeen = -1;
+        PadLevels.SavedCheck("a game start");    // PAD-2133: before the saved values are read
         if (HasBlocks) Blocks.GameStart();
         Loader.Log("new_game_started: start counts reset");
     }
@@ -577,6 +614,10 @@ public class PadRuntime {
         extraSeen = -1;            // a new player's count, not an award
         int ball = Glue.Ball(), of = Glue.BallsPerGame();
         Loader.Log("ball_start (ball " + ball + " of " + of + ", player " + (Glue.Player() + 1) + ")");
+        if (Feed.On != null) Feed.On.BallStart(Glue.Player() + 1, ball, Challenge != null ? Challenge.Name : null);
+        PadLevels.CompBall(ball);                // PAD-2131: every player's ball n draws alike
+        PadAccess.BallStart(Glue.Player(), ball);   // PAD-2138: a new game's scores
+        Coop.BallStart(All);                     // PAD-2137: the team up's progress, and the team scores for 4 s
         foreach (var m in All) {
             m.RanThisBall = false; m.ComboAt = 0;
             if (m.ResetEachBall) { m.Hits = 0; foreach (var a in m.StartAlso) a.Got = 0; }
@@ -587,6 +628,7 @@ public class PadRuntime {
             Loader.Log(Challenge.Name + ": the challenge game's ball - it starts now");
             StartMode(Challenge);
         }
+        Practice.BallStart(this);                // PAD-2132: the pick starts, and this ball is the last
         GameEvent("ball_start");
         if (ball == 1) GameEvent("first_ball");
         if (ball > 0 && of > 0 && ball >= of && Glue.ExtraBallsLeft() <= 0) GameEvent("last_ball");
@@ -704,11 +746,12 @@ public class PadRuntime {
         if (m.Running || !Playing()) return;
         string no = Blocked(m);
         if (no != null) { Loader.Log(m.Name + ": " + why + " - not counted (" + no + ")"); return; }
-        if (count && m.Hits < m.StartCount) {
+        int need = Need(m);                      // PAD-2130: the start count for the player up
+        if (count && m.Hits < need) {
             m.Hits++;
-            Loader.Log(m.Name + ": " + why + " (" + m.Hits + " of " + m.StartCount + ")");
+            Loader.Log(m.Name + ": " + why + " (" + m.Hits + " of " + need + ")" + Coop.Who());   // PAD-2137: whose side
         }
-        if (m.Hits < m.StartCount) return;
+        if (m.Hits < need) return;
         int waiting = m.StartAlso.Count(a => a.Got < a.Count);
         if (isSwitch && waiting > 0) { Loader.Log(m.Name + ": start shots made - waiting for " + waiting + " start_also line(s)"); return; }
         StartMode(m);
@@ -752,10 +795,11 @@ public class PadRuntime {
         rulesAt = now;
         int player = Glue.Player();
         long score = Glue.PlayerScore();
+        if (Coop.Game != 0) { score = Coop.SideScore(player, score); player = Coop.Side(player); }   // PAD-2137: the side's
         foreach (var m in All)
             if (m.StartScore > 0 && score >= m.StartScore && !m.ScoreFired.Contains(player)) {
                 m.ScoreFired.Add(player);
-                Fire(m, "start_score " + m.StartScore + " reached (" + score + ")");
+                Fire(m, "start_score " + m.StartScore + " reached (" + score + (Coop.Game != 0 ? ", the team's scores" : "") + ")");
             }
         int extra = Glue.ExtraBallsAwarded();
         if (extra >= 0) {
@@ -780,19 +824,32 @@ public class PadRuntime {
     }
 
     public void OnBallEnd(string why) {
+        if (ballLive) try { PadAccess.BallEnd(Glue.Player(), Glue.PlayerScore()); } catch (Exception) { }   // PAD-2138: spoken scores
+        if (ballLive && Feed.On != null) Feed.On.BallEnd();
         if (ballLive && Trace.On != null) Trace.On.BallEnd();
         if (ballLive && HasBlocks) Blocks.BallEnd();
         ballLive = false;
         foreach (var m in All) Stop(m, why);
+        Practice.BallEnd();                      // PAD-2132: the flippers back on
     }
 
     public void OnGameEnd() {
+        if (Feed.On != null && ballLive) Feed.On.BallEnd();
         if (Trace.On != null) { if (ballLive) Trace.On.BallEnd(); Trace.On.GameOver(); }
+        EndModes();
+        if (Feed.On != null) Feed.On.GameEnd();  // PAD-2137: after the modes' ends, their online end counts in the report
+        Coop.GameEnd();                          // PAD-2137: the team's result, and co-op's records
+        if (HasBlocks) Blocks.GameEnd();         // PAD-2133: the last player's saved values
+        if (Challenge != null) Loader.Log("challenge game of " + Challenge.Name + " over");
+        Challenge = null;
+        Practice.GameEnd();                      // PAD-2132: after the feed, which posts no practice game
+    }
+
+    // The game is over: the ball's blocks end and every mode stops.
+    void EndModes() {
         if (ballLive && HasBlocks) Blocks.BallEnd();
         ballLive = false;
         foreach (var m in All) Stop(m, "the game ended");
-        if (Challenge != null) Loader.Log("challenge game of " + Challenge.Name + " over");
-        Challenge = null;
     }
 
     // For the titles that do not announce a game or a ball (Evil Dead), or announce them with
@@ -815,6 +872,7 @@ public class PadRuntime {
 
     public void OnSwitch(int sw) {
         if (!Playing()) return;
+        try { PadSounds.Shot(sw); } catch (Exception e) { Loader.Log("sounds: " + e); }        // PAD-2134: sounds on shots
         if (PadVideo.Any()) return;          // PAD-1675: the ball is held; the buttons are the video mode's
         float now = Time.unscaledTime;
         if (!validSeen && IsPlayfield(sw)) { validSeen = true; GameEvent("valid_playfield"); }
@@ -830,12 +888,12 @@ public class PadRuntime {
             Combo(m, sw, now);
             bool also = AlsoHit(m, sw);
             if (!m.Running && m.Start.Contains(sw)) Fire(m, "start switch " + Glue.SwitchName(sw) + " hit", true);
-            else if (also && !m.Running && m.Hits >= m.StartCount) Fire(m, "start_also met on " + Glue.SwitchName(sw), true, false);
+            else if (also && !m.Running && m.Hits >= Need(m)) Fire(m, "start_also met on " + Glue.SwitchName(sw), true, false);
         }
         if (ran != null) Blocks.Switch(Glue.SwitchName(sw), ran);     // PAD-2039: shot, switch and combo blocks, the lit switch
     }
 
-    void StartMode(CMode m) {
+    internal void StartMode(CMode m) {
         m.Hits = 0;
         m.ComboAt = 0;
         m.RanThisBall = m.RanThisGame = true;
@@ -845,6 +903,8 @@ public class PadRuntime {
         m.Running = true;
         m.Made = 0;
         m.Total = 0;
+        ApplyLevels(m);                          // PAD-2130: the player up's handicap and the difficulty
+        Coop.Online(m, 0, -1);                   // PAD-2137: online start
         m.EndsAt = m.Seconds > 0 ? Time.unscaledTime + m.Seconds : 0f;
         if (m.Blk != null) { m.Title = m.Title0; m.K["music"] = m.Music0; }    // PAD-2039: a run starts with its own
         Loader.Log(m.Name + ": STARTED (" + (m.Seconds > 0 ? m.Seconds + " s" : "until the ball ends") + ")");
@@ -860,6 +920,32 @@ public class PadRuntime {
         if (m.Video != null) PadVideo.Begin(this, m);            // PAD-1675
         if (m.Blk != null && HasBlocks) Blocks.Started(m);
         Draw();
+    }
+
+    // ------------------------------------------------------------------ handicap and difficulty (PAD-2130)
+    // The start count for the player up.
+    int Need(CMode m) {
+        int n = m.StartCount;
+        if (n <= 1 || m.HcOff) return n;
+        int h, d;
+        PadLevels.Of(Glue.Player(), out h, out d);
+        return PadLevels.Scale(n, h, d, true);
+    }
+
+    // m's clock, shots to finish and ball saves for the player up, from the values as written.
+    void ApplyLevels(CMode m) {
+        m.Seconds = m.Seconds0; m.Complete = m.Complete0; m.BallSave = m.BallSave0; m.MbSave = m.MbSave0;
+        if (!(PadLevels.HcOn || PadLevels.DfOn) || m.HcOff) return;
+        int p = Glue.Player(), h, d;
+        PadLevels.Of(p, out h, out d);
+        m.Seconds = PadLevels.Scale(m.Seconds0, h, d, false);
+        m.Complete = PadLevels.Scale(m.Complete0, h, d, true);
+        m.BallSave = Math.Min(120, PadLevels.Scale(m.BallSave0, h, d, false));
+        m.MbSave = Math.Min(120, PadLevels.Scale(m.MbSave0, h, d, false));
+        Loader.Log("\"" + m.Name + "\": player " + (p + 1) + " handicap " + PadLevels.Signed(h) + ", difficulty " +
+            PadLevels.DfNames[d] + ": " + m.Seconds + " s (" + m.Seconds0 + "), shots to finish " + m.Complete + " (" +
+            m.Complete0 + "), starts " + Need(m) + " (" + m.StartCount + "), ball save " + m.BallSave + " s (" +
+            m.BallSave0 + "), multiball save " + m.MbSave + " s (" + m.MbSave0 + ")");
     }
 
     // PAD-1675: a video mode's play ended by itself, won or lost: the mode ends with it
@@ -879,6 +965,7 @@ public class PadRuntime {
         m.Total += got;
         Loader.Log(m.Name + ": shot " + m.Made + (m.Complete > 0 ? " of " + m.Complete : "") + " on " +
             Glue.SwitchName(sw) + ": " + got + " points (player score " + Glue.PlayerScore() + ")");
+        Coop.Online(m, 1, sw);                   // PAD-2137: online shot
         if (m.ShotEvery == 0 || m.Made % m.ShotEvery == 0) Sound(m, "sound_shot");
         Coil(m, "coil_shot");
         if (m.HoldWhen == "shots") Hold(m);
@@ -902,6 +989,13 @@ public class PadRuntime {
         if (PadVideo.Playing(m)) PadVideo.Finish(this, why ?? "the mode ended", true);   // PAD-1675: from outside
         m.Running = false;
         m.EndedAt = Time.unscaledTime;           // cooldown (PAD-1508)
+        // PAD-2137: online won (completed, its end shot, a video mode won, or its clock run out when it has neither an
+        // end shot nor shots to finish), then online end
+        bool won = (why == null && m.Complete > 0 && m.Made >= m.Complete) || why == "won" ||
+                   (why != null && why.StartsWith("end shot", StringComparison.Ordinal)) ||
+                   (why == "time ran out" && m.EndShots.Count == 0 && m.Complete <= 0);
+        if (won) Coop.Online(m, 2, -1);
+        Coop.Online(m, 3, -1);
         foreach (var x in All)                   // a mode inside this one ends with it (PAD-1508)
             if (x.InsideMode == m && x.Running) Stop(x, "the mode it runs inside ended");
         if (why != null) {
@@ -926,7 +1020,14 @@ public class PadRuntime {
 
     public void Frame() {
         float now = Time.unscaledTime;
+        try { PadPage.Tick(); } catch (Exception e) { Loader.Log("settings page: " + e); }   // PAD-2130
+        try { Practice.Tick(this); } catch (Exception e) { Loader.Log("practice: " + e); }    // PAD-2132
+        try { Coop.Tick(); } catch (Exception e) { Loader.Log("co-op: " + e); }               // PAD-2137
+        try { PadAttract.Tick(); } catch (Exception e) { Loader.Log("attract items: " + e); }   // PAD-2136
+        try { PadSounds.Tick(); } catch (Exception e) { Loader.Log("sounds: " + e); }           // PAD-2134
+        if (PadAccess.Any) try { PadAccess.Tick(this); } catch (Exception e) { Loader.Log("accessibility: " + e); }   // PAD-2138
         if (Trace.On != null) Trace.On.Poll();         // PAD-1806: the switches, before the modes react
+        if (Feed.On != null) Feed.On.Poll();           // PAD-2101: the scores, for the score feed
         if (placeEarly.Count > 0 && now - placeEarlyAt > 2f) PlaceEarly(false);    // PAD-2042
         try { PadVideo.Tick(this); } catch (Exception e) { Loader.Log("video mode: " + e); }   // PAD-1675
         // the port report's points scale, 2 s into a ball: Texas Chainsaw sets its playfield
@@ -995,7 +1096,7 @@ public class PadRuntime {
         }
         var missing = new List<string>();
         for (int i = 0; i < m.Lamps.Count; i++)
-            if (!Glue.LampSet(m.Lamps[i], pat == "chase" && i != phase ? off : c)) missing.Add(m.Lamps[i]);
+            if (!Glue.LampSet(m.Lamps[i], PadAccess.Ours(m.Lamps[i], pat == "chase" && i != phase ? off : c))) missing.Add(m.Lamps[i]);   // PAD-2138
         if (traceLamps && (pat == "pulse" || pat == "chase"))      // proof runs: a trace_lamps file in the mode folder
             Loader.Log(m.Name + ": lamps " + pat + (pat == "chase" ? " lit " + phase : " level " + c.r + "," + c.g + "," + c.b));
         if (first)
@@ -1089,6 +1190,778 @@ public class PadRuntime {
     }
 }
 
+// PAD-2130: the player's handicap and the custom mode difficulty.  tools/jjp_emu/mkjjpmodes.py level_scale is
+// the reference (and the P-ROC runtime's padmodes_proc.py): every runtime works it out the same way.  title.cfg:
+// handicap = on | off | <p1> [p2 p3 p4] (-3 .. +3), difficulty = on | off | very_easy .. extra_hard; the
+// operator's choices from the settings page (PadPage) are kept in pad_settings.cfg and read after title.cfg.
+public static class PadLevels {
+    public const int Players = 4;
+    public static readonly int[] HcTime = { 70, 80, 90, 100, 110, 120, 130 };            // -3 .. +3
+    public static readonly string[] DfKeys = { "very_easy", "easy", "medium", "hard", "extra_hard" };
+    public static readonly string[] DfNames = { "Very Easy", "Easy", "Medium", "Hard", "Extra Hard" };
+    public static readonly int[] DfTime = { 125, 110, 100, 90, 75 };                      // Stern's DIFF_TIMER_PCT
+    public const int DfMedium = 2;
+    public const string SettingsFile = "pad_settings.cfg";
+    public static bool HcOn, DfOn;
+    public static int[] Hc = new int[Players];
+    public static int Df = DfMedium;
+    public static string SavePath;
+    // PAD-2137: title.cfg coop = on | coop | teams puts a Co-op Play row on the page (mkjjpmodes.py COOP_ROW)
+    public static readonly string[] CoNames = { "Off", "Co-op", "Teams" };
+    public static readonly string[] CoKeys = { "off", "coop", "teams" };
+    public static bool CoOn;
+    public static int CoDef = 1, Co = 1;
+    // PAD-2133: a Saved Progress row (Keep, Clear) when a mode keeps a saved variable (title.cfg saved = 1, the build's)
+    public static readonly string[] SvNames = { "Keep", "Clear" };
+    public static readonly string[] SvKeys = { "keep", "clear" };
+    public const string SvRow = "Saved Progress";
+    public const string SvHelp = "Clear wipes saved mode progress. Clear by default.";
+    public const string SvFile = "pad_saved.progress";
+    public static bool SvOn;
+    public static int Sv = 1;
+    public static SavedStore Store;
+    // PAD-2131: title.cfg competition = on puts a Prolonged Competition row (Off, On; Off by default) on the page,
+    // Stern's COMPETITION / UNTIL POWERED OFF (mkjjpmodes.py COMP_ROW).  A competition game: no handicap, difficulty
+    // Medium, no co-op or teams, Unity's random seeded at each ball start, the score feed's "competition".
+    public static readonly string[] CpNames = { "Off", "On" };
+    public const string CpRow = "Prolonged Competition";
+    public const string CpHelp = "Fair games for all until it is switched off. Off by default.";
+    public const int CpSeed = 2131000;           // + the ball number: the seed of a competition game's ball
+    public static bool CpOn, CpWas;
+    public static int Cp, CpGame;
+    // PAD-2132: practice mode (title.cfg practice = on): the Practice Mode, Practice Ball Save and Practice Auto Quit
+    // rows, in core/practice.py's steps, kept in pad_settings.cfg as practice, prsave and prquit
+    public static bool PrOn;
+    public static int PrEn = 1, PrSave = 0, PrQuit = 15;
+    public static readonly int[] PrSaves = Enumerable.Range(0, 13).Select(i => i * 5).ToArray();
+    public static readonly int[] PrQuits = Enumerable.Range(0, 25).Select(i => i * 5).ToArray();
+    static int PrStep(string s, int[] steps, int dflt) {
+        int v;
+        if (!int.TryParse((s ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out v)) return dflt;
+        return steps.OrderBy(x => Math.Abs(x - v)).First();
+    }
+    static string[] PrSecs(int[] steps) { return steps.Select(x => x == 0 ? "Off" : x + " s").ToArray(); }
+
+    [DllImport("libc.so.6")] static extern int rename(string from, string to);
+
+    public static string Signed(int v) { return (v >= 0 ? "+" : "") + v.ToString(CultureInfo.InvariantCulture); }
+
+    // handicap = on | off | <p1> [p2 p3 p4]: false when it cannot be read
+    public static bool ParseHandicap(string v, out bool on, out int[] lv) {
+        string w = (v ?? "").Trim().ToLowerInvariant();
+        on = false; lv = new int[Players];
+        if (w == "" || w == "off" || w == "no") return true;
+        on = true;
+        if (w == "on" || w == "yes") return true;
+        var got = w.Split(new[] { ' ', '\t', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        if (got.Length > Players) return false;
+        for (int i = 0; i < got.Length; i++) {
+            int x;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(got[i], @"^[-+]?\d+$") ||
+                !int.TryParse(got[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x) || x < -3 || x > 3)
+                return false;
+            lv[i] = x;
+        }
+        return true;
+    }
+
+    // difficulty = on | off | very_easy ... extra_hard (or its name): false when it cannot be read
+    public static bool ParseDifficulty(string v, out bool on, out int d) {
+        string w = (v ?? "").Trim().ToLowerInvariant();
+        on = false; d = DfMedium;
+        if (w == "" || w == "off" || w == "no") return true;
+        on = true;
+        if (w == "on" || w == "yes") return true;
+        for (int i = 0; i < DfKeys.Length; i++)
+            if (w == DfKeys[i] || w == DfNames[i].ToLowerInvariant()) { d = i; return true; }
+        return false;
+    }
+
+    // PAD-2137: coop = on | off | coop | teams -> on, and the default (1 Co-op, 2 Teams); false when it cannot be read
+    public static bool ParseCoop(string v, out bool on, out int d) {
+        string w = (v ?? "").Trim().ToLowerInvariant();
+        on = false; d = 1;
+        if (w == "" || w == "off" || w == "no") return true;
+        on = true;
+        if (w == "on" || w == "yes" || w == "coop" || w == "co-op") return true;
+        if (w == "teams" || w == "team") { d = 2; return true; }
+        on = false;
+        return false;
+    }
+
+    // n seconds (or, with count, a count of shots) at handicap h and difficulty d; 0 stays 0, never below 1
+    public static int Scale(int n, int h, int d, bool count) {
+        if (n <= 0) return n;
+        long th = HcTime[h + 3], td = DfTime[d];
+        if (count) { th = 200 - th; td = 200 - td; }
+        return (int)Math.Max(1L, (n * th * td + 5000) / 10000);
+    }
+
+    // (handicap, difficulty) for player index p (0 = player 1)
+    public static void Of(int p, out int h, out int d) {
+        if (CpGame != 0) { h = 0; d = DfMedium; return; }        // PAD-2131: a competition game: no handicap, Medium
+        h = HcOn && p >= 0 && p < Players ? Hc[p] : 0;
+        d = DfOn ? Df : DfMedium;
+    }
+
+    // The game's own folder for what it keeps (staticVars.safe_location: /game/ on a machine, on the titles that
+    // have it), else Unity's persistent data folder, else the mode folder.
+    static string Folder(string modeDir) {
+        try {
+            foreach (var a in AppDomain.CurrentDomain.GetAssemblies()) {
+                Type t = null;
+                try { t = a.GetType("staticVars", false); } catch (Exception) { }
+                if (t == null) continue;
+                const BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                object v = null;
+                var f = t.GetField("safe_location", any);
+                if (f != null) v = f.GetValue(null);
+                else { var p = t.GetProperty("safe_location", any); if (p != null) v = p.GetValue(null, null); }
+                var s = v as string;
+                if (!string.IsNullOrEmpty(s) && Directory.Exists(s)) return s;
+            }
+        } catch (Exception) { }
+        try {
+            string d = Application.persistentDataPath;
+            if (!string.IsNullOrEmpty(d)) { Directory.CreateDirectory(d); return d; }
+        } catch (Exception) { }
+        return modeDir ?? ".";
+    }
+
+    // The levels title.cfg asks for, then the operator's saved choices over them.
+    public static void Load(Dictionary<string, string> title, string modeDir) {
+        PadSounds.Read(modeDir);              // PAD-2134: sounds.cfg's music modes put their rows on the page too
+        PadAccess.Load(title, modeDir);       // PAD-2138: Color Blind, Spoken Scores
+        string hv = PadRuntime.Get(title, "handicap", ""), dv = PadRuntime.Get(title, "difficulty", "");
+        bool hon, don;
+        int[] lv;
+        int d;
+        if (!ParseHandicap(hv, out hon, out lv)) {
+            Loader.Log("title.cfg handicap = " + hv + ": not -3 to 3 for up to 4 players; no handicap");
+            hon = false; lv = new int[Players];
+        }
+        if (!ParseDifficulty(dv, out don, out d)) {
+            Loader.Log("title.cfg difficulty = " + dv + ": not a difficulty; no difficulty");
+            don = false; d = DfMedium;
+        }
+        HcOn = hon; Hc = lv; DfOn = don; Df = d;
+        string cv = PadRuntime.Get(title, "coop", "");          // PAD-2137
+        bool con;
+        int cd;
+        if (!ParseCoop(cv, out con, out cd)) Loader.Log("title.cfg coop = " + cv + ": want on, off, coop or teams; no co-op");
+        CoOn = con; CoDef = Co = cd;
+        string pw = PadRuntime.Get(title, "competition", "").Trim().ToLowerInvariant();     // PAD-2131
+        CpOn = pw == "on" || pw == "yes";
+        Cp = CpGame = 0; CpWas = false;
+        PrOn = PadRuntime.Get(title, "practice", "off").Trim().ToLowerInvariant() == "on";    // PAD-2132
+        PrEn = 1; PrSave = 0; PrQuit = 15;
+        if (!(HcOn || DfOn || CoOn || CpOn || PrOn || PadSounds.Rowed || PadAccess.Any)) return;     // PAD-2138
+        SavePath = Path.Combine(Folder(modeDir), SettingsFile);
+        Dictionary<string, string> got = null;
+        if (File.Exists(SavePath)) {
+            try { got = PadRuntime.Parse(File.ReadAllText(SavePath)); }
+            catch (Exception) { Loader.Log("settings: " + SavePath + " cannot be read; title.cfg's levels"); }
+        }
+        if (got != null) {
+            for (int p = 0; p < Players; p++) {
+                int x;
+                string s;
+                if (got.TryGetValue("hcap" + (p + 1), out s) &&
+                    int.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x) && x >= -3 && x <= 3)
+                    Hc[p] = x;
+            }
+            string ds;
+            if (got.TryGetValue("difficulty", out ds) && Array.IndexOf(DfKeys, ds) >= 0) Df = Array.IndexOf(DfKeys, ds);
+            string cs;
+            if (CoOn && got.TryGetValue("coop", out cs) && Array.IndexOf(CoKeys, cs) >= 0) Co = Array.IndexOf(CoKeys, cs);
+            string ps;
+            CpWas = CpOn && got.TryGetValue("competition", out ps) && ps == "on";     // PAD-2131: Off again (CompBoot)
+            PadSounds.Saved(got);                                        // PAD-2134
+            PadAccess.Saved(got);                                        // PAD-2138
+            if (PrOn && got.TryGetValue("practice", out ps)) PrEn = ps.Trim() == "off" ? 0 : 1;
+            if (PrOn && got.TryGetValue("prsave", out ps)) PrSave = PrStep(ps, PrSaves, 0);
+            if (PrOn && got.TryGetValue("prquit", out ps)) PrQuit = PrStep(ps, PrQuits, 15);
+        }
+        Loader.Log("handicap " + Now() + " (title.cfg, then " + (got != null ? SavePath : "nothing saved in " + SavePath) + ")");
+    }
+
+    // "handicap +1 0 0 0, difficulty Easy" as the log says it
+    public static string Now() {
+        return (HcOn ? string.Join(" ", Hc.Select(Signed).ToArray()) : "off") + ", difficulty " + (DfOn ? DfNames[Df] : "off") +
+               (CoOn ? ", co-op play " + CoNames[Co] : "") +     // PAD-2137
+               (CpOn ? ", prolonged competition " + CpNames[Cp] : "") +   // PAD-2131
+               (PrOn ? ", practice " + (PrEn == 1 ? "On" : "Off") + " (ball save " + PrSave + " s, auto quit " + PrQuit + " s)" : "") +   // PAD-2132
+               PadSounds.Now() + PadAccess.Now();                // PAD-2134, PAD-2138
+    }
+
+    // pad_settings.cfg, written to a file beside it and renamed over it
+    public static void Save() {
+        var sb = new StringBuilder("# PAD custom mode settings, changed on the machine (PAD-2130)\n");
+        if (HcOn) for (int p = 0; p < Players; p++) sb.Append("hcap" + (p + 1) + " = " + Hc[p].ToString(CultureInfo.InvariantCulture) + "\n");
+        if (DfOn) sb.Append("difficulty = " + DfKeys[Df] + "\n");
+        if (CoOn) sb.Append("coop = " + CoKeys[Co] + "\n");            // PAD-2137
+        if (CpOn) sb.Append("competition = " + (Cp != 0 ? "on" : "off") + "\n");   // PAD-2131
+        PadSounds.SaveLines(sb);                                       // PAD-2134
+        PadAccess.SaveLines(sb);                                       // PAD-2138
+        if (SvOn) sb.Append("saved_progress = " + SvKeys[Sv] + "\n");  // PAD-2133
+        if (PrOn) sb.Append("practice = " + (PrEn == 1 ? "on" : "off") + "\nprsave = " + PrSave + "\nprquit = " + PrQuit + "\n");  // PAD-2132
+        string tmp = SavePath + ".tmp";
+        File.WriteAllText(tmp, sb.ToString());
+        bool moved = false;
+        try { moved = rename(tmp, SavePath) == 0; } catch (Exception) { }
+        if (!moved) {
+            if (File.Exists(SavePath)) File.Delete(SavePath);
+            File.Move(tmp, SavePath);
+        }
+    }
+
+    // The page's rows: label, value texts, the value now, and what picking value i does
+    public class Row { public string Label; public string[] Values; public int At; public Action<int> Put; }
+
+    public static List<Row> Rows() {
+        var rows = new List<Row>();
+        if (HcOn)
+            for (int p = 0; p < Players; p++) {
+                int q = p;
+                rows.Add(new Row { Label = "Player " + (p + 1) + " Handicap",
+                    Values = Enumerable.Range(-3, 7).Select(x => x == 0 ? "0" : Signed(x)).ToArray(),
+                    At = Hc[p] + 3, Put = i => Hc[q] = i - 3 });
+            }
+        if (DfOn) rows.Add(new Row { Label = "Custom Mode Difficulty", Values = (string[])DfNames.Clone(), At = Df, Put = i => Df = i });
+        if (CoOn) rows.Add(new Row { Label = "Co-op Play", Values = (string[])CoNames.Clone(), At = Co, Put = i => Co = i });   // PAD-2137
+        if (CpOn) rows.Add(new Row { Label = CpRow, Values = (string[])CpNames.Clone(), At = Cp, Put = i => Cp = i });   // PAD-2131
+        if (SvOn) rows.Add(new Row { Label = SvRow, Values = (string[])SvNames.Clone(), At = Sv, Put = i => Sv = i });   // PAD-2133
+        if (PrOn) {                                                    // PAD-2132
+            rows.Add(new Row { Label = "Practice Mode", Values = new[] { "Off", "On" }, At = PrEn, Put = i => PrEn = i });
+            rows.Add(new Row { Label = "Practice Ball Save", Values = PrSecs(PrSaves), At = Math.Max(0, Array.IndexOf(PrSaves, PrSave)), Put = i => PrSave = PrSaves[i] });
+            rows.Add(new Row { Label = "Practice Auto Quit", Values = PrSecs(PrQuits), At = Math.Max(0, Array.IndexOf(PrQuits, PrQuit)), Put = i => PrQuit = PrQuits[i] });
+        }
+        PadSounds.AddRows(rows);                                       // PAD-2134: Music Mode, Mode n Loudness
+        PadAccess.AddRows(rows);                                       // PAD-2138: Color Blind, Spoken Scores
+        return rows;
+    }
+
+    // PAD-2133: saved progress.  The row is on when title.cfg says saved = 1 or a mode keeps a saved variable; then
+    // the operator's choice (pad_settings.cfg saved_progress, missing = Clear), the store (pad_saved.progress beside
+    // it) and the boot's check of the row.  The game's own factory reset leaves the store alone.
+    public static void Saved(Dictionary<string, string> title, string modeDir, bool blocksSave) {
+        SvOn = PadRuntime.Get(title, "saved", "0").Trim() == "1" || blocksSave;
+        Sv = 1; Store = null;
+        if (!SvOn) return;
+        if (SavePath == null) SavePath = Path.Combine(Folder(modeDir), SettingsFile);
+        string sv;
+        try {
+            if (File.Exists(SavePath) && PadRuntime.Parse(File.ReadAllText(SavePath)).TryGetValue("saved_progress", out sv) &&
+                Array.IndexOf(SvKeys, sv) >= 0) Sv = Array.IndexOf(SvKeys, sv);
+        } catch (Exception) { }
+        Store = new SavedStore(Loader.Log, () => Time.unscaledTime);
+        Store.Load(Path.Combine(Path.GetDirectoryName(SavePath) ?? ".", SvFile));
+        SavedCheck("boot");
+    }
+
+    // PAD-2131: power on ends a competition: a saved On is written back Off (after Saved, so its row is kept)
+    public static void CompBoot() {
+        if (!CpOn) return;
+        if (!CpWas) { Loader.Log("competition: power on - the row is Off"); return; }
+        CpWas = false; Cp = 0;
+        try { Save(); Loader.Log("competition: power on - row was On, now Off"); }
+        catch (Exception e) { Loader.Log("competition: power on - row was On, FAIL - " + SavePath + " NOT saved: " + e.Message); }
+    }
+
+    // PAD-2131: Prolonged Competition as it is now, for this game (before co-op's)
+    public static void CompGameStart() {
+        CpGame = CpOn ? Cp : 0;
+        if (CpOn) Loader.Log("competition: game start - " + (CpGame != 0 ? "On: no handicap, no co-op, the draws seeded at each ball"
+                                                                          : "Off: a standard game"));
+    }
+
+    // PAD-2131: a competition game's ball: Unity's random seeded from the ball number alone
+    public static void CompBall(int ball) {
+        if (CpGame == 0) return;
+        int seed = CpSeed + Math.Max(0, ball);
+        UnityEngine.Random.InitState(seed);
+        Loader.Log("competition: ball " + ball + " - the game's random draws reseeded (seed " + seed + ")");
+    }
+
+    // The Saved Progress row read Clear: the store emptied, the row Keep again (saved in pad_settings.cfg).
+    public static void SavedCheck(string when) {
+        if (Store == null || Sv != 1) return;
+        Store.Clear("SAVED PROGRESS read Clear");
+        Sv = 0;
+        try { Save(); } catch (Exception e) { Loader.Log("settings: " + SavePath + " NOT saved: " + e.Message); }
+        Loader.Log("saved progress: cleared (SAVED PROGRESS read Clear, " + when + "); the row is Keep again");
+    }
+}
+
+// PAD-2130: our settings page.  In attract (no game on), hold both flipper buttons 5 s to open it.  Left flipper
+// (on release) = the next row, right flipper (on release) = the next value, both = save and close; 20 s with no
+// press saves and closes it too.  The buttons are read as levels once a frame (Glue.SwitchHeld), so it works on
+// every title whatever its switch messages; the titles whose glue lets a mode stop a switch (glue_pc.cs: Halloween,
+// Ultraman, Texas Chainsaw) keep the flipper buttons from the game while it is open (Owns).
+public static class PadPage {
+    public const float Hold = 5f, Idle = 20f;
+    static int left = -1, right = -1;
+    static bool ready, open, chord, opening, lDown, rDown;
+    static float heldAt = -1f, last;
+    static int row;
+    static Panel panel;
+    static CMode style;
+
+    public static bool IsOpen { get { return open; } }
+    public static bool IsReady { get { return ready; } }            // PAD-2132: the practice menu's buttons and look
+    public static int LeftSw { get { return left; } }
+    public static int RightSw { get { return right; } }
+    public static CMode Style { get { return style; } }
+    public static bool Owns(int sw) { return open && sw >= 0 && (sw == left || sw == right); }
+
+    // the left or right flipper button: the game's own names first (Scooby-Doo, Beetlejuice: left_flipper_button;
+    // pinballController, Evil Dead: leftFlipper), then any switch that says flipper and the side, not EOS or upper
+    internal static int Flipper(string side) {
+        string[] names = side == "left"
+            ? new[] { "left_flipper_button", "leftFlipper", "flipperLwL", "flipper_button_ll", "LEFT FLIPPER BUTTON", "LEFT FLIPPER" }
+            : new[] { "right_flipper_button", "rightFlipper", "flipperLwR", "flipper_button_lr", "RIGHT FLIPPER BUTTON", "RIGHT FLIPPER" };
+        foreach (var n in names) { int k = PadRuntime.FindSwitch(n); if (k >= 0) return k; }
+        foreach (var s in Glue.Switches()) {
+            string low = ((s.Sym ?? "") + " " + (s.Label ?? "")).ToLowerInvariant();
+            if (low.Contains("flipper") && low.Contains(side) && !low.Contains("eos") && !low.Contains("upper") && !low.Contains("up_"))
+                return s.Num;
+        }
+        return -1;
+    }
+
+    public static void Ready(Dictionary<string, string> title) {
+        left = Flipper("left"); right = Flipper("right");
+        if (left < 0 || right < 0) {
+            Loader.Log("settings page: no flipper buttons found (left " + (left < 0 ? "none" : Glue.SwitchName(left)) + ", right " +
+                (right < 0 ? "none" : Glue.SwitchName(right)) + "); title.cfg's levels only");
+            return;
+        }
+        style = new CMode { File = "settings", Name = "settings" };
+        foreach (var kv in title) style.K[kv.Key] = kv.Value;          // title.cfg's fonts and colours
+        style.K["panel"] = "middle";
+        style.K["panel_color"] = "000000";                             // opaque: the attract show stays under it
+        style.K["timer_color"] = "ffffff";
+        ready = true;
+        Loader.Log("settings page ready: hold " + Glue.SwitchName(left) + " and " + Glue.SwitchName(right) + " for " +
+            (int)Hold + " s in attract");
+    }
+
+    // once a frame
+    public static void Tick() {
+        if (!ready) return;
+        bool l = Glue.SwitchHeld(left), r = Glue.SwitchHeld(right);
+        if (l && !lDown) Down(true);
+        if (r && !rDown) Down(false);
+        if (!l && lDown) Up(true);
+        if (!r && rDown) Up(false);
+        float now = Time.unscaledTime;
+        if (open) {
+            if (now - last >= Idle && !(lDown || rDown)) Close((int)Idle + " s with no press");
+            return;
+        }
+        if (lDown && rDown && !Glue.HasPlayers() && !PadVideo.Any()) {
+            Coop.Hide();                         // PAD-2137: the page over co-op's result
+            if (heldAt < 0f) heldAt = now;
+            else if (now - heldAt >= Hold) Open();
+        } else heldAt = -1f;
+    }
+
+    static void Down(bool isLeft) {
+        if (isLeft) lDown = true; else rDown = true;
+        if (lDown && rDown) chord = true;
+    }
+
+    static void Up(bool isLeft) {
+        if (isLeft) lDown = false; else rDown = false;
+        if (!open) return;
+        last = Time.unscaledTime;
+        if (chord || opening) {
+            if (!(lDown || rDown)) {
+                if (opening) opening = false;
+                else Close("both flippers");
+                chord = false;
+            }
+            return;
+        }
+        var rows = PadLevels.Rows();
+        if (isLeft) row = (row + 1) % rows.Count;
+        else {
+            var x = rows[row];
+            x.Put((x.At + 1) % x.Values.Length);
+            var now = PadLevels.Rows()[row];
+            Loader.Log("settings page: " + now.Label + " = " + now.Values[now.At]);
+        }
+        Draw();
+    }
+
+    static void Open() {
+        open = true; opening = true; row = 0; last = Time.unscaledTime; heldAt = -1f;
+        Loader.Log("settings page: OPEN");
+        Draw();
+    }
+
+    static void Close(string why) {
+        open = chord = opening = false;
+        string saved;
+        try { PadLevels.Save(); saved = "saved to " + PadLevels.SavePath; }
+        catch (Exception e) { saved = "NOT saved (" + e.Message + ")"; }
+        Loader.Log("settings page: CLOSED (" + why + "), " + saved + ": handicap " + PadLevels.Now());
+        try { if (panel != null) panel.Show(false); } catch (Exception) { }
+    }
+
+    static void Draw() {
+        try {
+            var rows = PadLevels.Rows();
+            var x = rows[row];
+            if (panel == null) panel = new Panel();
+            style.Title = x.Label.ToUpperInvariant() + "  (" + (row + 1) + " of " + rows.Count + ")";
+            panel.Page(style, x.Values[x.At], "LEFT FLIPPER: NEXT  RIGHT FLIPPER: CHANGE\nBOTH FLIPPERS: SAVE AND CLOSE");
+        } catch (Exception e) { Loader.Log("settings page: drawing failed: " + e); }
+    }
+}
+
+// PAD-2132: practice mode (title.cfg practice = on; tools/jjp_emu/jjpmodes.c is the reference).  In attract, hold both
+// flipper buttons 1.5 s: a menu of our modes, NORMAL GAME first.  The flippers pick, Start plays the pick: a game whose
+// every ball starts it at once and is the player's last (Glue.LastBall), with the Practice Ball Save on it.  1.5 s after
+// the mode ends, or when no flipper is pressed for Practice Auto Quit seconds, the flippers go off and the ball drains,
+// which ends the game.  The score feed posts nothing of it, and 4 s after it the menu is back on the same pick, so Start
+// plays it again.  Holding on to 5 s opens the settings page instead.
+public static class Practice {
+    public const float MenuHold = 1.5f, Idle = 30f, EndQuiet = 1.5f, StartWait = 5f, AgainAfter = 4f;
+    public static CMode Game;                         // the practice game's pick, kept until the menu is back
+    static bool open, opening, chord, lWas, rWas, flipOff, started;
+    static float heldAt = -1f, last, againAt = -1f, ballAt = -1f, endAt = -1f, flipAt;
+    static int sel, armed;
+    static CMode again;
+    static Panel panel;
+
+    public static bool IsOpen { get { return open; } }
+    static bool On { get { return PadLevels.PrOn && PadLevels.PrEn == 1 && PadPage.IsReady; } }
+    static List<CMode> Picks(PadRuntime r) { return r.All.Where(m => !m.Challenge).ToList(); }
+    static string Label(CMode m) { return (m.Get("title", m.Name) ?? m.Name).ToUpperInvariant(); }
+    static string Name(PadRuntime r) { var p = Picks(r); return sel > 0 && sel <= p.Count ? Label(p[sel - 1]) : "NORMAL GAME"; }
+
+    // once a frame, after the settings page
+    public static void Tick(PadRuntime r) {
+        float now = Time.unscaledTime;
+        bool l = PadPage.IsReady && Glue.SwitchHeld(PadPage.LeftSw), rt = PadPage.IsReady && Glue.SwitchHeld(PadPage.RightSw);
+        bool lEdge = l != lWas, rEdge = rt != rWas;
+        lWas = l; rWas = rt;
+        if (Game != null && Glue.HasPlayers()) { Play(now, lEdge || rEdge); return; }
+        if (!On) { if (open) Close("Practice Mode is Off"); return; }
+        if (PadPage.IsOpen || Glue.HasPlayers() || PadVideo.Any()) {
+            if (open) {
+                if (Glue.HasPlayers()) armed = sel;          // the game's start may come before its message
+                Close(PadPage.IsOpen ? "the settings page opened" : Glue.HasPlayers() ? "a game started" : "a video");
+            }
+            heldAt = -1f;
+            return;
+        }
+        if (againAt > 0f && now >= againAt) {
+            againAt = -1f; Game = null;
+            int i = Picks(r).IndexOf(again);
+            Open(r, i < 0 ? 0 : i + 1, "the practice game is over - Start plays it again");
+            return;
+        }
+        if (!open) {
+            if (l && rt) {
+                if (heldAt < 0f) heldAt = now;
+                else if (now - heldAt >= MenuHold) { heldAt = -1f; opening = true; Open(r, 0, "both flippers held"); }
+            } else heldAt = -1f;
+            return;
+        }
+        if (l && rt) chord = true;
+        if (lEdge || rEdge) last = now;
+        if ((lEdge && !l) || (rEdge && !rt)) {             // a release
+            if (chord || opening) { if (!l && !rt) opening = chord = false; }
+            else {
+                int n = Picks(r).Count + 1;
+                sel = rEdge && !rt ? (sel + 1) % n : (sel + n - 1) % n;
+                Loader.Log("practice: " + Name(r));
+                Draw(r);
+            }
+        }
+        if (now - last >= Idle && !l && !rt) { sel = 0; Close((int)Idle + " s with no press"); }
+    }
+
+    static void Open(PadRuntime r, int s, string why) {
+        open = true; sel = s; last = Time.unscaledTime; armed = 0;
+        Loader.Log("practice: menu OPEN (" + why + "), " + Picks(r).Count + " of ours: " + Name(r));
+        Draw(r);
+    }
+
+    static void Close(string why) {
+        open = chord = opening = false;
+        try { if (panel != null) panel.Show(false); } catch (Exception) { }
+        Loader.Log("practice: menu closed (" + why + ")");
+    }
+
+    static void Draw(PadRuntime r) {
+        try {
+            if (panel == null) panel = new Panel();
+            var st = PadPage.Style;
+            st.Title = "PRACTICE  (" + (sel + 1) + " of " + (Picks(r).Count + 1) + ")";
+            panel.Page(st, Name(r), "FLIPPERS: CHOOSE   START: PLAY");
+        } catch (Exception e) { Loader.Log("practice: drawing failed: " + e); }
+    }
+
+    // the game's start: a practice game when the menu was on a mode
+    public static void GameStart(PadRuntime r) {
+        int s = open ? sel : armed;
+        armed = 0; againAt = -1f; Game = null;
+        flipOff = started = false; ballAt = endAt = -1f;
+        if (On && s > 0) { var p = Picks(r); if (s <= p.Count) Game = p[s - 1]; }
+        if (open) Close(Game != null ? "a practice game" : "a normal game");
+        if (Game != null) Loader.Log("practice: \"" + Label(Game) + "\" picked - each ball plays it and is the player's last");
+    }
+
+    public static void BallStart(PadRuntime r) {
+        if (Game == null) return;
+        ballAt = flipAt = Time.unscaledTime; endAt = -1f; started = false;
+        string lb;
+        try { lb = Glue.LastBall() ?? "no player"; } catch (Exception e) { lb = "FAILED: " + e.Message; }
+        Loader.Log("practice: the player's last ball (" + lb + ")");
+        if (!Game.Running) r.StartMode(Game);
+        if (PadLevels.PrSave > 0) Loader.Log("practice: ball save " + PadLevels.PrSave + " s: " + Glue.BallSave(PadLevels.PrSave, 1));
+    }
+
+    static void Play(float now, bool edge) {
+        if (edge) flipAt = now;
+        if (ballAt < 0f || flipOff) return;
+        if (Game.Running) started = true;
+        if (endAt < 0f && ((started && !Game.Running) || (!started && now - ballAt >= StartWait))) {
+            endAt = now;
+            Loader.Log("practice: " + Label(Game) + (started ? " is over" : " did not start") + " - flippers off in " + EndQuiet + " s");
+        }
+        string why = null;
+        if (endAt > 0f && now - endAt >= EndQuiet) why = "the mode is over";
+        else if (PadLevels.PrQuit > 0 && now - flipAt >= PadLevels.PrQuit) why = "no flipper for " + PadLevels.PrQuit + " s";
+        if (why == null) return;
+        flipOff = true;
+        try { Glue.FlippersOff(); } catch (Exception e) { Loader.Log("practice: flippers off FAILED: " + e.Message); }
+        Loader.Log("practice: " + why + " - flippers off, the ball drains and the game ends");
+    }
+
+    public static void BallEnd() {
+        ballAt = -1f;
+        if (!flipOff) return;
+        flipOff = false;
+        try { Glue.FlippersOn(); } catch (Exception) { }
+    }
+
+    // after the feed's game end (it posts nothing while Game is set)
+    public static void GameEnd() {
+        if (Game == null) return;
+        BallEnd();
+        try { Glue.LastBallUndo(); } catch (Exception) { }
+        Loader.Log("practice: the practice game is over (not posted)");
+        again = Game;
+        againAt = Time.unscaledTime + AgainAfter;
+    }
+}
+
+// PAD-2136: the owner's pictures, clips and text cards, a round of them in the game's attract.
+// tools/jjp_emu/jjp_attract.c is the reference; every runtime plays them the same way.  title.cfg:
+//   attract_item = <picture or clip of the mode folder> [seconds]   (a picture 6 s, a clip to its end)
+//   attract_item = text [seconds] <line>|<line>                      (up to 6 lines, 6 s)
+//   attract_every = <seconds>                                        (the game's own attract between rounds, 60)
+// Up to 16 items, in order, full screen on black over the game's attract.  A flipper button, a game, a video mode
+// or the settings page takes the one up down.  The titles tell the runtime nothing of their service menu, so a
+// press of a coin-door button takes it down too and the round waits 5 minutes after the last one.
+public static class PadAttract {
+    const int Max = 16, Lines = 6, LineChars = 63;
+    const float DoorWait = 300f;
+    class Item { public int Kind; public string File = ""; public string[] Text = new string[0]; public float Secs; public bool Bad; public Texture2D Tex; }
+    static readonly List<Item> items = new List<Item>();
+    static readonly List<int> door = new List<int>();
+    static readonly HashSet<int> doorDown = new HashSet<int>();
+    static float every = 60f, nextAt, until, doorAt = -1e9f;
+    // the wall clock: Time.unscaledTime ran seconds ahead in a few frames while Halloween's attract loaded (PAD-2136 rig)
+    static readonly long born = DateTime.UtcNow.Ticks;
+    static float Wall() { return (float)((DateTime.UtcNow.Ticks - born) / 1e7); }
+    static bool inside, ended, lWas, rWas;
+    static int cur = -1, left = -1, right = -1;
+    static string font = "", colour = "ffffff", dir = "";
+    static GameObject root;
+
+    public static bool Up { get { return cur >= 0; } }
+
+    static string Get(Dictionary<string, string> d, string k, string def) { string v; return d.TryGetValue(k, out v) && v.Length > 0 ? v : def; }
+
+    public static void Ready(Dictionary<string, string> title, string d) {
+        dir = d;
+        string ev = Get(title, "attract_every", "").Trim();
+        int e;
+        every = ev.Length == 0 ? 60f : Mathf.Clamp(int.TryParse(ev, out e) ? e : 5, 5, 3600);
+        font = Get(title, "font_title", "");
+        colour = Get(title, "title_color", "ffffff");
+        foreach (var raw in Get(title, "attract_item", "").Split('\n')) {
+            string v = raw.Trim();
+            if (v.Length == 0) continue;
+            if (items.Count >= Max) { Loader.Log("title.cfg: more than " + Max + " attract_item lines; " + v + " left out"); continue; }
+            int sp = v.IndexOf(' ');
+            string w = sp < 0 ? v : v.Substring(0, sp), rest = sp < 0 ? "" : v.Substring(sp + 1).Trim();
+            var it = new Item();
+            if (w == "text") {
+                int sp2 = rest.IndexOf(' '), secs = 0;
+                string first = sp2 < 0 ? rest : rest.Substring(0, sp2);
+                if (first.Length > 0 && first.All(char.IsDigit) && int.TryParse(first, out secs))
+                    rest = sp2 < 0 ? "" : rest.Substring(sp2 + 1).Trim();
+                else secs = 0;
+                if (rest.Length == 0) { Loader.Log("title.cfg: attract_item text with no words: left out"); continue; }
+                it.Kind = 2;
+                it.Secs = secs > 0 ? secs : 6f;
+                it.Text = rest.Split('|').Take(Lines).Select(x => { x = x.Trim(); return x.Length > LineChars ? x.Substring(0, LineChars) : x; }).ToArray();
+            } else {
+                it.File = w;
+                it.Kind = Path.GetExtension(w).ToLowerInvariant() == ".webm" ? 1 : 0;
+                float s = 0f;
+                if (rest.Length > 0) float.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out s);
+                it.Secs = Math.Max(0f, s);
+                if (it.Kind == 0 && it.Secs <= 0f) it.Secs = 6f;
+                string p = Path.Combine(dir, w);
+                if (!System.IO.File.Exists(p)) { it.Bad = true; Loader.Log("attract item " + (items.Count + 1) + ": no " + w + " in the mode folder; left out"); }
+                else if (it.Kind == 0) {
+                    var tex = new Texture2D(2, 2);
+                    if (ImageConversion.LoadImage(tex, System.IO.File.ReadAllBytes(p))) {
+                        it.Tex = tex;
+                        Loader.Log("attract item " + (items.Count + 1) + ": picture " + w + " " + tex.width + "x" + tex.height);
+                    } else { it.Bad = true; Loader.Log("attract item " + (items.Count + 1) + ": picture " + w + " could not be read (png or jpg); left out"); }
+                }
+            }
+            items.Add(it);
+        }
+        if (items.Count == 0) return;
+        left = PadPage.Flipper("left"); right = PadPage.Flipper("right");
+        foreach (var sw in Glue.Switches()) {
+            string low = ((sw.Sym ?? "") + " " + (sw.Label ?? "")).ToLowerInvariant();
+            if (sw.Num == left || sw.Num == right || low.Contains("flipper")) continue;
+            if (new[] { "service", "menu", "enter", "select", "volume", "door", "exit" }.Any(x => low.Contains(x))) door.Add(sw.Num);
+        }
+        Loader.Log("attract items: " + items.Count + ", a round every " + (int)every + " s of the game's attract" +
+            (left >= 0 || right >= 0 ? "; a flipper button takes one down" : "") + "; " + door.Count + " coin-door button(s) hold it off " + (int)DoorWait + " s");
+    }
+
+    static void Stop(string why) {
+        if (cur < 0) return;
+        Loader.Log("attract item " + (cur + 1) + " down: " + why);
+        if (root != null) UnityEngine.Object.Destroy(root);
+        root = null;
+        cur = -1;
+    }
+
+    static RectTransform Child(string n, Vector2 lo, Vector2 hi) {
+        var g = new GameObject(n);
+        g.transform.SetParent(root.transform, false);
+        var rt = g.AddComponent<RectTransform>();
+        rt.anchorMin = lo; rt.anchorMax = hi;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+        return rt;
+    }
+
+    static bool Begin(int i, float t) {
+        var it = items[i];
+        if (it.Bad) return false;
+        root = new GameObject("PadAttractItem");
+        UnityEngine.Object.DontDestroyOnLoad(root);
+        var c = root.AddComponent<Canvas>();
+        c.renderMode = RenderMode.ScreenSpaceOverlay;
+        c.sortingOrder = 29998;                      // over the game's attract, under a mode's picture and the panel
+        var sc = root.AddComponent<CanvasScaler>();
+        sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        sc.referenceResolution = new Vector2(1920, 1080);
+        Child("black", Vector2.zero, Vector2.one).gameObject.AddComponent<Image>().color = Color.black;   // the game's attract never shows through
+        var full = new[] { 0, 0, 100, 100 };
+        ended = false;
+        if (it.Kind == 0) {
+            var img = Child("picture", Vector2.zero, Vector2.one).gameObject.AddComponent<RawImage>();
+            img.texture = it.Tex;
+            Files.Place(img.rectTransform, full, it.Tex.width, it.Tex.height);
+        } else if (it.Kind == 1) {
+            var g = Child("clip", Vector2.zero, Vector2.one).gameObject;
+            var img = g.AddComponent<RawImage>();
+            var vp = g.AddComponent<VideoPlayer>();
+            vp.playOnAwake = false;
+            vp.source = VideoSource.Url;
+            vp.url = "file://" + Path.Combine(dir, it.File);
+            vp.isLooping = false;
+            vp.audioOutputMode = VideoAudioOutputMode.None;      // silent
+            vp.renderMode = VideoRenderMode.RenderTexture;
+            img.color = new Color(0, 0, 0, 0);
+            Files.Place(img.rectTransform, full, 16, 9);
+            vp.prepareCompleted += p => {
+                var rt = new RenderTexture((int)Math.Max(16, p.width), (int)Math.Max(16, p.height), 0);
+                p.targetTexture = rt;
+                img.texture = rt;
+                img.color = Color.white;
+                Files.Place(img.rectTransform, full, p.width, p.height);
+                p.Play();
+            };
+            vp.loopPointReached += p => ended = true;
+            int n = i;
+            vp.errorReceived += (p, e) => { Loader.Log("attract item " + (n + 1) + ": clip " + items[n].File + ": " + e + "; left out"); items[n].Bad = true; ended = true; };
+            vp.Prepare();
+        } else {
+            int n = it.Text.Length;
+            float lh = 0.8f / Math.Max(3, n), y0 = (1f - lh * n) / 2f;
+            var f = Port.Font(font);
+            for (int k = 0; k < n; k++) {
+                float top = y0 + k * lh + lh * 0.12f, bottom = top + lh * 0.76f;
+                var tm = Child("line" + k, new Vector2(0.06f, 1f - bottom), new Vector2(0.94f, 1f - top)).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+                if (f != null) tm.font = f;
+                tm.color = Panel.Colour(colour);
+                tm.alignment = TMPro.TextAlignmentOptions.Center;
+                tm.enableAutoSizing = true;
+                tm.fontSizeMin = 10;
+                tm.fontSizeMax = 300;
+                tm.enableWordWrapping = false;
+                tm.text = "<noparse>" + it.Text[k] + "</noparse>";
+            }
+        }
+        cur = i;
+        until = t + (it.Secs > 0f ? it.Secs : 600f);      // a clip with no seconds: its end, at most 10 min
+        Loader.Log("attract item " + (i + 1) + " up: " + (it.Kind == 2 ? "text card " + it.Text[0] : it.File) + " for " +
+            (it.Secs > 0f ? "its seconds" : "its length"));
+        return true;
+    }
+
+    // once a frame
+    public static void Tick() {
+        if (items.Count == 0) return;
+        float t = Wall();
+        bool l = left >= 0 && Glue.SwitchHeld(left), r = right >= 0 && Glue.SwitchHeld(right);
+        bool press = (l && !lWas) || (r && !rWas);
+        lWas = l; rWas = r;
+        foreach (int d in door) {
+            bool h = Glue.SwitchHeld(d);
+            if (h && doorDown.Add(d)) {
+                if (t - doorAt >= DoorWait) Loader.Log("attract items: " + Glue.SwitchName(d) + " pressed; they wait " + (int)DoorWait + " s");
+                doorAt = t;
+            } else if (!h) doorDown.Remove(d);
+        }
+        bool doorNow = t - doorAt < DoorWait;
+        if (Glue.HasPlayers() || PadVideo.Any() || PadPage.IsOpen || doorNow) {
+            if (cur >= 0) Stop(PadPage.IsOpen ? "the settings page opened" : doorNow ? "a coin-door button" :
+                PadVideo.Any() ? "a video mode started" : "the game left attract");
+            inside = false;
+            return;
+        }
+        if (!inside) { inside = true; nextAt = t + every; }
+        if (cur >= 0 && press) { Stop("a flipper button"); nextAt = t + every; return; }
+        if (cur >= 0) {
+            if (t < until && !(items[cur].Kind == 1 && ended)) return;
+            int next = cur + 1;
+            Stop(items[cur].Kind == 1 && ended ? "the clip ended" : "its time");
+            for (; next < items.Count; next++) if (Begin(next, t)) return;
+            nextAt = t + every;
+            return;
+        }
+        if (t < nextAt || Coop.Up) return;          // PAD-2137: co-op's result and records first
+        for (int i = 0; i < items.Count; i++) if (Begin(i, t)) return;
+        nextAt = t + every;
+    }
+}
+
 // A mode's own files (PAD-1424): sounds and music through Unity's own audio loader on sources of
 // ours (the game's voice mixer group; its music sources muted while the mode's music plays), the
 // picture and the video (VideoPlayer from the file: VP8 webm on Linux) on a canvas just under the
@@ -1128,7 +2001,8 @@ public static class Files {
         if (waiting.TryGetValue(name, out w)) { w.Add(then); return; }
         waiting[name] = new List<Action<AudioClip>> { then };
         string path = PathOf(r, name);
-        var type = Path.GetExtension(name).ToLowerInvariant() == ".wav" ? AudioType.WAV : AudioType.OGGVORBIS;
+        string ext = Path.GetExtension(name).ToLowerInvariant();
+        var type = ext == ".wav" ? AudioType.WAV : ext == ".mp3" ? AudioType.MPEG : AudioType.OGGVORBIS;   // mp3: PAD-2134
         var req = UnityWebRequestMultimedia.GetAudioClip("file://" + path, type);
         req.SendWebRequest();
         loading.Add(new KeyValuePair<UnityWebRequest, Action<AudioClip>>(req, got => {
@@ -1260,7 +2134,7 @@ public static class Files {
     }
 
     // fitted in the box (x y w h, percent of the screen), its shape kept, centred
-    static void Place(RectTransform rt, int[] b, double w, double h) {
+    internal static void Place(RectTransform rt, int[] b, double w, double h) {
         float sw = 1920f, sh = 1080f;
         float bw = sw * b[2] / 100f, bh = sh * b[3] / 100f;
         float k = Math.Min(bw / (float)Math.Max(w, 1), bh / (float)Math.Max(h, 1));
@@ -1351,6 +2225,14 @@ public class Panel {
             "<color=#" + (kv.Value & 0xffffff).ToString("x6") + "><noparse>" + kv.Key + "</noparse></color>").ToArray());
         lastSecs = -1;
         Timer(m);
+    }
+
+    // PAD-2130: the settings page: the title and fonts as m has them, our value and the two lines of help
+    public void Page(CMode m, string val, string help) {
+        Set(m);
+        value.text = "<noparse>" + val + "</noparse>";
+        timer.text = "<noparse>" + help + "</noparse>";
+        lines.text = "";
     }
 
     public void Timer(CMode m) {
@@ -1666,6 +2548,477 @@ public class Trace {
                 Loader.Log("input trace: on the USB stick (" + d + ")");
             } catch (Exception e) { Loader.Log("input trace: the USB stick copy failed: " + e.Message); }
         });
+    }
+}
+
+// PAD-2137: co-op play and teams (title.cfg coop = on | coop | teams; the Co-op Play row on the settings page), as
+// tools/jjp_emu/jjpmodes.c does it.  Co-op: every player is one team, the modes' progress is the team's.  Teams:
+// players 1 and 3 against 2 and 4, each team with its own progress.  A banner of the team scores at each ball start,
+// the result at the game's end, and co-op's best team score for 2, 3 and 4 players in pad_coop.scores.  Also a
+// mode's online lines: counts added to the score feed's report for online co-op.
+public static class Coop {
+    public static int Game;                      // this game's Co-op Play: 0 off, 1 co-op, 2 teams
+    static readonly long[] sc = new long[4];     // each player's score as last seen
+    static int players, lastSide = -1;
+    static bool inGame;
+    static readonly long[] best = new long[5];   // co-op's records, by players
+    static string recPath;
+    static Panel panel;
+    static CMode style;
+    static float hideAt = -1f;
+    static readonly System.Text.RegularExpressions.Regex CountName =
+        new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_.-]{1,23}$");
+    static readonly string[] Whens = { "start", "shot", "won", "end" };
+    [DllImport("libc.so.6")] static extern int rename(string from, string to);
+
+    public static bool CountNameOk(string n) { return n != null && CountName.IsMatch(n); }
+
+    // 0-based player -> side: co-op 1; teams 1 (players 1, 3) or 2 (players 2, 4); off: the player's own
+    public static int Side(int p) { return Game == 1 ? 1 : Game == 2 ? (p & 1) + 1 : p + 1; }
+
+    // the side's total, the player up's score as it is now
+    public static long SideScore(int p, long now) {
+        See(p, now);
+        long t = 0;
+        for (int i = 0; i < 4; i++) if (Side(i) == Side(p)) t += sc[i];
+        return t;
+    }
+
+    static void See(int p, long s) { if (p >= 0 && p < 4) { if (s > sc[p]) sc[p] = s; if (p + 1 > players) players = p + 1; } }
+
+    public static string Who() {
+        if (Game == 0) return "";
+        int p = Glue.Player();
+        return " - player " + (p + 1) + (Game == 1 ? ", for the team" : ", for team " + Side(p));
+    }
+
+    public static void Ready() {
+        // no levels row: no SavePath, and Mono's GetDirectoryName("") throws, which stopped PadRuntime.Load here
+        string sp = PadLevels.SavePath;
+        recPath = Path.Combine(string.IsNullOrEmpty(sp) ? "." : (Path.GetDirectoryName(sp) ?? "."), "pad_coop.scores");
+        if (!PadLevels.CoOn) return;
+        try {
+            if (System.IO.File.Exists(recPath))
+                foreach (var raw in System.IO.File.ReadAllLines(recPath)) {
+                    var w = raw.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    int n; long v;
+                    if (w.Length == 2 && int.TryParse(w[0], out n) && long.TryParse(w[1], out v) && n >= 2 && n <= 4 && v > 0) best[n] = v;
+                }
+        } catch (Exception e) { Loader.Log("co-op: records not read (" + e.Message + ")"); }
+        Loader.Log("co-op: Co-op Play " + PadLevels.CoNames[PadLevels.Co] + " (title.cfg default " + PadLevels.CoNames[PadLevels.CoDef] +
+                   "); records " + recPath + ": 2 players " + best[2] + ", 3 players " + best[3] + ", 4 players " + best[4]);
+    }
+
+    static void SaveRecords() {
+        var b = new StringBuilder("# PAD co-op records: players, best team score\n");
+        for (int n = 2; n <= 4; n++) if (best[n] > 0) b.Append(n + " " + best[n] + "\n");
+        string tmp = recPath + ".new";
+        System.IO.File.WriteAllText(tmp, b.ToString());
+        if (rename(tmp, recPath) != 0) { System.IO.File.Copy(tmp, recPath, true); System.IO.File.Delete(tmp); }
+    }
+
+    public static void GameStart() {
+        Game = PadLevels.CoOn && PadLevels.CpGame == 0 ? PadLevels.Co : 0;   // PAD-2131: none in a competition game
+        Array.Clear(sc, 0, 4);
+        players = 0; lastSide = -1; inGame = true;
+        Hide();
+        if (!PadLevels.CoOn) return;
+        Loader.Log(Game == 1 ? "co-op: game start - Co-op: the players are one team" :
+                   Game == 2 ? "co-op: game start - Teams: players 1 and 3 against 2 and 4" :
+                   "co-op: game start - Off: each player for themselves");
+    }
+
+    static int Players() { int n = 0; try { n = Glue.NumPlayers(); } catch (Exception) { } return Math.Max(players, Math.Min(4, n)); }
+
+    static long Team(int side) { long t = 0; for (int i = 0; i < 4; i++) if (Side(i) == side) t += sc[i]; return t; }
+
+    // a ball starts: in a teams game the side up's progress comes back (the other side's put by), then the banner
+    public static void BallStart(List<CMode> all) {
+        if (Game == 0) return;
+        int p = Glue.Player();
+        See(p, Glue.PlayerScore());
+        int side = Side(p);
+        if (Game == 2 && lastSide >= 0 && side != lastSide) {
+            foreach (var m in all) {
+                m.Sides[lastSide] = new SideState {
+                    Hits = m.Hits, RunsGame = m.RunsGame, RanThisGame = m.RanThisGame, EndedAt = m.EndedAt,
+                    Also = m.StartAlso.Select(a => a.Got).ToArray() };
+                SideState st;
+                if (m.Sides.TryGetValue(side, out st)) {
+                    m.Hits = st.Hits; m.RunsGame = st.RunsGame; m.RanThisGame = st.RanThisGame; m.EndedAt = st.EndedAt;
+                    for (int i = 0; i < m.StartAlso.Count && i < st.Also.Length; i++) m.StartAlso[i].Got = st.Also[i];
+                } else {
+                    m.Hits = 0; m.RunsGame = 0; m.RanThisGame = false; m.EndedAt = 0f;
+                    foreach (var a in m.StartAlso) a.Got = 0;
+                }
+            }
+            Loader.Log("teams: team " + side + " up (player " + (p + 1) + "): its own progress toward the modes " +
+                       string.Join(", ", all.Select(m => m.Name + " " + m.Hits).ToArray()));
+        }
+        lastSide = side;
+        int n = Players();
+        if (n < 2) return;
+        string val = Game == 1 ? "TEAM SCORE " + Team(1).ToString("N0", CultureInfo.InvariantCulture)
+                               : "TEAM 1 " + Team(1).ToString("N0", CultureInfo.InvariantCulture) + "  TEAM 2 " +
+                                 Team(2).ToString("N0", CultureInfo.InvariantCulture);
+        Loader.Log("co-op banner: " + val + " (" + n + " players, player " + (p + 1) + " up)");
+        Show(Game == 1 ? "CO-OP PLAY" : "TEAM PLAY", val, "", 4f);
+    }
+
+    // the game is over: the result, and co-op's record
+    public static void GameEnd() {
+        if (!inGame) return;
+        inGame = false;
+        if (Game == 0) return;
+        try { See(Glue.Player(), Glue.PlayerScore()); } catch (Exception) { }
+        int n = Players();
+        if (Game == 1) {
+            long t = Team(1);
+            bool rec = n >= 2 && n <= 4 && t > best[n];
+            if (rec) { best[n] = t; try { SaveRecords(); } catch (Exception e) { Loader.Log("co-op: record NOT saved (" + e.Message + ")"); } }
+            Loader.Log("co-op: game over - " + n + " players, team score " + t + (rec ? ", a new record" : "") +
+                       " (record " + (n >= 2 && n <= 4 ? best[n] : 0) + ")");
+            if (n >= 2) Show("CO-OP " + n + " PLAYERS", t.ToString("N0", CultureInfo.InvariantCulture), rec ? "NEW CO-OP RECORD" : "", 10f);
+        } else {
+            long a = Team(1), b = Team(2);
+            string res = a == b ? "A TIE" : a > b ? "TEAM 1 WINS" : "TEAM 2 WINS";
+            Loader.Log("teams: game over - team 1 (players 1" + (n >= 3 ? ", 3" : "") + ") " + a + ", team 2 (players 2" +
+                       (n >= 4 ? ", 4" : "") + ") " + b + ": " + (a == b ? "a tie" : a > b ? "team 1 wins" : "team 2 wins"));
+            if (n >= 2) Show(res, "TEAM 1 " + a.ToString("N0", CultureInfo.InvariantCulture) + "  TEAM 2 " +
+                             b.ToString("N0", CultureInfo.InvariantCulture), "", 10f);
+        }
+    }
+
+    static void Show(string title, string val, string foot, float secs) {
+        try {
+            if (style == null) {
+                style = new CMode { File = "coop", Name = "coop" };
+                foreach (var kv in PadRuntime.TitleKeys) style.K[kv.Key] = kv.Value;   // title.cfg's fonts and colours
+                style.K["panel"] = "top";
+            }
+            if (panel == null) panel = new Panel();
+            style.Title = title;
+            panel.Page(style, val, foot);
+            hideAt = Time.unscaledTime + secs;
+        } catch (Exception e) { Loader.Log("co-op: drawing failed: " + e.Message); }
+    }
+
+    public static bool Up { get { return hideAt > 0f; } }   // its result or records on the screen
+    public static void Hide() { hideAt = -1f; try { if (panel != null) panel.Show(false); } catch (Exception) { } }
+
+    // once a frame: the player up's score, and the banner's time
+    public static void Tick() {
+        if (inGame && Game != 0 && Glue.HasPlayers()) See(Glue.Player(), Glue.PlayerScore());
+        if (hideAt > 0f && Time.unscaledTime >= hideAt) Hide();
+    }
+
+    // ---- online lines: online = <start|shot|won|end> <count> <n> [switch]
+    public static void ReadOnline(CMode m) {
+        foreach (var line in m.Get("online", "").Split('\n')) {
+            var w = line.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (w.Length == 0) continue;
+            int when = Array.IndexOf(Whens, w[0].ToLowerInvariant());
+            long n;
+            string bad = null;
+            if (w.Length < 3 || w.Length > 4) bad = "want online = <start|shot|won|end> <count> <n> [switch]";
+            else if (when < 0) bad = "when is start, shot, won or end";
+            else if (!CountNameOk(w[1])) bad = "a count's name is letters, digits, _ - .";
+            else if (!long.TryParse(w[2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) || n == 0) bad = "n is a whole number, not 0";
+            else if (w.Length == 4 && when != 1) bad = "only a shot line names a switch";
+            else if (m.Online.Count >= 8) bad = "8 online lines a mode at most";
+            else {
+                var o = new Onl { When = when, Count = w[1], N = n };
+                if (w.Length == 4) {
+                    o.Sw = PadRuntime.FindSwitch(w[3]);
+                    if (o.Sw < 0) { Loader.Log(m.File + ": online = " + line.Trim() + ": no switch " + w[3] + "; line ignored"); continue; }
+                }
+                m.Online.Add(o);
+                continue;
+            }
+            Loader.Log(m.File + ": online = " + line.Trim() + ": " + bad + "; line ignored");
+        }
+        if (m.Online.Count > 0) Loader.Log(m.File + ": " + m.Online.Count + " online line(s)");
+    }
+
+    // a mode starts (0), scores a shot on sw (1), is won (2) or ends (3): its online lines for that add to the counts
+    public static void Online(CMode m, int when, int sw) {
+        if (m.Online.Count == 0 || Feed.On == null) return;
+        foreach (var o in m.Online) {
+            if (o.When != when || (when == 1 && o.Sw >= 0 && o.Sw != sw)) continue;
+            long now;
+            if (Feed.On.Count(o.Count, o.N, out now))
+                Loader.Log("\"" + m.Name + "\": online " + Whens[when] + ": " + o.Count + " " + (o.N > 0 ? "+" : "") + o.N + " (now " + now + ")");
+        }
+    }
+}
+
+// The Network tab's Score feed (PAD-2101): modes/scorefeed.cfg (pinball_decryptor/plugins/mode_feed.py) names the
+// owner's server; each game's final scores are posted there as Stern's are (PAD-1204), and with "live" each thing
+// that happens while it is played (PAD-1575).  A thread of its own posts, one at a time (HTTP/1.0): a report gets up
+// to 3 tries 10 s apart, 5 s each; a live event one try of 1.5 s, and one not taken holds the next ones back 5 s.
+// The game never waits.  The game shows only the player up's score: each player's highest seen is kept.
+public class Feed {
+    const int Tries = 3, GapMs = 10000, WaitMs = 5000, LiveWaitMs = 1500, LiveHoldMs = 5000, ScoreGapMs = 1000;
+    public static Feed On;
+    static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    readonly string url, host, path, title, port;
+    readonly int tcpPort;
+    readonly bool live;
+    readonly object gate = new object();
+    readonly List<string[]> queue = new List<string[]>();    // {kind, game number or event, body}
+    readonly long[] scores = new long[4];
+    int games, seq, players, player, ball;
+    bool inGame;
+    string challenge;
+    long scoreAt = -ScoreGapMs, holdUntil;
+    // PAD-2137: online co-op (scorefeed.cfg's online / team / machine / key lines) and this game's online counts
+    public const int CountsMax = 8;
+    string campaign = "", team = "", machine = "", key = "";
+    readonly List<KeyValuePair<string, long>> counts = new List<KeyValuePair<string, long>>();
+    bool countsFullSaid;
+
+    Feed(string url, string host, int tcpPort, string path, string title, string port, bool live) {
+        this.url = url; this.host = host; this.tcpPort = tcpPort; this.path = path;
+        this.title = title; this.port = port; this.live = live;
+        var th = new System.Threading.Thread(Run) { IsBackground = true, Name = "pad-score-feed" };
+        th.Start();
+    }
+
+    public static void Make(string dir) {
+        try {
+            string p = Path.Combine(dir, "scorefeed.cfg");
+            if (!System.IO.File.Exists(p)) return;
+            string u = "", t = "", pt = "", oc = "", ot = "", om = "", ok = "";
+            bool lv = false, off = false;
+            foreach (var raw in System.IO.File.ReadAllLines(p)) {
+                string ln = raw.Trim();
+                if (ln.StartsWith("feed ", StringComparison.Ordinal)) u = ln.Substring(5).Trim();
+                else if (ln.StartsWith("title ", StringComparison.Ordinal)) t = ln.Substring(6).Trim();
+                else if (ln.StartsWith("port ", StringComparison.Ordinal)) pt = ln.Substring(5).Trim();
+                else if (ln == "live") lv = true;
+                else if (ln == "off") off = true;
+                else if (ln.StartsWith("online ", StringComparison.Ordinal)) oc = ln.Substring(7).Trim();   // PAD-2137
+                else if (ln.StartsWith("team ", StringComparison.Ordinal)) ot = ln.Substring(5).Trim();
+                else if (ln.StartsWith("machine ", StringComparison.Ordinal)) om = ln.Substring(8).Trim();
+                else if (ln.StartsWith("key ", StringComparison.Ordinal)) ok = ln.Substring(4).Trim();
+            }
+            if (off) { Loader.Log("score feed: off (scorefeed.cfg says so)"); return; }
+            if (u.Length == 0) { Loader.Log("score feed: scorefeed.cfg names no address - nothing is sent"); return; }
+            var m = System.Text.RegularExpressions.Regex.Match(u,
+                @"^http://(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::(\d{1,5}))?(/\S*)?$");
+            bool good = m.Success;
+            for (int i = 1; good && i <= 4; i++) good = int.Parse(m.Groups[i].Value) <= 255;
+            int tp = good && m.Groups[5].Success ? int.Parse(m.Groups[5].Value) : 80;
+            if (!good || tp <= 0 || tp > 65535) {
+                Loader.Log("score feed: " + u + " is not an http:// address with an IPv4 server - nothing is sent");
+                return;
+            }
+            string h = m.Groups[1].Value + "." + m.Groups[2].Value + "." + m.Groups[3].Value + "." + m.Groups[4].Value;
+            On = new Feed(u, h, tp, m.Groups[6].Success && m.Groups[6].Value.Length > 0 ? m.Groups[6].Value : "/",
+                          t.Length > 0 ? t : "Spooky game", pt, lv);
+            Loader.Log("score feed: armed - each game's scores to " + u + (lv ? " (and the live events)" : ""));
+            On.campaign = oc; On.team = ot; On.machine = om; On.key = ok;
+            if (oc.Length > 0)
+                Loader.Log("score feed: online co-op - campaign \"" + oc + "\", team \"" + ot + "\", machine \"" + om + "\"" +
+                           (ok.Length > 0 ? ", with a join key" : ""));
+        } catch (Exception e) { Loader.Log("score feed: " + e.Message); }
+    }
+
+    // ------------------------------------------------------------------ what the game does (main thread)
+    public void GameStart() {
+        if (inGame) Loader.Log("score feed: game " + games + " started over before its end - not reported");
+        games++; inGame = true;
+        for (int i = 0; i < 4; i++) scores[i] = 0;
+        players = 1; player = 0; ball = 0; challenge = null;
+        counts.Clear(); countsFullSaid = false;      // PAD-2137: each game counts from nothing
+        Live("game_start");
+    }
+
+    public void BallStart(int who, int number, string challengeName) {
+        if (!inGame) return;
+        Read();
+        int was = player;
+        player = who; ball = number;
+        if (challengeName != null) challenge = challengeName;
+        if (who > players) players = Math.Min(4, who);
+        if (was != 0 && who != was) Live("player_change");
+        Live("ball_start");
+    }
+
+    public void BallEnd() { if (inGame) { Read(); Live("ball_end"); } }
+
+    public void Poll() {
+        if (inGame && Read() && live && Ms() - scoreAt >= ScoreGapMs) Live("score");
+    }
+
+    public void GameEnd() {
+        if (!inGame) return;
+        inGame = false;
+        Live("game_end");
+        if (counts.Count > 0) Loader.Log("score feed: game " + games + " online counts: " + counts.Count);
+        if (Practice.Game != null) { Loader.Log("score feed: game " + games + " was a practice game - not posted"); return; }   // PAD-2132
+        Put(new[] { "report", games.ToString(), ReportJson() });
+    }
+
+    bool Read() {
+        try {
+            if (!Glue.HasPlayers()) return false;
+            int pl = Glue.Player();
+            if (pl < 0 || pl > 3) return false;
+            long v = Glue.PlayerScore();
+            if (pl + 1 > players) players = pl + 1;
+            if (v > scores[pl]) { scores[pl] = v; return true; }
+        } catch (Exception) { }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ what it posts
+    static long Ms() { return clock.ElapsedMilliseconds; }
+
+    static string Str(string v) {
+        if (v == null) return "null";
+        var b = new StringBuilder("\"");
+        foreach (char c in v) {
+            if (c == '"' || c == '\\') b.Append('\\').Append(c);
+            else if (c < ' ') b.Append("\\u").Append(((int)c).ToString("x4"));
+            else b.Append(c);
+        }
+        return b.Append('"').ToString();
+    }
+
+    string Scores() {
+        var l = new List<string>();
+        for (int i = 0; i < Math.Max(1, players); i++) l.Add(scores[i].ToString(CultureInfo.InvariantCulture));
+        return "[" + string.Join(",", l.ToArray()) + "]";
+    }
+
+    static string Unix() {
+        long t = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+        return t > 1000000000 ? t.ToString(CultureInfo.InvariantCulture) : "null";
+    }
+
+    // PAD-2137: a co-op game of 2 or more players is "cooperation", a teams game "team" (Stern's words)
+    public static string GameType(string challenge, int coop, int players) {
+        return challenge != null ? "challenge" : coop == 1 && players >= 2 ? "cooperation" : coop == 2 && players >= 2 ? "team" : "standard";
+    }
+
+    // PAD-2131: a competition game is "competition" (Stern's word), before co-op's words
+    public string ReportJson() {
+        return OnlineJson("{\"source\":\"PAD score feed\",\"game\":" + Str(title) + ",\"port\":" + Str(port) + ",\"game_number\":" +
+               games + ",\"game_type\":\"" + (challenge == null && PadLevels.CpGame != 0 ? "competition" : GameType(challenge, Coop.Game, Math.Max(1, players))) + "\",\"challenge\":" +
+               Str(challenge) + ",\"time\":" + Unix() + ",\"players\":" + Math.Max(1, players) + ",\"scores\":" +
+               Scores() + ",\"insider\":null}");
+    }
+
+    // PAD-2137: online co-op's fields after the report's own (jjp_feed.c feed_online_json): the campaign, team, machine
+    // and join key with a campaign, then the game's counts (with a campaign, or any count)
+    string OnlineJson(string o) {
+        if (campaign.Length == 0 && counts.Count == 0) return o;
+        var b = new StringBuilder(o, 0, o.Length - 1, o.Length + 256);
+        if (campaign.Length > 0)
+            b.Append(",\"campaign\":" + Str(campaign) + ",\"team\":" + Str(team) + ",\"machine\":" + Str(machine) + ",\"key\":" + Str(key));
+        b.Append(",\"counts\":{");
+        for (int i = 0; i < counts.Count; i++)
+            b.Append((i > 0 ? "," : "") + Str(counts[i].Key) + ":" + counts[i].Value.ToString(CultureInfo.InvariantCulture));
+        return b.Append("}}").ToString();
+    }
+
+    // PAD-2137: add n to one of this game's online counts (a mode's online line); only in a game, 8 counts a game
+    public bool Count(string name, long n, out long now) {
+        now = 0;
+        if (!inGame || !Coop.CountNameOk(name)) return false;
+        int i = counts.FindIndex(kv => kv.Key == name);
+        if (i >= 0) { now = counts[i].Value + n; counts[i] = new KeyValuePair<string, long>(name, now); return true; }
+        if (counts.Count < CountsMax) { counts.Add(new KeyValuePair<string, long>(name, n)); now = n; return true; }
+        if (!countsFullSaid) { countsFullSaid = true; Loader.Log("online co-op: count \"" + name + "\" not kept - this game has 8 counts already"); }
+        return false;
+    }
+
+    void Live(string ev) {
+        if (!live) return;
+        if (ev == "score") scoreAt = Ms();
+        seq++;
+        Put(new[] { "live", ev, "{\"source\":\"PAD score feed\",\"event\":\"" + ev + "\",\"seq\":" + seq + ",\"game\":" +
+            Str(title) + ",\"game_number\":" + games + ",\"ms\":" + Ms() + ",\"time\":" + Unix() + ",\"players\":" +
+            Math.Max(1, players) + ",\"player\":" + Math.Max(1, player) + ",\"ball\":" + ball + ",\"scores\":" +
+            Scores() + "}" });
+    }
+
+    void Put(string[] item) {
+        lock (gate) {
+            if (queue.Count >= 64) {                     // full: the oldest live event makes room
+                int at = queue.FindIndex(q => q[0] == "live");
+                if (at < 0 && item[0] == "live") return;
+                if (at >= 0) queue.RemoveAt(at);
+            }
+            queue.Add(item);
+            System.Threading.Monitor.Pulse(gate);
+        }
+    }
+
+    // (status, why): one HTTP/1.0 POST; status 0 when no answer
+    int Post(string body, int waitMs, out string why) {
+        why = "";
+        try {
+            using (var c = new System.Net.Sockets.TcpClient()) {
+                var ar = c.BeginConnect(host, tcpPort, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(waitMs)) { why = "no connection in " + waitMs + " ms"; return 0; }
+                c.EndConnect(ar);
+                c.SendTimeout = c.ReceiveTimeout = waitMs;
+                var data = Encoding.UTF8.GetBytes(body);
+                var head = Encoding.ASCII.GetBytes("POST " + path + " HTTP/1.0\r\nHost: " + (tcpPort == 80 ? host :
+                    host + ":" + tcpPort) + "\r\nUser-Agent: PAD-score-feed\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: " + data.Length + "\r\nConnection: close\r\n\r\n");
+                var st = c.GetStream();
+                st.Write(head, 0, head.Length);
+                st.Write(data, 0, data.Length);
+                var got = new byte[256];
+                int n = 0;
+                while (n < got.Length) {
+                    int r = st.Read(got, n, got.Length - n);
+                    if (r <= 0) break;
+                    n += r;
+                    if (Encoding.ASCII.GetString(got, 0, n).Contains("\r\n")) break;
+                }
+                string line = Encoding.ASCII.GetString(got, 0, n).Split('\r')[0];
+                var parts = line.Split(' ');
+                int code;
+                if (parts.Length >= 2 && parts[0].StartsWith("HTTP/", StringComparison.Ordinal) &&
+                    int.TryParse(parts[1], out code)) { why = line; return code; }
+                why = "no HTTP answer";
+                return 0;
+            }
+        } catch (Exception e) { why = e.Message; return 0; }
+    }
+
+    void Run() {
+        while (true) {
+            string[] it;
+            lock (gate) {
+                while (queue.Count == 0) System.Threading.Monitor.Wait(gate);
+                it = queue[0]; queue.RemoveAt(0);
+            }
+            string why;
+            if (it[0] == "live") {
+                if (Ms() < holdUntil) continue;
+                int code = Post(it[2], LiveWaitMs, out why);
+                if (code < 200 || code >= 300) {
+                    holdUntil = Ms() + LiveHoldMs;
+                    Loader.Log("score feed: a live event not taken - " + why + " (the next ones wait 5 s)");
+                }
+                continue;
+            }
+            for (int n = 1; n <= Tries; n++) {
+                int code = Post(it[2], WaitMs, out why);
+                if (code >= 200 && code < 300) {
+                    Loader.Log("score feed: game " + it[1] + " posted to " + url + " (HTTP " + code + "): " + it[2]);
+                    break;
+                }
+                Loader.Log("score feed: game " + it[1] + " not taken on try " + n + " of " + Tries + " - " + why);
+                if (n == Tries) Loader.Log("score feed: game " + it[1] + " DROPPED after " + Tries + " tries");
+                else System.Threading.Thread.Sleep(GapMs);
+            }
+        }
     }
 }
 }

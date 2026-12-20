@@ -82,6 +82,10 @@ class ExtractPipeline(BasePipeline):
         self._log("Generating baseline checksums...", "info")
         n = generate_checksums(
             self.output_dir, log_cb=self._log, progress_cb=self._progress)
+        # PAD-2159: the Text tab's lines (after the baseline, which must
+        # list only the game's own files)
+        from . import ap_text
+        ap_text.extract_text(self.output_dir, self._log)
 
         self._set_phase(3)
         self._log("Done.", "success")
@@ -104,6 +108,26 @@ class WritePipeline(BasePipeline):
         self.original_pkg = original_pkg
         self.assets_dir = assets_dir
         self.output_pkg = output_pkg
+        # PAD-2140: {"settings": {...}, "high_scores": {...}} to bake, set by
+        # the app from the Default Settings tab before the run starts
+        self.default_settings = None
+
+    def _baked_defaults(self):
+        """``{relative path: bytes}`` of the settings templates with the
+        Default Settings tab's values written in ({} when none)."""
+        want = self.default_settings
+        from ...core import default_settings as DS
+        if DS.is_empty(want):
+            return {}
+        from . import settings
+        try:
+            _n, files = settings.bake(self.assets_dir, want.get("settings"),
+                                      want.get("high_scores"), log=self._log)
+        except Exception as e:                          # noqa: BLE001
+            self._log("  Couldn't write the default settings (%s); the "
+                      "package keeps the game's own." % e, "warning")
+            return {}
+        return files
 
     def _run(self):
         self._set_phase(0)
@@ -117,6 +141,16 @@ class WritePipeline(BasePipeline):
                 f"Assets folder not found: {self.assets_dir}")
 
         self._set_phase(1)
+        # PAD-2159: the Text tab's edits go into the game's files first, so
+        # the scan below lists them
+        from . import ap_text
+        try:
+            n = ap_text.apply_text_edits(self.assets_dir, log_cb=self._log)
+        except (OSError, ValueError, SyntaxError) as e:
+            raise PipelineError("Text", f"The text could not go into the "
+                                        f"game: {e}")
+        if n:
+            self._log(f"Text: {n} line(s) put into the game", "success")
         self._log("Scanning for modified files...", "info")
         baseline = read_checksums(self.assets_dir)
         if not baseline:
@@ -139,7 +173,16 @@ class WritePipeline(BasePipeline):
         else:
             self._log("  No modified files found — output will be a faithful "
                       "rebuild of the original package.", "info")
+        # PAD-2157: the project's remote access setting rides the update (plugins/ap/remote_access.py)
+        from . import remote_access as ap_remote
+        game_key = gf.game_key if gf else None
+        try:
+            remote = ap_remote.config_for(self.assets_dir)
+            extras = ap_remote.extras(self.assets_dir, remote, game_key, self._log)
+        except ap_remote.RemoteAccessError as e:
+            raise PipelineError("Scan", str(e)) from None
         self._check_cancel()
+        baked = self._baked_defaults()
 
         self._set_phase(2)
         self._log(f"Building {os.path.basename(self.output_pkg)}...", "info")
@@ -147,7 +190,8 @@ class WritePipeline(BasePipeline):
         temp_zip = self.output_pkg + ".tmp.zip"
         try:
             create_zip(self.assets_dir, temp_zip,
-                       progress_cb=lambda d, t, n: self._progress(d, t, n))
+                       progress_cb=lambda d, t, n: self._progress(d, t, n),
+                       replace=baked, extras=extras)
             self._log(f"  ZIP staged: {format_size(os.path.getsize(temp_zip))}",
                       "info")
             self._check_cancel()
@@ -158,6 +202,18 @@ class WritePipeline(BasePipeline):
         finally:
             if os.path.exists(temp_zip):
                 os.remove(temp_zip)
+
+        if remote is not None:
+            added = []
+            for root, _dirs, names in os.walk(self.assets_dir):
+                for name in names:
+                    rel = os.path.relpath(os.path.join(root, name), self.assets_dir).replace("\\", "/")
+                    # (a dot-entry at the root the game never had is the project's own: .staged_changes.json)
+                    if rel not in baseline and not rel.split("/")[0].startswith("."):
+                        added.append(rel)
+            ap_remote.write_send_record(self.output_pkg, self.assets_dir, game_key,
+                                        list(changed) + added, remote,
+                                        self.original_pkg, self._log)
 
         self._set_phase(3)
         self._log(f"  Output size: {format_size(os.path.getsize(self.output_pkg))}",

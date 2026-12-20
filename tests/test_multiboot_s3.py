@@ -8,6 +8,9 @@ Emulate entry Run in emulator takes.  Nothing here reaches WSL.  The builder's o
 tests/test_mks3multi.py; the hook's are tools/spike2_emu/codeselect/test/padselect_s3_test.sh;
 the machine-side proof is the emulator run in tools/spike3_emu/MULTIBOOT.md.
 """
+import shlex
+
+from tests import stern_cards
 from types import SimpleNamespace
 
 import pytest
@@ -17,8 +20,8 @@ from pinball_decryptor.webui.multiboot_backend import BOF, DP, JJP, S3, SPOOKY, 
 from pinball_decryptor.webui.multiboot_core import ImageRow, MultibootForm, wsl
 from pinball_decryptor.webui.tabs import multiboot as mbtab
 
-A = "D:/Pinball/images/Stern/spike3/fallout_le-0_81_0_spike3.Release.64G.sdcard-secure.raw"
-B = "D:/Pinball/images/Stern/spike3/fallout_le-0_82_0_spike3.Release.64G.sdcard-secure.raw"
+A = stern_cards.card("D:/Pinball/images/Stern/spike3/fallout_le-0_81_0_spike3.Release.64G.sdcard-secure.raw")
+B = stern_cards.card("D:/Pinball/images/Stern/spike3/fallout_le-0_82_0_spike3.Release.64G.sdcard-secure.raw")
 OUT = "D:/Pinball/multi/fallout_le-0_81_0_spike3.Release.64G.sdcard-secure.multi.raw"
 KEYS = "C:/Users/me/.pad/spike3_padkeys.json"
 
@@ -55,10 +58,14 @@ def test_backend_and_capability(manufacturers_by_key):
     assert S3.own_tool and not S3.update_file
     assert mt.own_tool(S3) and mt.own_tool(DP) and mt.own_tool(BOF) and mt.own_tool(SPOOKY)
     assert not (mt.own_tool(STERN) or mt.own_tool(JJP))
-    assert not (S3.groups or S3.compact or S3.update or S3.bypass or S3.extract or S3.read_card)
-    assert not (S3.scores_column or S3.settings_tile or S3.attract_clip or S3.sound)
+    assert not (S3.groups or S3.bypass) and S3.compact
+    # PAD-2148: a loaded card updated in place, its images recovered, a card read off the SD card
+    assert S3.update and S3.extract and S3.read_card
+    assert not (S3.settings_tile or S3.attract_clip or S3.sound)
+    # PAD-2088: a high-score table per image; PAD-2148: and its own settings store
+    assert S3.scores_column and S3.own_settings
     assert S3.emulate and S3.flash and S3.preview_native
-    assert S3.root_steps == frozenset(("selector", "build", "verify", "inject"))
+    assert S3.root_steps == frozenset(("selector", "build", "verify", "inject", "update", "extract"))
     assert S3.selector_default == "/var/tmp/s3select" and S3.selector_binary == "s3select"
     # the Spike 3 era of the Stern plugin offers the tab
     from pinball_decryptor.plugins.stern import manufacturer as sm
@@ -155,6 +162,43 @@ def test_the_card_builder_parses_what_the_tab_sends():
         assert mod.main(argv[1:]) in (0, None), argv
     assert set(seen) == {"plan", "build", "verify", "inject", "media"}
     assert seen["build"].titles == "FALLOUT LE 0.81.0;FALLOUT LE 0.82.0"
+    # PAD-2088: the high-score tables ride on build and inject, and parse
+    form.images[1].hiscores = "custom"
+    for argv in (mt.build_args(form), mt.inject_args(form, OUT)):
+        assert _values(argv, "--hiscores") == ["shared;custom"]
+        assert mod.main(argv[1:]) in (0, None), argv
+    assert seen["build"].hiscores == "shared;custom" == seen["inject"].hiscores
+    # PAD-2148: update (and its dry run), extract and inspect parse too
+    mod.update_card = grab
+    mod.extract_card = grab
+    mod.inspect_card = lambda a: seen.setdefault("inspect", a) and {}
+    form.images[1].own_scores = "mine"
+    for argv in (mt.update_args(form, OUT), mt.update_args(form, OUT, dry_run=True, expect_bytes=5),
+                 mt.extract_args(OUT, r"D:\rec", r"D:\med", (1,), platform="s3"),
+                 mt.inspect_args(OUT, r"D:\med", as_json=True, platform="s3")):
+        assert mod.main(argv[1:]) in (0, None), argv
+    assert seen["update"].own_scores == ";mine" and seen["update"].dry_run
+    assert seen["update"].expect_bytes == 5 and seen["update"].keyfile == wsl(KEYS)
+    assert seen["extract"].image == [1] and seen["inspect"].keyfile == wsl(KEYS)
+
+
+def test_spike3_high_score_tables_on_build_and_inject():
+    """PAD-2088 (Pokemon LE): an image may keep its own high-score table; its
+    settings and audits stay shared with every image, so there is no store name."""
+    form = s3_form()
+    # nothing split: every game left on the one table, spelled out so a split
+    # taken off comes off the card too
+    assert _values(mt.build_args(form), "--hiscores") == [";"]
+    form.images[1].hiscores = "custom"
+    for argv in (mt.build_args(form), mt.inject_args(form, OUT)):
+        assert _values(argv, "--hiscores") == ["shared;custom"]
+    # PAD-2148: the own-settings store rides beside the table, the table unchanged
+    form.images[1].own_scores = "x"
+    assert _values(mt.build_args(form), "--hiscores") == ["shared;custom"]
+    assert _values(mt.build_args(form), "--own-scores") == [";x"]
+    # a name the card would refuse never reaches the tool
+    form.images[1].hiscores = "../x"
+    assert _values(mt.build_args(form), "--hiscores") == ["shared;"]
 
 
 def test_root_steps_and_the_selector_step(monkeypatch):
@@ -168,7 +212,7 @@ def test_root_steps_and_the_selector_step(monkeypatch):
     for label in ("prepare", "plan"):
         assert not callable(cmds[label]), label
     assert mt.install_selector_line("", wsl(A), platform="s3") == \
-        "bash tools/spike3_emu/ensures3select.sh %s /var/tmp/s3select" % wsl(A)
+        "bash tools/spike3_emu/ensures3select.sh %s /var/tmp/s3select" % shlex.quote(wsl(A))   # an archived card's folder has a space
     assert mt.ensure_selector_line("", "/repo/tools/spike2_emu/codeselect", card="", platform="s3") == \
         "bash tools/spike3_emu/ensures3select.sh --preview '' /var/tmp/s3select"
     assert mt.platform_selector_dir("/var/tmp/dpselect", S3) == "/var/tmp/s3select"
@@ -278,3 +322,29 @@ def test_the_emulate_tab_marks_the_card_spike3_before_it_starts():
     tab.start = lambda: started.append((tab._spike3, tab._spike3_probed))
     tab.launch_spike3_card(OUT)
     assert started == [(True, OUT)]
+
+
+# ---------------------------------------------------------------------------- PAD-2148: the extras
+def test_update_extract_and_inspect_reach_mks3multi_with_the_key(monkeypatch):
+    monkeypatch.setattr(mt._mac, "enabled", lambda: False)
+    form = s3_form()
+    args = mt.update_args(form, OUT, dry_run=True)
+    assert args[:4] == [S3.tool, "update", "--card", wsl(OUT)]
+    assert _values(args, "--primary") == [wsl(A)] and _values(args, "--extra") == [wsl(B)]
+    assert _values(args, "--keyfile") == [wsl(KEYS)] and "--dry-run" in args
+    # nothing a Spike 3 card has no use for: no bypass, no flipper way back, no random cards
+    for flag in ("--bypass-validation", "--boot-menu", "--machine-volume", "--settings"):
+        assert flag not in args, flag
+    # the dry run measures as the user; the update itself and the recovery are root's
+    measure = dict(mt.measure_commands(form, OUT, cwd="/repo"))
+    assert not callable(measure[mt.DRY_RUN])
+    run = dict(mt.update_commands(form, OUT, cwd="/repo"))
+    assert callable(run["update"])
+    ext = dict(mt.extract_commands(OUT, r"D:\rec", platform="s3", cwd="/repo"))
+    assert callable(ext["extract"])
+    assert mt.extract_args(OUT, r"D:\rec", platform="s3")[:2] == [S3.tool, "extract"]
+    # a Stern card's recovery is as it was
+    assert mt.extract_args(OUT, r"D:\rec")[0] == mt.MKMULTICARD
+    assert not callable(dict(mt.extract_commands(OUT, r"D:\rec", cwd="/repo"))["extract"])
+    assert _values(mt.inspect_args(OUT, platform="s3"), "--keyfile") == [wsl(KEYS)]
+    assert "--keyfile" not in mt.inspect_args(OUT)

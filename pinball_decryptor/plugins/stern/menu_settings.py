@@ -96,6 +96,9 @@ HANDICAP = "handicap"
 DIFFICULTY = "difficulty"
 #: PAD-1390: which of the project's image sets (:mod:`.scene_variants`, scene variants) the screens show: 1..n by name
 IMAGE_SET = "image_set"
+#: Simon (2026-12-16): "We need a new service item in there for THEMES" - the whole theme (pictures, video look, music);
+#: IMAGE SET then picks the pictures only, and a change of THEMES sets IMAGE SET and MUSIC MODE to the theme's
+THEMES = "themes"
 #: PAD-1402: SAVED PROGRESS (:mod:`.saved_progress`): 1 Keep, 2 Clear - Clear the default, so a factory reset clears the
 #: modes' saved progress with the game's settings; the mode runtime clears it and puts the row back to Keep
 SAVED_PROGRESS = "saved_progress"
@@ -119,8 +122,20 @@ BOOT_TIMER = "boot_timer"
 GAME_HISTORY = "game_history"
 #: PAD-2004: MODE SELECT (:mod:`.mode_select`): the game's own modes on the start menu, Off / On (stored 0, 1)
 MODE_SELECT = "mode_select"
-#: PAD-2004 round 7: PRACTICE BALL SAVE (:mod:`.mode_select`): seconds added to a practice ball's save (Off, 5 .. 60)
+#: PAD-2004 round 7: PRACTICE BALL SAVE (:mod:`.mode_select`): seconds added to a practice ball's save (0 Off, 5, 10 ..
+#: the owner's top, 60 by default; PAD-2068)
 PRACTICE_SAVE = "practice_save"
+#: PAD-2069: PRACTICE AUTO QUIT (:mod:`.mode_select`): seconds with no flipper before a practice game quits (0 Off, 5 .. 120)
+PRACTICE_IDLE = "practice_idle"
+#: PAD-2078 round 6: BATTLE AUTO QUIT (:mod:`.split_battle`): seconds with no flipper before the Split Flipper Battle
+#: ends the game (0 Off, 5 .. 120), on a card that carries the battle
+BATTLE_IDLE = "battle_idle"
+#: PAD-2169 (DoomWalrus666): SPLIT FLIPPER BATTLE (Off / On, its start menu entry), BATTLE ROUNDS (1 - 3), BATTLE COMBO
+#: PHASE and BATTLE ABILITIES (Off / On) - :data:`.split_battle.ROWS`, with the battle, read by battle_mode.c
+BATTLE_MENU, BATTLE_ROUNDS, BATTLE_COMBO, BATTLE_POWER = "battle_menu", "battle_rounds", "battle_combo", "battle_power"
+#: PAD-2078 round 18: BATTLE ALLIES and BATTLE TOURNAMENT (Off / On), shown only when the battle carries them
+BATTLE_ALLIES, BATTLE_TOURNEY = "battle_allies", "battle_tourney"
+BATTLE_ROWS = (BATTLE_MENU, BATTLE_ROUNDS, BATTLE_COMBO, BATTLE_POWER, BATTLE_ALLIES, BATTLE_TOURNEY)
 #: Simon (2026-12-03, after a review of the co-op settings: "All five co-op settings please"): CO-OP AWARDS (Off / On,
 #: the awards after a co-op game) and CHARACTER PICK TIME (seconds, 0 no limit, :data:`STEPS`) - coop.cfg ``awards_row``
 #: / ``pick_row`` - and PROLONGED COMPETITION (Off / On, its start menu entry; comp.cfg ``setting``). Idle Pause is the
@@ -176,6 +191,7 @@ SETTINGS = {
     HANDICAP: (None, "HANDICAP", "Handicap", 16),
     DIFFICULTY: (None, "GAME DIFFICULTY", "Game Difficulty", 16),     # PAD-2061
     IMAGE_SET: (None, "IMAGE SET", "Image Set", 16),
+    THEMES: (None, "THEMES", "Themes", 16),
     SAVED_PROGRESS: (None, "SAVED PROGRESS", "Saved Progress", 16),
     VIDEO_MODES: (None, "VIDEO MODES", "Video Modes", 16),              # PAD-1668: Off / Short / Normal / Long
     COLOUR_BLIND: (None, "COLOR BLIND", "Color Blind", 16),
@@ -186,6 +202,14 @@ SETTINGS = {
     GAME_HISTORY: (None, "GAME HISTORY", "Game History", 16),
     MODE_SELECT: (None, "PRACTICE MODE", "Practice Mode", 16),                      # PAD-2004
     PRACTICE_SAVE: (None, "PRACTICE BALL SAVE", "Practice Ball Save", 16),          # PAD-2004 round 7
+    PRACTICE_IDLE: (None, "PRACTICE AUTO QUIT", "Practice Auto Quit", 16),          # PAD-2069
+    BATTLE_IDLE: (None, "BATTLE AUTO QUIT", "Battle Auto Quit", 16),                # PAD-2078 round 6
+    BATTLE_MENU: (None, "SPLIT FLIPPER BATTLE", "Split Flipper Battle", 16),        # PAD-2169
+    BATTLE_ROUNDS: (None, "BATTLE ROUNDS", "Battle Rounds", 16),
+    BATTLE_COMBO: (None, "BATTLE COMBO PHASE", "Battle Combo Phase", 16),
+    BATTLE_POWER: (None, "BATTLE ABILITIES", "Battle Abilities", 16),
+    BATTLE_ALLIES: (None, "BATTLE ALLIES", "Battle Allies", 16),                    # PAD-2078 round 18
+    BATTLE_TOURNEY: (None, "BATTLE TOURNAMENT", "Battle Tournament", 16),
     COOP_AWARDS: (None, "CO-OP AWARDS", "Co-op Awards", 16),                    # Simon (2026-12-03)
     COOP_PICK_TIME: (None, "CHARACTER PICK TIME", "Character Pick Time", 16),
     PROLONGED_COMP: (None, "PROLONGED COMPETITION", "Prolonged Competition", 16),
@@ -274,7 +298,7 @@ OWN_HELP = "Settings added by this card's custom code."
 #: settings a change of shows only from the next power-up: IMAGE SET (the auto_loaded scenes are read at boot, before
 #: the game reads its settings) and EDITION (read off the board's store before the game starts, NOT_SHARED). Their
 #: row caption gets " (*)" where it has room, and the page's help line says what the mark means (Simon's words)
-POWER_UP = frozenset({IMAGE_SET, EDITION, BOOT_SHOW, BOOT_TIMER})     # Simon: the boot menu's, read at power-up
+POWER_UP = frozenset({IMAGE_SET, THEMES, EDITION, BOOT_SHOW, BOOT_TIMER})     # Simon: the boot menu's, read at power-up
 POWER_UP_MARK = " (*)"
 OWN_HELP_POWER_UP = ("Settings added by custom code. Items with (*) take effect on next power up",
                      "Items with (*) take effect on next power up.")
@@ -295,6 +319,12 @@ MAX_VALUES = 8
 VALUES_CEILING = 9
 #: PAD-1909: the settings that offer more (a music mode's loudness: -12..+12)
 CEILINGS = {k: GAIN_VALUES for k in MUSIC_GAINS}
+#: PAD-2068: PRACTICE BALL SAVE, 0 to 120 seconds in steps of 5 (mode_select.SAVE_CEILING)
+CEILINGS[PRACTICE_SAVE] = 120 // 5 + 1
+#: PAD-2069: PRACTICE AUTO QUIT, 0 to 120 seconds in steps of 5 (mode_select.IDLE_VALUES)
+CEILINGS["practice_idle"] = 120 // 5 + 1
+#: PAD-2078 round 6: BATTLE AUTO QUIT, 0 to 120 seconds in steps of 5 (split_battle.IDLE_VALUES)
+CEILINGS[BATTLE_IDLE] = 120 // 5 + 1
 #: Simon (2026-12-14): MENU COUNTDOWN, 10 to 60 seconds in steps of 5
 CEILINGS[MENU_COUNTDOWN] = (60 - 10) // 5 + 1
 
@@ -319,6 +349,9 @@ def low_of(opts, values):
 #: and its reader rounds (padmenu.so: 1 to 14 is 15).
 STEPS = {"boot_flip": 15, "boot_timer": 15,         # BOOT MENU TIMER: 0 Off, 15, 30 (Simon)
          "coop_pick_time": 15,                          # Simon (2026-12-03): 0 no limit, 15, 30 ... 90
+         PRACTICE_SAVE: 5,                              # PAD-2068: 0 Off, 5, 10 ... the owner's top (mode_select)
+         "practice_idle": 5,                            # PAD-2069: 0 Off, 5, 10 ... 120
+         BATTLE_IDLE: 5,                                # PAD-2078 round 6: 0 Off, 5, 10 ... 120
          MENU_COUNTDOWN: 5}                             # Simon (2026-12-14): 10, 15 ... 60
 #: Simon (2026-12-14): a setting whose first value is not 0 or 1 - MENU COUNTDOWN has no Off ("10-60 seconds, no OFF")
 LOWS = {MENU_COUNTDOWN: 10}
@@ -428,6 +461,7 @@ class CategoryTable:
     size_offs: tuple        # file offsets of the two ``movw rd, #size``
     end_off: int            # file offset of ``add rd, rd, #lo`` (the vector's end: hi + lo = size)
     end_hi: int             # the ``add rd, r0, #hi`` before it
+    hi_off: int = -1        # PAD-2077: file offset of that ``add rd, r0, #hi``
 
     def has(self, category, ident):
         return any(c == category and k == KIND_ADJUSTMENT and i == ident for c, k, i in self.records)
@@ -463,12 +497,21 @@ class CategoryTable:
     def writes_for(self, table, new_va, n_records):
         size = n_records * REC
         lo = size - self.end_hi
+        hi = None
+        if not 0 <= lo <= 0xFF and self.hi_off >= 0 and size <= 0xFFFF:
+            # PAD-2077: the low add holds a byte only, so the end the game built (Godzilla 0x500 + 4) stopped the table
+            # at 127 records, and a 128th row dropped every row of ours. The high add is re-pointed too: size's upper
+            # byte as an ARM rotated immediate (imm8 ror 24 = imm8 << 8), the low add its lower byte.
+            hi, lo = size & 0xFF00, size & 0xFF
         if not 0 <= lo <= 0xFF or size > 0xFFFF:
             # Simon (2026-12-20): not only an encoding limit - rewriting #hi as well let Godzilla Pro 1.17 take 129
             # records, and its service menu then hung on opening (126 worked). Kept as the limit.
             raise MenuSettingError("the menu's category table cannot grow to %d records" % n_records)
         data = table.data
         out = {self.literal_off: struct.pack("<I", new_va)}
+        if hi is not None:
+            w = struct.unpack_from("<I", data, self.hi_off)[0]
+            out[self.hi_off] = struct.pack("<I", (w & ~0xFFF) | 0xC00 | (hi >> 8))
         for o in self.size_offs:
             w = struct.unpack_from("<I", data, o)[0]
             out[o] = struct.pack("<I", (w & ~0x000F0FFF) | ((size & 0xF000) << 4) | (size & 0xFFF))
@@ -608,6 +651,9 @@ PROVEN = frozenset({
     "aerosmith-1.16", "aerosmith_le-1.16", "batman-1.14", "beatles-1.29", "deadpool_le-1.16", "deadpool_pro-1.16",
     "elvira3-1.13",
     "godzilla_le-1.16", "godzilla_pro-1.16",
+    # PAD-2185 2026-12-16 (musicjob.sh, stock 1.17 cards, rig at 1x): MUSIC MODE and EDITION walked on Special Settings, set
+    # to 2; "music modes: mode 2 from here on", the slot's 500 Hz before and the mode 2 file's 1000 Hz after; stored 2 and 2
+    "godzilla_le-1.17", "godzilla_pro-1.17",
     "guardians-1.15", "guardians_le-1.15", "iron_maiden_le-1.18", "iron_maiden_pro-1.18",
     "james_bond_pro-1.06", "jaws_le-1.02", "jaws_pro-1.02", "john_wick_le-1.02", "john_wick_pro-1.02",
     "jurassic_park_le-1.16", "jurassic_park_pro-1.16", "jurassic_park_the_pin-1.05",
@@ -1077,7 +1123,8 @@ def grow_wide_program(table, cat, *settings):
     sites = wide_copy_sites(table, cat)
     buf = bytearray(table.data)
     blob = cat.blob(*settings)
-    new_size = len(cat.records) * REC + len(add) * REC
+    new_size = cat.records_with(*settings) * REC        # PAD-2141: each new row once (the shared rows' settings
+                                                         # all name the value row)
     new_va = _wide_append_segment(buf, blob)
     # re-point the copy at the grown table
     struct.pack_into("<I", buf, sites["adrp"], _w_adrp(1, sites["adrp"], new_va))
@@ -1128,7 +1175,7 @@ def category_table(table):
                     imm = wq & 0xFFF
                     lit = table._va(base + 4 * q) + 8 + (imm if wq & 0x00800000 else -imm)
                 elif (wq & 0x0FF00000) == _ADD_IMM and (wq >> 16) & 0xF == 0:
-                    hi, hi_rd = _imm12(wq), (wq >> 12) & 0xF
+                    hi, hi_rd, hi_at = _imm12(wq), (wq >> 12) & 0xF, base + 4 * q
                 elif hi is not None and (wq & 0x0FF00000) == _ADD_IMM \
                         and (wq >> 16) & 0xF == hi_rd and (wq >> 12) & 0xF == hi_rd \
                         and hi + _imm12(wq) == size and not (wq & 0xF00):
@@ -1142,7 +1189,7 @@ def category_table(table):
             recs = tuple(struct.unpack_from("<3I", data, o + REC * r) for r in range(size // REC))
             if all(c < 64 and 1 <= kd <= 8 and i < table.count for c, kd, i in recs):
                 found.append(CategoryTable(va, recs, table._off(lit), (base + 4 * k, base + 4 * j),
-                                           lo_at, hi))
+                                           lo_at, hi, hi_at))
     return found[0] if len(found) == 1 else None
 
 
@@ -1836,10 +1883,12 @@ def _plan_many(table, wanted, share=True):
         if subs is not None:
             return best(subs)
     got = with_page(_plan_rows(table, wanted))
-    if not share or getattr(table, "wide", False):
+    if not share:
         return got
     # Simon (2026-12-02): too many for rows of their own - on sub-pages of Custom Code first, where the menu allows
-    if SUB_PAGES and page and any(k not in PAGES_NOT_SHARED for k in got[3]) and many:
+    # (PAD-2141: a Spike 3 program goes straight to MORE SETTINGS: the sub-pages' runtime is 32-bit)
+    if (SUB_PAGES and page and not getattr(table, "wide", False) and any(k not in PAGES_NOT_SHARED for k in got[3])
+            and many):
         subs = on_pages()
         if subs is not None:
             return best(subs)
@@ -1853,7 +1902,7 @@ def _shared_after(table, rows, got, share=True):
     refused = dict(refused)
     # a shareable setting refused a row of its own - no spare left, or the spare it last tried cannot be used (Iron
     # Maiden Pro 1.18's first shares its row caption: the library sweep, round 4) - is tried on the shared rows
-    if (not share or getattr(table, "wide", False) or not any(k not in NOT_SHARED for k in refused)
+    if (not share or not any(k not in NOT_SHARED for k in refused)                 # PAD-2141: Spike 3's too
             or len([r for r in rows if r[0] not in NOT_SHARED]) < 2):
         return settings, writes, cat, refused
     try:
@@ -1932,8 +1981,17 @@ def _plan_rows(table, wanted):
 
 
 def _row_places(table, i):
-    """Where the runtime rewrites row *i* (a Spike 2 program's): ``(descriptor, help string, its room, row caption
-    string, its room)`` as addresses in the running game."""
+    """Where the runtime rewrites row *i*: ``(descriptor, help string, its room, row caption string, its room)`` as
+    addresses in the running game (PAD-2141: a Spike 3 program's as the file has them; the runtime adds the load base)."""
+    if getattr(table, "wide", False):
+        consts = wide_consts(table)
+        desc = table.table_va + i * table.elem
+        help_va = table.word(table._off(desc) + table.fields["help"])
+        row = _row_caption_line(table, i)
+        if row is None or table._off(help_va) is None:
+            raise MenuSettingError("the game's menu captions could not be read")
+        row_va = table._va(row[0])
+        return desc, help_va, _room(table, help_va, consts), row_va, _room(table, row_va, consts)
     from . import menu_visibility as MV
     reading = MV.MenuVisibility(table)
     reading._scan()
@@ -1953,8 +2011,6 @@ def plan_shared(table, rows):
     under it, then each shared setting with ``live`` its runtime word (``SHARED_BASE + 4k``) and ``shared`` ``(k,)``;
     :func:`shared_cfg_text` writes the runtime's table of them. Raises :class:`MenuSettingError` when the program
     cannot give the two rows; a setting that cannot be shown on them is refused on its own."""
-    if getattr(table, "wide", False):
-        raise MenuSettingError("a 64-bit game's settings cannot share rows yet")
     own = [r for r in rows if r[0] in NOT_SHARED]
     share, refused = [], {}
     for key, values, names, opts in [r for r in rows if r[0] not in NOT_SHARED]:
@@ -1997,10 +2053,11 @@ def plan_shared(table, rows):
     if pick is None or value is None:
         raise MenuSettingError(own_refused.get(MORE_SELECT) or own_refused.get(MORE_VALUE) or "unknown")
     desc, help_va, help_room, row_va, row_room = _row_places(table, value.id)
-    kind_off = OFF_KIND if table.elem == _kind_elem(table) else -1
+    f = getattr(table, "fields", None) or {"default": OFF_DEFAULT, "min": OFF_MIN, "max": OFF_MAX, "kind": OFF_KIND}
+    kind_off = f["kind"] if table.elem == _kind_elem(table) else -1     # PAD-2141: Spike 3's u16 at 0x38
     _pd, pick_help_va, pick_help_room, _pr, _prr = _row_places(table, pick.id)      # Simon (2026-12-02)
-    value = dataclasses.replace(value, shared=(desc, help_va, help_room, row_va, row_room, OFF_DEFAULT, OFF_MIN,
-                                               OFF_MAX, kind_off, pick_help_va, pick_help_room))
+    value = dataclasses.replace(value, shared=(desc, help_va, help_room, row_va, row_room, f["default"], f["min"],
+                                               f["max"], kind_off, pick_help_va, pick_help_room))
     pick = dataclasses.replace(pick, help=pick_help(1, shown_caption(share[0][0], row_room), pick_help_room))
     out = [st for st in settings if st.key not in (MORE_SELECT, MORE_VALUE)] + [pick, value]
     for k, (key, values, names, opts, kind) in enumerate(share, 1):
@@ -2077,8 +2134,8 @@ PAGE_KINDS = (
     ("Players", "Handicap and the players' own settings", (DIFFICULTY, HANDICAP, COLOUR_BLIND, SPOKEN_SCORES)),
     ("Picture", "The screen's brightness, contrast and saturation", (BRIGHTNESS, CONTRAST, SATURATION)),
     ("Boot Menu", "The multi-boot card's menu", (BOOT_SHOW, BOOT_TIMER, BOOT_FLIP)),
-    ("Game Extras", "Music, themes, video modes and saved progress", (MUSIC_MODE, AUDIO_PROFILE, IMAGE_SET,
-                                                                        VIDEO_MODES,
+    ("Game Extras", "Music, themes, video modes and saved progress", (MUSIC_MODE, AUDIO_PROFILE, THEMES, IMAGE_SET,
+                                                                        VIDEO_MODES, BATTLE_IDLE, *BATTLE_ROWS,
                                                                         SAVED_PROGRESS)),
 )
 #: the navigation stack (a std::deque of 28-byte entries {page, cursor, ...}) sits after the page nodes' vector:
@@ -2185,6 +2242,39 @@ def page_tree(table):
     if len({n for _f, n in found}) != 1:
         return None
     return max(found, key=lambda k: (found[k], -k[0]))
+
+
+#: Simon (2026-12-13: "if a setting is above the settings that a "lower" folder has then that setting should appear above
+#: the folder(s) in the service menu"): the bit of a page entry's u16 at +18 that lists the page AFTER its parent's rows.
+#: The tree's builder adds a page's children as its pages without the bit, then its rows, then its pages with the bit
+#: (Godzilla LE 1.16, 0x1f6e00; stock never sets it). Proven in the emulator: Music Mode and Audio Profile above both
+#: level folders, and between two folders; stepping, opening, BACK and a value change all as before.
+AFTER_ROWS_OFF = 18
+AFTER_ROWS_BIT = 0x40
+
+
+def settings_first_ok(table, tree):
+    """True when the page tree's builder *tree* (:func:`page_tree`) reads :data:`AFTER_ROWS_BIT` - both its loops over
+    the pages test it (``ldrh rX, [rY, #38]`` then ``tst rX, #64``: the entry after the one addressed, at +18)."""
+    if not tree:
+        return False
+    try:
+        start = table._off(tree[0])
+    except Exception:                                   # noqa: BLE001
+        return False
+    raw, seen = table.data, 0
+    for o in range(start + 4, min(len(raw) - 8, start + 2048), 4):
+        w = struct.unpack_from("<I", raw, o)[0]
+        if (w & 0xFFFF4000) == 0xE92D4000:              # the next function's push
+            break
+        if (w & 0x0FF00FFF) == 0x01D002B6:              # ldrh rX, [rY, #38]
+            rx = (w >> 12) & 0xF
+            for k in (1, 2):
+                t = struct.unpack_from("<I", raw, o + 4 * k)[0]
+                if (t & 0x0FFFFFFF) == (0x03100040 | (rx << 16)):        # tst rX, #64
+                    seen += 1
+                    break
+    return seen >= 2
 
 
 def page_layout(keys, slots, pages):
@@ -2322,6 +2412,7 @@ def plan_pages(table, rows):
     if got is None or tree is None:
         raise MenuSettingError("the game's menu pages could not be read for sub-pages")
     pages = free_pages(table, cat)
+    free0 = list(pages)
     # Simon (2026-12-02: "Ideally in custom code we could do with more initial pages"): the page table grown - new
     # pages after the game's own, when its page count is the one number the menu reads (page_count_word)
     count_va = page_count_word(table, tree[0], got[1])
@@ -2450,6 +2541,21 @@ def plan_pages(table, rows):
     elif ed_page:
         ed_cat = next((pages[n] for n, (name, _h, _k) in enumerate(layout) if name == str(ed_page[1])[:24]),
                       OWN_CATEGORY)
+    # Simon (2026-12-13): the map draws a folder's own settings above the folders in it, so the machine lists them that
+    # way too - each folder of ours inside a page that has rows of ours is marked to come after those rows
+    # (AFTER_ROWS_BIT). Every free page's bit is written, so a page an earlier Write marked is cleared when it no
+    # longer needs it.
+    with_rows = {p for p, _nm, keys in placed if keys} | ({ed_cat} if ed is not None else set())
+    after = ({pg for pg in pages if parents.get(pg) in with_rows} if settings_first_ok(table, tree) else set())
+    flag_writes = {}
+    for c in free0:
+        if c >= got[1]:
+            continue
+        at_flags = got[0] + 20 * c + AFTER_ROWS_OFF
+        v = struct.unpack_from("<H", table.data, at_flags)[0]
+        nv = (v & ~AFTER_ROWS_BIT) | (AFTER_ROWS_BIT if c in after else 0)
+        if nv != v:
+            flag_writes[at_flags] = struct.pack("<H", nv)
     plan_rows = [tuple(r[:3]) + (dict(r[3], category=ed_cat if r[0] == EDITION else OWN_CATEGORY),) for r in own]
     for i in range(used):
         first = next(n for n, p in enumerate(placed) if len(p[2]) > i)
@@ -2464,6 +2570,7 @@ def plan_pages(table, rows):
         tmpl = min(fits, key=lambda e: e[1]) if fits else (part[0][0], 2, (), {"default": 1})
         plan_rows.append((SLOT_KEYS[i], tmpl[1], tmpl[2], dict(tmpl[3], category=placed[first][0])))
     settings, writes, cat2, own_refused = _plan_rows(table, plan_rows)
+    writes.update(flag_writes)
     slot_st = [next((s for s in settings if s.key == SLOT_KEYS[i]), None) for i in range(used)]
     if any(s is None for s in slot_st):
         raise MenuSettingError(next(iter(own_refused.values()), "no spare row for the sub-pages"))
@@ -2478,9 +2585,11 @@ def plan_pages(table, rows):
         name = name[:24]
         # the help Custom Code shows for a page names what is on it, by the names its rows show (the owner's too)
         help_text = ", ".join(_caption_for(key, by[key][3], 40).replace(POWER_UP_MARK, "") for key in keys)[:63]
-        inner = [nm for pg, nm in pnames.items() if parents.get(pg) == page and pg != page]
+        inner = [(nm, pg in after) for pg, nm in pnames.items() if parents.get(pg) == page and pg != page]
         if inner:                                   # the folders in it are named too (Simon: "ONE more folder level")
-            help_text = ", ".join(inner + ([help_text] if help_text else []))[:63]
+            # Simon (2026-12-13): in the order the page lists them - the folders after its settings named after them
+            help_text = ", ".join([nm for nm, late in inner if not late] + ([help_text] if help_text else [])
+                                  + [nm for nm, late in inner if late])[:63]
         if phelps.get(page):                        # Simon (2026-12-10): the owner's own help line for the folder
             help_text = " ".join(str(phelps[page]).split())[:FOLDER_HELP_ROOM]
         if page in (OWN_CATEGORY, machine_pg):      # Custom Code or Machine Settings itself: its own name, no move
@@ -2520,11 +2629,11 @@ def plan_pages(table, rows):
             low, kind, (k,), pages=(None, 0)))
     # the game reads the grown copy: the free pages' help on Custom Code goes in it too (the runtime's help pointers are
     # the old table's), their names stay the runtime's (the lines of names are not moved)
-    grow = ((got[0], got[1], count_va, tuple((p, nm, hp, parents[p]) for p, _l, _h, nm, hp in names
+    grow = ((got[0], got[1], count_va, tuple((p, nm, hp, parents[p], p in after) for p, _l, _h, nm, hp in names
                                              if p in new_pages),
              tuple((p, hp) for p, _l, _h, _nm, hp in names if p not in new_pages))
             if new_pages else None)
-    meta = (tree[0], tree[1], tuple(names), grow, tuple(sorted(parents.items())))
+    meta = (tree[0], tree[1], tuple(names), grow, tuple(sorted(parents.items())), tuple(sorted(after)))
     for i, s in enumerate(slot_st):
         out.append(dataclasses.replace(s, pages=places[i] + (OFF_DEFAULT, OFF_MIN, OFF_MAX, kind_off)
                                        + ((meta,) if i == 0 else ())))
@@ -2624,6 +2733,15 @@ def page_parents(settings):
     return {}
 
 
+def pages_after(settings):
+    """The sub-pages *settings* (:func:`plan_pages`) list after their parent page's rows (Simon, 2026-12-13); empty
+    when none (or the game's menu cannot)."""
+    for st in settings:
+        if is_slot(st) and len(st.pages) > 9 and len(st.pages[9]) > 5:
+            return set(st.pages[9][5])
+    return set()
+
+
 #: Simon (2026-12-02): the settings that can be left with no row at a value of their own - every setting kept as a
 #: runtime value (each feature reads that word); EDITION is a row of the game's, and the boot menu's three are kept on
 #: the card by the boot menu (padmenu), so those are not written when left out of the menu
@@ -2675,12 +2793,18 @@ def pages_cfg_text(settings):
     return "\n".join(lines) + "\n"
 
 
-#: the most settings the runtime keeps (pad_mode_runtime.c MSET_N)
-MSET_MAX = 24
+#: the most settings the runtime keeps (pad_mode_runtime.c MSET_N). PAD-2184: 64, more than PAD has (47) - it was 24,
+#: and a map with more on it (DoomWalrus666: 24 on rows, 2 in the Settings panel) lost the last two placed off the card
+#: as "the pages under Special Settings are full"
+MSET_MAX = 64
+#: the bytes of settings.cfg the runtime reads (pad_mode_runtime.c MSET_CFG less its end byte)
+MSET_CFG_MAX = 65535
 #: PAD-1861: why a setting past the sub-pages' room is left off the card (the Service menu tab shows it)
 ROOM_REFUSAL = "the pages under Special Settings are full"
-#: the most pages a Write adds to the game's page table
-MAX_NEW_PAGES = 8
+#: the most pages a Write adds to the game's page table. Simon (2026-12-15: "how hard was that limit?"): the 8 (11
+#: folders with Godzilla LE 1.16's 3 free pages) was ours, not the game's - 30 added pages (33 folders, 3 deep) were
+#: proven in the emulator, every folder listed and opened and its values kept; the runtime names up to MSUB_PAGES
+MAX_NEW_PAGES = 30
 
 
 def page_count_word(table, tree_fn, count):
@@ -2756,6 +2880,9 @@ def page_table_grow(table, writes, grow, at_va):
         struct.pack_into("<I", e, 0, at_va + lines_at + 24 * k)
         struct.pack_into("<I", e, 8, at_va + strs_at + spots[k][1])
         struct.pack_into("<H", e, 12, dad[0] if dad else OWN_CATEGORY)     # Simon: under its parent
+        # Simon (2026-12-13): listed after its parent's rows when the plan says so (AFTER_ROWS_BIT)
+        flags = struct.unpack_from("<H", e, AFTER_ROWS_OFF)[0] & ~AFTER_ROWS_BIT
+        struct.pack_into("<H", e, AFTER_ROWS_OFF, flags | (AFTER_ROWS_BIT if len(dad) > 1 and dad[1] else 0))
         blob += e
     for k in range(len(new)):
         blob += struct.pack("<6I", *([at_va + strs_at + spots[k][0]] * 5 + [0]))

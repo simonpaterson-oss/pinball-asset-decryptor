@@ -44,8 +44,8 @@ from ...core.rawdevice import (SKIP_VERIFY_LOG, FlashCancelled, FlashError,
 from ...core.staged_originals import ORIG_DIR
 from ...core.transcribe import CALLOUTS_CSV
 from ..williams import wpc_extract
-from .formats import (detect_game, find_data_partition, find_game_partition,
-                      is_img_file, read_mbr_partitions)
+from .formats import (detect_game, find_card_layout, find_data_partition,
+                      find_game_partition, is_img_file, read_mbr_partitions)
 from .games import GAME_DB
 from . import mods as M
 from . import video_modes as VM
@@ -90,7 +90,7 @@ _DCS_ZIP_NAME = "cc_113.zip"
 _DCS_ROM_RE = re.compile(r"^s\d+\.rom$", re.IGNORECASE)
 
 # Cactus Canyon's other decoded surfaces (top-level output subdirs):
-#   new_audio/    -- CGC's added music/speech/SFX decoded from ccdata/usb.so
+#   new_audio/    -- every sound the game plays, decoded from ccdata/usb.so
 #   display_art/  -- the 2044 colour images decoded from ccdata/cgc.so
 NEW_AUDIO_SUBDIR = "new_audio"
 # Room Write leaves free on Cactus Canyon's game partition when a longer
@@ -225,12 +225,24 @@ class ExtractPipeline(BasePipeline):
 
         os.makedirs(self.output_dir, exist_ok=True)
 
-        # Locate installer P3 (data) via the MBR — no executor calls needed.
-        data_part = find_data_partition(self.img_path)
-        self._log(
-            f"  Installer P3 at sector {data_part['start_lba']} "
-            f"({data_part['size_bytes'] / (1024 ** 3):.2f} GiB ext4)",
-            "info")
+        # Which kind of card it is, read from what its partitions hold: CGC's
+        # installer (emmc.img inside its data partition) or a card that boots
+        # the game straight from its own partition (PAD-2220: Cactus Canyon
+        # 1.1.7 by Lyman Sheats). Pure Python, no executor calls.
+        layout = _card_layout(self.img_path, game_key)
+        data_part = layout["part"]
+        direct = layout["kind"] == "direct"
+        if direct:
+            self._log(
+                f"  Game partition at sector {data_part['start_lba']} "
+                f"({data_part['size_bytes'] / (1024 ** 3):.2f} GiB ext4): this "
+                f"card boots the game directly, with no CGC installer.",
+                "info")
+        else:
+            self._log(
+                f"  Installer P3 at sector {data_part['start_lba']} "
+                f"({data_part['size_bytes'] / (1024 ** 3):.2f} GiB ext4)",
+                "info")
 
         self._set_phase(1)
         run_id = os.getpid()
@@ -238,72 +250,93 @@ class ExtractPipeline(BasePipeline):
         img_exec = self.executor.to_exec_path(self.img_path)
         p3_exec = f"{stage}/p3.img"
         emmc_exec = f"{stage}/emmc.img"
+        inner_exec = f"{stage}/inner.img"
 
         try:
-            self._log("Extracting installer data partition (P3)...", "info")
-            self._progress(0, 100, "dd P3")
-            self.executor.run(f"mkdir -p {stage} && rm -f {p3_exec}",
-                              timeout=30)
-            # Byte-exact copy (_dd_range): a partition whose size
-            # isn't a whole number of MiB (Pulp Fiction P3 = 4607.998 MiB) would
-            # otherwise lose its sub-MiB tail to whole-MiB rounding, leaving an
-            # ext4 image shorter than its superblock declares ("likely corrupt"
-            # per e2fsck). Harmless for a read-only extract, but the same
-            # rounding in Write corrupts the round-tripped filesystem.
-            self.executor.run(
-                _dd_range(img_exec, p3_exec, data_part['start_bytes'],
-                          data_part['size_bytes']),
-                timeout=900,
-            )
-            self._progress(50, 100, "dump emmc.img")
-            self._log("Dumping emmc.img from P3...", "info")
-            self.executor.run(
-                f"debugfs -R 'dump {EMMC_INNER_PATH} {emmc_exec}' "
-                f"{p3_exec} 2>&1",
-                timeout=900,
-            )
-            emmc_size = int(self.executor.run(
-                _size_cmd(emmc_exec), timeout=10).strip())
-            self._log(
-                f"  emmc.img: {emmc_size / (1024 ** 3):.2f} GiB",
-                "info")
-            # p3.img is fully consumed now (emmc.img has been dumped out
-            # of it) -- free it before staging inner.img so the peak
-            # footprint is emmc.img+inner.img, not p3.img+emmc.img+inner.img.
-            # P3 is the largest layer (3-9 GiB), so dropping it here is what
-            # keeps the WSL /tmp filesystem from filling on the bigger titles
-            # (Pulp Fiction).
-            self.executor.run(f"rm -f {p3_exec}", timeout=30)
-            self._progress(100, 100, "")
-            self._check_cancel()
+            if direct:
+                self._log("Extracting the game partition...", "info")
+                self._progress(0, 100, "dd game partition")
+                self.executor.run(f"mkdir -p {stage} && rm -f {inner_exec}",
+                                  timeout=30)
+                self.executor.run(
+                    _dd_range(img_exec, inner_exec, data_part['start_bytes'],
+                              data_part['size_bytes']),
+                    timeout=_dd_timeout(data_part['size_bytes']),
+                )
+                self._set_phase(2)
+            else:
+                self._log("Extracting installer data partition (P3)...", "info")
+                self._progress(0, 100, "dd P3")
+                self.executor.run(f"mkdir -p {stage} && rm -f {p3_exec}",
+                                  timeout=30)
+                # Byte-exact copy (_dd_range): a partition whose size
+                # isn't a whole number of MiB (Pulp Fiction P3 = 4607.998 MiB) would
+                # otherwise lose its sub-MiB tail to whole-MiB rounding, leaving an
+                # ext4 image shorter than its superblock declares ("likely corrupt"
+                # per e2fsck). Harmless for a read-only extract, but the same
+                # rounding in Write corrupts the round-tripped filesystem.
+                self.executor.run(
+                    _dd_range(img_exec, p3_exec, data_part['start_bytes'],
+                              data_part['size_bytes']),
+                    timeout=_dd_timeout(data_part['size_bytes']),
+                )
+                self._progress(50, 100, "dump emmc.img")
+                self._log("Dumping emmc.img from P3...", "info")
+                self.executor.run(
+                    f"debugfs -R 'dump {EMMC_INNER_PATH} {emmc_exec}' "
+                    f"{p3_exec} 2>&1",
+                    timeout=900,
+                )
+                # debugfs exits 0 when the file isn't there, so look before
+                # measuring it: a card without emmc.img used to end in a raw
+                # "wc: No such file" traceback (PAD-2220).
+                emmc_size = int(self.executor.run(
+                    f"if [ -f {emmc_exec} ]; then {_size_cmd(emmc_exec)}; "
+                    f"else echo 0; fi", timeout=10).strip() or "0")
+                if emmc_size <= 0:
+                    raise PipelineError("Extract",
+                        "The card's installer partition has no emmc.img, or "
+                        "it is empty, so there is no game to extract. The "
+                        "image may be damaged or not a CGC card.")
+                self._log(
+                    f"  emmc.img: {emmc_size / (1024 ** 3):.2f} GiB",
+                    "info")
+                # p3.img is fully consumed now (emmc.img has been dumped out
+                # of it) -- free it before staging inner.img so the peak
+                # footprint is emmc.img+inner.img, not p3.img+emmc.img+inner.img.
+                # P3 is the largest layer (3-9 GiB), so dropping it here is what
+                # keeps the WSL /tmp filesystem from filling on the bigger titles
+                # (Pulp Fiction).
+                self.executor.run(f"rm -f {p3_exec}", timeout=30)
+                self._progress(100, 100, "")
+                self._check_cancel()
 
-            self._set_phase(2)
-            self._log("Locating inner game partition (emmc.img P2)...",
-                      "info")
-            # find_game_partition uses local file - we need to read the MBR
-            # of the emmc.img.  Since it lives in WSL we have to copy just
-            # the first 512 bytes back to host... or stat via executor.
-            # Easier: read the partition table on the executor side.
-            mbr_hex = self.executor.run(
-                f"xxd -s 446 -l 64 -c 64 -p {emmc_exec}", timeout=10).strip()
-            inner_part = _parse_mbr_for_linux(mbr_hex)
-            self._log(
-                f"  emmc P2 at sector {inner_part['start_lba']} "
-                f"({inner_part['size_bytes'] / (1024 ** 3):.2f} GiB ext4)",
-                "info")
+                self._set_phase(2)
+                self._log("Locating inner game partition (emmc.img P2)...",
+                          "info")
+                # find_game_partition uses local file - we need to read the MBR
+                # of the emmc.img.  Since it lives in WSL we have to copy just
+                # the first 512 bytes back to host... or stat via executor.
+                # Easier: read the partition table on the executor side.
+                mbr_hex = self.executor.run(
+                    f"xxd -s 446 -l 64 -c 64 -p {emmc_exec}", timeout=10).strip()
+                inner_part = _parse_mbr_for_linux(mbr_hex)
+                self._log(
+                    f"  emmc P2 at sector {inner_part['start_lba']} "
+                    f"({inner_part['size_bytes'] / (1024 ** 3):.2f} GiB ext4)",
+                    "info")
 
-            inner_exec = f"{stage}/inner.img"
-            self._log("Extracting inner game partition...", "info")
-            self._progress(0, 100, "dd inner")
-            self.executor.run(
-                _dd_range(emmc_exec, inner_exec, inner_part['start_bytes'],
-                          inner_part['size_bytes']),
-                timeout=900,
-            )
-            # emmc.img is consumed too now -- the rest of Extract only reads
-            # inner.img (rdump of the asset subtree).  Free it so the rdump
-            # staging peak is inner.img+assets, not emmc.img+inner.img+assets.
-            self.executor.run(f"rm -f {emmc_exec}", timeout=30)
+                self._log("Extracting inner game partition...", "info")
+                self._progress(0, 100, "dd inner")
+                self.executor.run(
+                    _dd_range(emmc_exec, inner_exec, inner_part['start_bytes'],
+                              inner_part['size_bytes']),
+                    timeout=_dd_timeout(inner_part['size_bytes']),
+                )
+                # emmc.img is consumed too now -- the rest of Extract only reads
+                # inner.img (rdump of the asset subtree).  Free it so the rdump
+                # staging peak is inner.img+assets, not emmc.img+inner.img+assets.
+                self.executor.run(f"rm -f {emmc_exec}", timeout=30)
             self._progress(50, 100, "rdump assets")
             self._log(
                 f"Dumping {info['asset_subtree']!r} to staging...",
@@ -425,6 +458,10 @@ class ExtractPipeline(BasePipeline):
         n = generate_checksums(
             self.output_dir, log_cb=self._log, progress_cb=self._progress,
             exclude_dirs=set(_DERIVED_SUBDIRS))
+        # PAD-2159: the WPC ROM's display text for the Text tab (after the
+        # baseline, so text/ is never listed in it)
+        from . import wpc_text
+        wpc_text.extract_text(self.output_dir, self._log)
 
         dmd_help = ""
         if dmd_results is not None:
@@ -446,17 +483,29 @@ class ExtractPipeline(BasePipeline):
         if dcs_track_count:
             dcs_help = (
                 f"\nDCS streams:    {dcs_track_count}"
-                f"\n  {DCS_SUBDIR}/st_*.wav — the original 1998 Williams DCS "
-                f"audio (music, voice, SFX) from s2-s7.rom, one WAV per stream. "
-                f"Tick Auto-transcribe to map spoken lines to text. Edit a WAV "
-                f"and Write re-encodes it back into the ROMs (DCSEncoder).")
+                f"\n  {DCS_SUBDIR}/st_*.wav — the 1998 Williams sound ROMs "
+                f"(s2-s7.rom), one WAV per stream, for reference. The remake "
+                f"does not play them. To change a sound, edit it in "
+                f"{NEW_AUDIO_SUBDIR}/. Tick Auto-transcribe to map spoken "
+                f"lines to text.")
         if cc_counts:
             if cc_counts.get("new_audio"):
                 dcs_help += (
                     f"\n\nNew audio:      {cc_counts['new_audio']}"
-                    f"\n  {NEW_AUDIO_SUBDIR}/*.wav — CGC's ADDED music, speech, "
-                    f"and SFX (Stampede/Showdown/High-Noon modes, callouts) "
-                    f"from usb.so. Edit a WAV and Write re-packs usb.so.")
+                    f"\n  {NEW_AUDIO_SUBDIR}/*.wav — every sound the game plays: "
+                    f"music, speech and effects, from usb.so. Edit a WAV and "
+                    f"Write packs it back. A longer sound plays to its end.")
+                import glob
+                go = glob.glob(os.path.join(
+                    glob.escape(os.path.join(self.output_dir,
+                                             NEW_AUDIO_SUBDIR)),
+                    "*_mu_GameOverMusic.wav"))
+                if go:
+                    dcs_help += (
+                        f"\n  {os.path.basename(go[0])} is the music at the "
+                        f"end of a game. It starts as the Gold Mine "
+                        f"Multiball song, so you can change either one "
+                        f"alone.")
             if cc_counts.get("art"):
                 dcs_help += (
                     f"\n\nDisplay art:    {cc_counts['art']}"
@@ -472,10 +521,10 @@ class ExtractPipeline(BasePipeline):
 
         self._log("Done.", "success")
         cc_edit_help = ("" if not cc_counts else
-            f"\n\nTo mod Cactus Canyon, edit files under {DCS_SUBDIR}/, "
-            f"{NEW_AUDIO_SUBDIR}/, or {ART_SUBDIR}/ (or any logo/ROM), then use "
-            f"the Write tab — the edits are re-encoded back into their source "
-            f"blobs automatically.")
+            f"\n\nTo mod Cactus Canyon, edit files under "
+            f"{NEW_AUDIO_SUBDIR}/ or {ART_SUBDIR}/ (or any logo), then use "
+            f"the Write tab. Write packs the edits back into the game's "
+            f"files.")
         self._done(True,
             f"{info['display']} assets extracted.\n\n"
             f"Output: {self.output_dir}\n"
@@ -483,7 +532,8 @@ class ExtractPipeline(BasePipeline):
             f"{dmd_help}{dcs_help}"
             f"{cc_edit_help if cc_counts else ''}\n\n"
             f"Modify any audio (.wav / .bnk), ROM, or logo files, then use "
-            f"the Write tab to build a new installer.img.")
+            f"the Write tab to build a new "
+            f"{'card image' if direct else 'installer.img'}.")
 
     def _extract_dmd_assets(self, info):
         """Decode the WPC ROM bundled inside the CGC assets into PNG
@@ -694,9 +744,23 @@ class ExtractPipeline(BasePipeline):
         self._check_cancel()
         self._log("Decoding new audio (usb.so)...", "info")
         out = os.path.join(self.output_dir, NEW_AUDIO_SUBDIR)
+        # PAD-2099: a pin Write can patch gets the end-of-game music as a
+        # WAV of its own, so it can differ from Gold Mine Multiball's song.
+        game_over = False
+        pin_path = os.path.join(self.output_dir, "pin")
+        if os.path.isfile(pin_path):
+            with open(pin_path, "rb") as f:
+                game_over = bool(cc_usb_audio.game_over_patch_state(f.read()))
+            if not game_over:
+                # PAD-2100: say why there is no end-of-game WAV, instead of
+                # leaving the user to look for a file that never comes.
+                self._log("  This game version's end-of-game music can't be "
+                          "given its own file, so it stays the Gold Mine "
+                          "Multiball song.", "warning")
         try:
             n = cc_usb_audio.extract_usb_audio(
-                usb_path, out, log_cb=self._log, progress_cb=self._progress)
+                usb_path, out, log_cb=self._log, progress_cb=self._progress,
+                game_over=game_over)
         except ImportError:
             self._log("  numpy not available — skipping new-audio decode "
                       "(install numpy to enable usb.so audio export).",
@@ -801,6 +865,24 @@ class WritePipeline(BasePipeline):
         self.output_img = output_img
         self.executor = create_executor()
 
+    def _put_custom_modes(self):
+        """PAD-2162: the title's custom modes (the Modes tab) into the project's pad_mods/pad_rules.so/ and
+        launch.sh; the mod build below compiles them. With no modes, an earlier build's files go."""
+        from .. import padrules_modes as RM
+        M = RM.maker("cgm")
+        mk = M.mk()
+        label = M.label_for_extract(self.assets_dir)
+        mode_dir = port = None
+        if label:
+            folder = M.title_dir(label, seed=False)
+            if os.path.isdir(folder) and any(fn.endswith(".mode") for fn in os.listdir(folder)):
+                mode_dir, port = folder, M.load_port(label)
+        try:
+            mk.refresh(self.assets_dir, mode_dir, port, log=self._log)
+        except mk.Refused as e:
+            raise PipelineError("Write", f"{e}. Nothing was written; the "
+                                f"original image is unchanged.")
+
     def _run(self):
         self._set_phase(0)
         self._log("Detecting game...", "info")
@@ -829,6 +911,19 @@ class WritePipeline(BasePipeline):
         except VM.CGCVideoModeError as e:
             raise PipelineError("Write", f"{e} Nothing was written; the "
                                 f"original image is unchanged.")
+        # PAD-2162: the project's custom modes, built into pad_mods/ (and their
+        # preload line into launch.sh) the same way; none clears an earlier build's.
+        self._put_custom_modes()
+        # PAD-2159: the Text tab's edits into the game ROM, before the diff
+        from . import wpc_text
+        try:
+            n_text = wpc_text.apply_text_edits(self.assets_dir, self._log)
+        except (OSError, ValueError) as e:
+            raise PipelineError("Text", f"{e}. Nothing was written; the "
+                                f"original image is unchanged.")
+        if n_text:
+            self._log(f"Text: {n_text} line(s) put into the game program",
+                      "success")
         changed, missing = _diff_assets(self.assets_dir, baseline,
                                         log=self._log)
         # PAD-877: C under pad_mods/ is built for the machine in phase 3,
@@ -859,6 +954,11 @@ class WritePipeline(BasePipeline):
         _verify_executor_tools(self.executor)
         self._check_cancel()
 
+        # Which kind of card this is (PAD-2220): CGC's installer, or a card
+        # that boots the game straight from its own partition. Read from the
+        # source before the long copy, so an unknown card stops at once.
+        self._layout = _card_layout(self.original_img, game_key)
+
         # Copy original -> output.  Patching happens against the copy.
         self._set_phase(1)
         os.makedirs(os.path.dirname(self.output_img) or ".", exist_ok=True)
@@ -880,14 +980,17 @@ class WritePipeline(BasePipeline):
             # ship a card the machine SHELL-ERRORs on.
             self._final_output_verify()
             self._log("Done (no changes applied).", "success")
+            kind = ("card" if self._layout["kind"] == "direct"
+                    else "installer")
             self._done(True,
-                f"{info['display']} installer rebuilt (no modifications).\n\n"
+                f"{info['display']} {kind} rebuilt (no modifications).\n\n"
                 f"Output: {self.output_img}")
             return
 
         # Stage the nested partitions on the executor side.
         self._set_phase(2)
-        data_part = find_data_partition(self.output_img)
+        data_part = self._layout["part"]
+        direct = self._layout["kind"] == "direct"
         run_id = os.getpid()
         stage = _stage_dir_for(run_id, game_key)
         out_exec = self.executor.to_exec_path(self.output_img)
@@ -899,52 +1002,65 @@ class WritePipeline(BasePipeline):
             self.executor.run(f"mkdir -p {stage} && rm -f {p3_exec} "
                               f"{emmc_exec} {inner_exec}", timeout=30)
 
-            self._log("Extracting installer P3 from output .img...", "info")
-            # Byte-exact (_dd_range) — see the matching note in
-            # Extract. Whole-MiB rounding here dropped P3's sub-MiB tail
-            # (Pulp Fiction P3 = 4607.998 MiB), so the round-tripped ext4 came
-            # out shorter than its superblock and the machine froze mounting
-            # /data at power-up.
-            self.executor.run(
-                _dd_range(out_exec, p3_exec, data_part['start_bytes'],
-                          data_part['size_bytes']),
-                timeout=900,
-            )
-            # CGC ships every installer with P3's journal DIRTY (the factory
-            # pulled the card without unmounting; `needs_recovery` is set and
-            # ~64 MB of stale 2024 transactions are pending).  All our edits
-            # below go through debugfs, which bypasses the journal -- so on a
-            # stock-derived P3 the machine's kernel would replay those stale
-            # factory transactions OVER our modifications at its first mount
-            # of /data, reverting /emmc.img's inode to a deleted 0-byte
-            # factory placeholder ("SHELL ERROR", dcfldd has nothing to copy).
-            # Replay + retire the journal here, BEFORE any debugfs touches the
-            # filesystem, so the machine finds nothing to replay.
-            self._replay_stale_journal(
-                p3_exec, "installer data partition (P3)")
-            self.executor.run(
-                f"debugfs -R 'dump {EMMC_INNER_PATH} {emmc_exec}' "
-                f"{p3_exec} 2>&1", timeout=900)
-            # Sanity-floor the dumped payload BEFORE we build on it.  If the
-            # source .img's emmc.img is empty/truncated (RTS's Pulp Fiction
-            # card shipped a 0-byte emmc.img carried straight from a bad
-            # source), the dump is empty too -- and the later staged-vs-
-            # repacked size guard can't catch it (0 == 0 passes).  A real
-            # payload is 2-4 GB; anything under 256 MB is broken.  Abort loudly
-            # here rather than flash a card the machine SHELL-ERRORs on.
-            self._verify_dumped_emmc(emmc_exec)
-            mbr_hex = self.executor.run(
-                f"xxd -s 446 -l 64 -c 64 -p {emmc_exec}", timeout=10).strip()
-            inner_part = _parse_mbr_for_linux(mbr_hex)
-            self.executor.run(
-                _dd_range(emmc_exec, inner_exec, inner_part['start_bytes'],
-                          inner_part['size_bytes']),
-                timeout=900,
-            )
-            # Stock inner game filesystems ship clean today, but this is the
-            # other fs we edit with journal-bypassing debugfs -- same replay
-            # hazard as P3 if any title/version ever ships it dirty.
-            self._replay_stale_journal(inner_exec, "inner game partition")
+            if direct:
+                self._log("Extracting the game partition from output .img...",
+                          "info")
+                self.executor.run(
+                    _dd_range(out_exec, inner_exec, data_part['start_bytes'],
+                              data_part['size_bytes']),
+                    timeout=_dd_timeout(data_part['size_bytes']),
+                )
+                # The game partition is the one we edit and the one the
+                # machine mounts: retire any armed journal before debugfs.
+                self._replay_stale_journal(inner_exec, "game partition")
+                inner_part = data_part
+            else:
+                self._log("Extracting installer P3 from output .img...", "info")
+                # Byte-exact (_dd_range) — see the matching note in
+                # Extract. Whole-MiB rounding here dropped P3's sub-MiB tail
+                # (Pulp Fiction P3 = 4607.998 MiB), so the round-tripped ext4 came
+                # out shorter than its superblock and the machine froze mounting
+                # /data at power-up.
+                self.executor.run(
+                    _dd_range(out_exec, p3_exec, data_part['start_bytes'],
+                              data_part['size_bytes']),
+                    timeout=_dd_timeout(data_part['size_bytes']),
+                )
+                # CGC ships every installer with P3's journal DIRTY (the factory
+                # pulled the card without unmounting; `needs_recovery` is set and
+                # ~64 MB of stale 2024 transactions are pending).  All our edits
+                # below go through debugfs, which bypasses the journal -- so on a
+                # stock-derived P3 the machine's kernel would replay those stale
+                # factory transactions OVER our modifications at its first mount
+                # of /data, reverting /emmc.img's inode to a deleted 0-byte
+                # factory placeholder ("SHELL ERROR", dcfldd has nothing to copy).
+                # Replay + retire the journal here, BEFORE any debugfs touches the
+                # filesystem, so the machine finds nothing to replay.
+                self._replay_stale_journal(
+                    p3_exec, "installer data partition (P3)")
+                self.executor.run(
+                    f"debugfs -R 'dump {EMMC_INNER_PATH} {emmc_exec}' "
+                    f"{p3_exec} 2>&1", timeout=900)
+                # Sanity-floor the dumped payload BEFORE we build on it.  If the
+                # source .img's emmc.img is empty/truncated (RTS's Pulp Fiction
+                # card shipped a 0-byte emmc.img carried straight from a bad
+                # source), the dump is empty too -- and the later staged-vs-
+                # repacked size guard can't catch it (0 == 0 passes).  A real
+                # payload is 2-4 GB; anything under 256 MB is broken.  Abort loudly
+                # here rather than flash a card the machine SHELL-ERRORs on.
+                self._verify_dumped_emmc(emmc_exec)
+                mbr_hex = self.executor.run(
+                    f"xxd -s 446 -l 64 -c 64 -p {emmc_exec}", timeout=10).strip()
+                inner_part = _parse_mbr_for_linux(mbr_hex)
+                self.executor.run(
+                    _dd_range(emmc_exec, inner_exec, inner_part['start_bytes'],
+                              inner_part['size_bytes']),
+                    timeout=_dd_timeout(inner_part['size_bytes']),
+                )
+                # Stock inner game filesystems ship clean today, but this is the
+                # other fs we edit with journal-bypassing debugfs -- same replay
+                # hazard as P3 if any title/version ever ships it dirty.
+                self._replay_stale_journal(inner_exec, "inner game partition")
 
             self._set_phase(3)
             inner_root_to_assets_root = info["asset_subtree"]
@@ -958,6 +1074,9 @@ class WritePipeline(BasePipeline):
             if game_key == "cactus_canyon":
                 self._fit_cc_bank(inner_exec, changed,
                                   inner_root_to_assets_root)
+            else:
+                self._fit_jps_banks(inner_exec, changed,
+                                    inner_root_to_assets_root)
             self._log("Writing modified files into inner ext4 via debugfs...",
                       "info")
             self._write_modified_files(
@@ -968,54 +1087,71 @@ class WritePipeline(BasePipeline):
             # is the one the game actually boots from after install, and until
             # now it shipped unchecked (only the outer P3 was verified).
             self._verify_partition_fs(
-                inner_exec, "inner game partition (emmc P2)")
+                inner_exec, "game partition" if direct
+                else "inner game partition (emmc P2)")
 
-            self._log("Re-packing emmc.img (inner P2 -> emmc.img)...", "info")
-            # Byte-exact seek/count so the inner ext4's sub-MiB tail isn't
-            # dropped (same rounding trap as the extract dd's above).
-            self.executor.run(
-                _dd_range(inner_exec, emmc_exec, 0, inner_part['size_bytes'],
-                          seek=inner_part['start_bytes']), timeout=900)
-
-            self._log("Re-packing installer P3 (emmc.img into P3)...", "info")
-            emmc_meta = _parse_inode_meta(
-                self._inner_stat(p3_exec, EMMC_INNER_PATH))
-            self.executor.run(
-                f"debugfs -w -R 'rm {EMMC_INNER_PATH}' {p3_exec} 2>&1 "
-                f"|| true", timeout=120)
-            self.executor.run(
-                f"debugfs -w -R 'write {emmc_exec} {EMMC_INNER_PATH}' "
-                f"{p3_exec} 2>&1", timeout=900)
-            self._restore_meta(p3_exec, EMMC_INNER_PATH, emmc_meta,
-                               _parse_inode_meta(
-                                   self._inner_stat(p3_exec, EMMC_INNER_PATH)))
-
-            # debugfs `write` exits 0 even when it never created the file or
-            # ran P3 out of space partway.  e2fsck below can't catch that
-            # either: a missing or truncated-but-consistent emmc.img is a
-            # CLEAN filesystem.  On the machine it is exactly what the
-            # installer's `dcfldd if=/data/emmc.img` copy trips over as a
-            # "SHELL ERROR", so check presence + exact byte size here.
-            self._verify_repacked_emmc(p3_exec, emmc_exec)
-
-            # Guard the unguarded debugfs re-pack: a P3 ext4 that ends up
-            # short or inconsistent makes the machine hang mounting /data at
-            # power-up (a dead freeze before pinstall even draws — RTS's Pulp
-            # Fiction card). debugfs exits 0 on such damage, so verify the
-            # re-packed P3 read-only and abort loudly rather than shipping an
-            # image the on-machine kernel can't mount.
-            self._verify_partition_fs(p3_exec, "installer data partition (P3)")
-
-            self._log("Re-packing installer .img (P3 into output)...", "info")
-            try:
+            if direct:
+                self._log("Writing the game partition back into the output "
+                          ".img...", "info")
+                try:
+                    self.executor.run(
+                        _dd_range(inner_exec, out_exec, 0,
+                                  data_part['size_bytes'],
+                                  seek=data_part['start_bytes']),
+                        timeout=_dd_timeout(data_part['size_bytes'], 1800))
+                except Exception:
+                    # A partial write-back leaves a flashable, broken card.
+                    self._quarantine_output()
+                    raise
+            else:
+                self._log("Re-packing emmc.img (inner P2 -> emmc.img)...", "info")
+                # Byte-exact seek/count so the inner ext4's sub-MiB tail isn't
+                # dropped (same rounding trap as the extract dd's above).
                 self.executor.run(
-                    _dd_range(p3_exec, out_exec, 0, data_part['size_bytes'],
-                              seek=data_part['start_bytes']), timeout=1800)
-            except Exception:
-                # A failed/partial write-back leaves the output half-stock,
-                # half-modified: complete-looking, flashable, and broken.
-                self._quarantine_output()
-                raise
+                    _dd_range(inner_exec, emmc_exec, 0, inner_part['size_bytes'],
+                              seek=inner_part['start_bytes']),
+                    timeout=_dd_timeout(inner_part['size_bytes']))
+
+                self._log("Re-packing installer P3 (emmc.img into P3)...", "info")
+                emmc_meta = _parse_inode_meta(
+                    self._inner_stat(p3_exec, EMMC_INNER_PATH))
+                self.executor.run(
+                    f"debugfs -w -R 'rm {EMMC_INNER_PATH}' {p3_exec} 2>&1 "
+                    f"|| true", timeout=120)
+                self.executor.run(
+                    f"debugfs -w -R 'write {emmc_exec} {EMMC_INNER_PATH}' "
+                    f"{p3_exec} 2>&1", timeout=900)
+                self._restore_meta(p3_exec, EMMC_INNER_PATH, emmc_meta,
+                                   _parse_inode_meta(
+                                       self._inner_stat(p3_exec, EMMC_INNER_PATH)))
+
+                # debugfs `write` exits 0 even when it never created the file or
+                # ran P3 out of space partway.  e2fsck below can't catch that
+                # either: a missing or truncated-but-consistent emmc.img is a
+                # CLEAN filesystem.  On the machine it is exactly what the
+                # installer's `dcfldd if=/data/emmc.img` copy trips over as a
+                # "SHELL ERROR", so check presence + exact byte size here.
+                self._verify_repacked_emmc(p3_exec, emmc_exec)
+
+                # Guard the unguarded debugfs re-pack: a P3 ext4 that ends up
+                # short or inconsistent makes the machine hang mounting /data at
+                # power-up (a dead freeze before pinstall even draws — RTS's Pulp
+                # Fiction card). debugfs exits 0 on such damage, so verify the
+                # re-packed P3 read-only and abort loudly rather than shipping an
+                # image the on-machine kernel can't mount.
+                self._verify_partition_fs(p3_exec, "installer data partition (P3)")
+
+                self._log("Re-packing installer .img (P3 into output)...", "info")
+                try:
+                    self.executor.run(
+                        _dd_range(p3_exec, out_exec, 0, data_part['size_bytes'],
+                                  seek=data_part['start_bytes']),
+                        timeout=_dd_timeout(data_part['size_bytes'], 1800))
+                except Exception:
+                    # A failed/partial write-back leaves the output half-stock,
+                    # half-modified: complete-looking, flashable, and broken.
+                    self._quarantine_output()
+                    raise
 
         finally:
             try:
@@ -1030,6 +1166,18 @@ class WritePipeline(BasePipeline):
         self._final_output_verify(expect_clean_journal=True)
 
         self._log("Done.", "success")
+        if direct:
+            self._done(True,
+                f"{info['display']} card rebuilt with "
+                f"{len(changed)} modification(s).\n\n"
+                f"Output: {self.output_img}\n\n"
+                f"This card boots the game directly, with no installer step. "
+                f"Write the whole image to the machine's card: the "
+                f"\"Build / flash SD card...\" button on this Write tab does "
+                f"it (run the app as Administrator), or use Etcher, Rufus (DD "
+                f"mode) or Win32DiskImager. Keep a copy of the card you "
+                f"took out first.")
+            return
         self._done(True,
             f"{info['display']} installer rebuilt with "
             f"{len(changed)} modification(s).\n\n"
@@ -1102,6 +1250,24 @@ class WritePipeline(BasePipeline):
             summary = cc_usb_audio.repack_usb(
                 card_usb, os.path.join(self.assets_dir, NEW_AUDIO_SUBDIR),
                 host, fit=True)
+            # Every sound is back to the card's lengths, so the card's own
+            # scripts time them (PAD-2095).  The bank has no end-of-game
+            # record now, so pin ends the game on the Gold Mine song again
+            # (PAD-2099).
+            pin_host = changed.get("pin")
+            if pin_host and os.path.isfile(pin_host):
+                try:
+                    cc_usb_audio.set_game_over_music(pin_host, False)
+                except cc_usb_audio.UsbAudioError:
+                    pass
+            i2c_host = changed.get("ccdata/i2c.so")
+            if i2c_host:
+                dump = shlex.quote(
+                    f"dump {_quote_dbg(f'{root}/ccdata/i2c.so')} "
+                    f"{_quote_dbg(self.executor.to_exec_path(i2c_host))}")
+                self.executor.run(
+                    f"debugfs -R {dump} {shlex.quote(inner_exec)} 2>&1",
+                    timeout=60)
         finally:
             shutil.rmtree(card, ignore_errors=True)
         self._log(
@@ -1113,8 +1279,78 @@ class WritePipeline(BasePipeline):
         for name, was, now in summary["cut"]:
             self._log(f"    {NEW_AUDIO_SUBDIR}/{name}: {now:.1f} s cut to "
                       f"{was:.1f} s", "warning")
+        if summary.get("game_over_dropped"):
+            self._log("    The end of the game plays the Gold Mine Multiball "
+                      "song again, as there is no room for its own music.",
+                      "warning")
         self._log("  Shorter files fit: about 10 s of sound per MB.",
                   "warning")
+
+    def _fit_jps_banks(self, inner_exec, changed, inner_root):
+        """Cut Pulp Fiction's longer sounds back if the card has no room.
+
+        The repack pre-step let each replacement keep its own length, so a
+        ``data/*.bnk`` grows with a longer one (PAD-2161).  Like Cactus
+        Canyon's bank, it may only grow while :data:`CC_BANK_HEADROOM` of
+        the game partition stays free.  Past that, every grown bank is
+        rebuilt from the card's own copy with each replacement fitted to its
+        original length, and each cut is named in the log.
+        """
+        from .jps_bnk import repack_bnk
+        root = inner_root.rstrip("/")
+
+        def card_size(r):
+            m = re.search(r"\bSize:\s*(\d+)",
+                          self._inner_stat(inner_exec, f"{root}/{r}"))
+            return int(m.group(1)) if m else 0
+
+        sizes = {r: card_size(r) for r in changed}
+        banks = [r for r, p in changed.items()
+                 if r.lower().endswith(".bnk") and os.path.isfile(p)
+                 and os.path.getsize(p) > sizes[r]
+                 and os.path.isdir(p[:-4])]
+        if not banks:
+            return
+        grow = sum(max(0, os.path.getsize(p) - sizes[r])
+                   for r, p in changed.items() if os.path.isfile(p))
+        stats = self.executor.run(
+            f"debugfs -R stats {shlex.quote(inner_exec)} 2>&1", timeout=60)
+        free = re.search(r"^Free blocks:\s*(\d+)", stats, re.M)
+        bsize = re.search(r"^Block size:\s*(\d+)", stats, re.M)
+        if not (free and bsize):
+            raise PipelineError("Write",
+                f"Could not read the game partition's free space "
+                f"(debugfs stats):\n{stats.strip()[:400]}")
+        free = int(free.group(1)) * int(bsize.group(1))
+        mb = 1024 * 1024
+        if grow + CC_BANK_HEADROOM <= free:
+            self._log(
+                f"  The sound banks grow by {grow / mb:.1f} MB for the "
+                f"longer sounds; {(free - grow) / mb:.1f} MB of the card's "
+                f"game partition stays free.", "info")
+            return
+        self._log(
+            f"  The longer sounds need {grow / mb:.1f} MB more on the card, "
+            f"but its game partition has {free / mb:.1f} MB free and "
+            f"{CC_BANK_HEADROOM // mb} MB of that must stay free for the "
+            f"machine. Each was cut to its original length instead.",
+            "warning")
+        card = pad_temp.mkdtemp(prefix="pad_pf_bnk_")
+        try:
+            for rel in banks:
+                host = changed[rel]
+                card_bnk = os.path.join(card, os.path.basename(host))
+                dump = shlex.quote(
+                    f"dump {_quote_dbg(f'{root}/{rel}')} "
+                    f"{_quote_dbg(self.executor.to_exec_path(card_bnk))}")
+                self.executor.run(
+                    f"debugfs -R {dump} {shlex.quote(inner_exec)} 2>&1",
+                    timeout=600)
+                summary = repack_bnk(card_bnk, host[:-4], host)
+                for note in summary.get("clamp_notes", []):
+                    self._log(f"    {rel}: {note}", "warning")
+        finally:
+            shutil.rmtree(card, ignore_errors=True)
 
     def _inner_stat(self, inner_exec, path):
         cmd = shlex.quote(f"stat {_quote_dbg(path)}")
@@ -1544,10 +1780,20 @@ class WritePipeline(BasePipeline):
         exactly what a factory card ships and installs fine.
         """
         from ..stern.ext4 import Ext4Error, Ext4Reader
+        layout = getattr(self, "_layout", None)
+        if layout is None:
+            try:
+                layout = _card_layout(self.output_img,
+                                      detect_game(self.output_img))
+            except PipelineError:
+                layout = {"kind": "installer", "part": None}
+        if layout["kind"] == "direct":
+            return self._verify_output_game_partition(
+                layout, expect_clean_journal)
         self._log("Verifying finished payload (output emmc.img)...", "info")
         recover_armed = None
         try:
-            data_part = find_data_partition(self.output_img)
+            data_part = layout["part"] or find_data_partition(self.output_img)
             with open(self.output_img, "rb") as f:
                 if expect_clean_journal:
                     f.seek(data_part["start_bytes"] + 1024)
@@ -1596,6 +1842,42 @@ class WritePipeline(BasePipeline):
         self._log(
             f"  Output payload OK ({size / 1024 ** 3:.2f} GiB emmc.img).",
             "success")
+
+    def _verify_output_game_partition(self, layout, expect_clean_journal):
+        """The finished-output check for a card that boots the game from its
+        own partition (PAD-2220): no emmc.img to measure, so read the game
+        partition back and make sure it still holds the game, and, on a
+        modified build, that its ext4 journal is not armed (the machine would
+        replay it over this build's debugfs edits at first mount)."""
+        from ..stern.ext4 import Ext4Error, Ext4Reader
+        from .formats import _ext4_lookup
+        self._log("Verifying finished game partition...", "info")
+        part = layout["part"]
+        try:
+            with open(self.output_img, "rb") as f:
+                f.seek(part["start_bytes"] + 1024)
+                sb = f.read(1024)
+                armed = (sb[0x38:0x3A] == b"\x53\xEF" and bool(
+                    struct.unpack("<I", sb[0x60:0x64])[0] & 0x0004))
+                r = Ext4Reader(f, part["start_bytes"], part["size_bytes"])
+                found = _ext4_lookup(r, layout.get("game_path") or "/")
+        except (Ext4Error, OSError, ValueError) as e:
+            self._log(f"  (game partition verify skipped: {e})", "info")
+            return
+        if expect_clean_journal and armed:
+            raise PipelineError("Verify",
+                "The finished card's game partition still has an armed ext4 "
+                "journal (needs_recovery). At first start the machine would "
+                "replay it over this build's changes. The build was stopped; "
+                "do not flash this image.")
+        if not found:
+            raise PipelineError("Verify",
+                f"The finished card's game partition no longer holds "
+                f"{layout.get('game_path')}, so the machine would not start "
+                f"the game. The build was stopped; do not flash this image.")
+        self._log(
+            f"  Output game partition OK "
+            f"({part['size_bytes'] / 1024 ** 3:.2f} GiB).", "success")
 
     def _verify_dumped_emmc(self, emmc_exec):
         """Reject an empty/truncated emmc.img dumped out of the source P3.
@@ -1845,6 +2127,26 @@ class FlashImagePipeline(BasePipeline):
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _card_layout(img_path, game_key):
+    """:func:`formats.find_card_layout` for the pipelines (PAD-2220).
+
+    A layout the probe could not read falls back to the old rule, the
+    highest-LBA Linux partition as CGC's installer data partition. A direct
+    card also carries ``game_path``, the game folder its partition must hold.
+    A card that is neither kind stops with the probe's plain message."""
+    try:
+        layout = find_card_layout(img_path, game_key)
+    except ValueError as e:
+        raise PipelineError("Detect", str(e))
+    if layout["kind"] == "unknown":
+        return {"kind": "installer", "part": find_data_partition(img_path)}
+    if layout["kind"] == "direct":
+        info = GAME_DB.get(game_key) or {}
+        layout["game_path"] = (f"{info.get('asset_subtree', '')}/"
+                               f"{info.get('data_dir', '')}").rstrip("/")
+    return layout
+
+
 def _parse_mbr_for_linux(hex_str):
     """Parse a 64-byte MBR partition table (hex-encoded) and return the
     first Linux (0x83) entry as a dict matching :func:`read_mbr_partitions`.
@@ -1987,6 +2289,12 @@ def _diff_assets(assets_dir, baseline, log=None):
     # the project's video modes (PAD-1676): built into pad_mods/, never shipped.
     _skip_top = (set(_DERIVED_SUBDIRS) | {ORIG_DIR} | set(NON_ASSET_DIRS)
                  | {M.MODS_DIR, VM.MODES_DIR})
+    # PAD-2159: the Text tab's text/strings.tsv is the app's, not the game's
+    # (unless the game ships a text/ folder of its own)
+    from ...core.text_manifest import RELDIR as _TEXT_DIR
+    if not any(r.replace("\\", "/").startswith(_TEXT_DIR + "/")
+               for r in baseline):
+        _skip_top.add(_TEXT_DIR)
     # Directories the inner ext4 is known to have -- every directory the
     # baseline lists a file in, plus the assets root.  A new file anywhere
     # else ships too (a mod's own ``custom_modes/mod.c`` or ``lib/custom.so``,
@@ -2089,6 +2397,16 @@ def _repack_modified_jps_bnks(assets_dir, baseline=None, log=None):
     byte-for-byte build that reported success while dropping the mod.
     """
     from .jps_bnk import repack_bnk
+    from ...core.audio_cut import cut_check
+    # A replacement keeps its own length unless the user ticked "Cut to the
+    # original's length" for it (or for all); the repack rewrites the
+    # bank's sound list to match (PAD-2161).  _fit_jps_banks cuts them back
+    # if the card hasn't the room.
+    cut = cut_check(assets_dir)
+
+    def grow(wav_path):
+        return not cut(os.path.relpath(wav_path, assets_dir))
+
     decoded_subdir_files = set()
     for dirpath, dirnames, filenames in os.walk(assets_dir):
         for d in dirnames:
@@ -2142,7 +2460,8 @@ def _repack_modified_jps_bnks(assets_dir, baseline=None, log=None):
             # verbatim, so calling it is safe even if our gate is imprecise.
             tmp_path = bnk_sibling + ".repack_tmp"
             try:
-                summary = repack_bnk(bnk_sibling, subdir_path, tmp_path)
+                summary = repack_bnk(bnk_sibling, subdir_path, tmp_path,
+                                     grow=grow)
             except Exception as e:
                 if os.path.exists(tmp_path):
                     try:
@@ -2195,10 +2514,13 @@ def _repack_modified_jps_bnks(assets_dir, baseline=None, log=None):
                     f"stray WAVs that don't belong to this bank, and "
                     f"build again.")
             if summary.get("modified_count", 0) > 0:
-                # Surface any length clamp -- a music replacement longer or
-                # shorter than the stock slot is trimmed/padded to fit (JPS
-                # slots are fixed-length), and the user should know their
-                # clip was cut rather than think the tool misbehaved.
+                # Surface any length clamp -- a replacement fitted to the
+                # stock length is cut or padded, and the user should know
+                # their clip was cut rather than think the tool misbehaved.
+                if summary.get("grown") and log:
+                    n = len(summary["grown"])
+                    log(f"  {d}: {n} sound{'s' if n != 1 else ''} keep "
+                        f"their own length.", "info")
                 for note in summary.get("clamp_notes", []):
                     if log:
                         log(f"  Note: {note}.", "warning")
@@ -2228,6 +2550,71 @@ def _repack_modified_jps_bnks(assets_dir, baseline=None, log=None):
     return decoded_subdir_files
 
 
+def _retime_cc_scripts(assets_dir, before, after, log=None):
+    """Let Cactus Canyon play each sound whose length changed to its end.
+
+    The game plays every sound from a script in ``ccdata/i2c.so`` that waits
+    the stock sound's length before it moves on or loops, so a longer song
+    was cut (a music loop started over) at the old length (PAD-2095).  The
+    scripts are moved on by each sound's change; a failure leaves them as
+    they were and says so.
+    """
+    from . import cc_usb_audio
+    changes = cc_usb_audio.frame_changes(before, after)
+    i2c = os.path.join(assets_dir, "ccdata", "i2c.so")
+    if not changes or not os.path.isfile(i2c):
+        return
+    try:
+        res = cc_usb_audio.retime_scripts_file(i2c, changes)
+    except Exception as e:
+        if log:
+            log(f"  Could not update the game's sound timing in "
+                f"ccdata/i2c.so ({e}). Longer sounds will stop at their "
+                f"old length.", "warning")
+        return
+    if not log:
+        return
+    if res["retimed"]:
+        log(f"  The game now plays {len(res['retimed'])} changed sound(s) "
+            f"to their new length before it moves on.", "info")
+    for rec in res["capped"]:
+        log(f"  Sound {rec:04d} is longer than the game can wait for "
+            f"(8 min 23 s); it stops there.", "warning")
+
+
+def _split_cc_game_over(assets_dir, split, before, after, log=None):
+    """Give Cactus Canyon's end of game the music record Write just added.
+
+    The game ends on music command 8, Gold Mine Multiball's song, so the
+    two could only change together (PAD-2099).  i2c.so gets a command that
+    plays the new record the way command 8 plays the song, then pin's
+    end-of-game routine is pointed at it; pin is left alone if the script
+    could not be added, so the game never ends on a command with no sound.
+    """
+    from . import cc_usb_audio
+    i2c = os.path.join(assets_dir, "ccdata", "i2c.so")
+    pin = os.path.join(assets_dir, "pin")
+    rec, gm = split["record"], split["gold_mine"]
+    try:
+        with open(i2c, "rb") as f:
+            data = f.read()
+        new = cc_usb_audio.add_game_over_script(
+            data, rec, gm, before[gm], after[rec])
+        if new != data:
+            with open(i2c, "wb") as f:
+                f.write(new)
+        cc_usb_audio.set_game_over_music(pin, True)
+    except Exception as e:
+        if log:
+            log(f"  Could not give the end of the game its own music ({e}). "
+                f"It plays the Gold Mine Multiball song.", "warning")
+        return
+    if log:
+        log(f"  The end of the game now plays {NEW_AUDIO_SUBDIR}/"
+            f"{rec:04d}_{cc_usb_audio.GAME_OVER_NAME} instead of the Gold "
+            f"Mine Multiball song.", "info")
+
+
 def _repack_modified_cc_assets(assets_dir, log=None):
     """Re-encode edited Cactus Canyon decoded assets back into their source
     eMMC blobs, in place, so the Write diff picks the blobs up as changed.
@@ -2253,7 +2640,14 @@ def _repack_modified_cc_assets(assets_dir, log=None):
     if os.path.isdir(data_rom) and os.path.isdir(dcs_dir):
         try:
             from . import cc_dcs
-            cc_dcs.repack(data_rom, dcs_dir, data_rom, log_cb=log)
+            done = cc_dcs.repack(data_rom, dcs_dir, data_rom, log_cb=log)
+            # The remake's program never opens s*.rom (PAD-2095: it plays
+            # every sound from usb.so), so an edit here is not heard.
+            if log and (done or {}).get("modified_count"):
+                log(f"  The remake does not play the sound ROMs, so the "
+                    f"{done['modified_count']} sound(s) changed in "
+                    f"{DCS_SUBDIR}/ will not be heard. Change the sound in "
+                    f"{NEW_AUDIO_SUBDIR}/ instead.", "warning")
         except Exception as e:
             # Said out loud (PAD-919): a blob that could not be rebuilt
             # ships stock, so the user's edits are NOT on the card.
@@ -2270,11 +2664,17 @@ def _repack_modified_cc_assets(assets_dir, log=None):
             tmp = usb_so + ".repack_tmp"
             summary = cc_usb_audio.repack_usb(usb_so, new_audio, tmp, log_cb=log)
             if summary.get("modified_count", 0) > 0 and os.path.isfile(tmp):
+                before = cc_usb_audio.usb_record_frames(usb_so)
+                after = cc_usb_audio.usb_record_frames(tmp)
                 os.replace(tmp, usb_so)
                 if log:
                     for name, was, now in summary["longer"]:
                         log(f"  {NEW_AUDIO_SUBDIR}/{name} plays "
                             f"{now:.1f} s (was {was:.1f} s).", "info")
+                if summary.get("game_over"):
+                    _split_cc_game_over(assets_dir, summary["game_over"],
+                                        before, after, log)
+                _retime_cc_scripts(assets_dir, before, after, log)
             elif os.path.exists(tmp):
                 os.remove(tmp)
         except Exception as e:
@@ -2492,6 +2892,14 @@ def _pow2_dividing(*values, cap=1 << 20):
     return b
 
 
+def _dd_timeout(size, floor=900):
+    """Seconds to allow a :func:`_dd_range` copy of *size* bytes: at least *floor*, and at
+    least one second per MiB. A card image on a slow USB drive or a network share reaches
+    Linux at a few MB/s, and a flat 15 minutes failed a 3 GiB partition copied at under
+    3.6 MB/s (PAD-2124, Cactus Canyon from D: through WSL at 2 MB/s)."""
+    return max(int(floor), int(size or 0) // (1 << 20))
+
+
 def _dd_range(src, dst, start, size, seek=0):
     """A shell command copying *size* bytes of *src* from byte *start* into
     *dst* at byte *seek*, exactly - partitions are not whole MiB (Pulp
@@ -2508,6 +2916,8 @@ def _dd_range(src, dst, start, size, seek=0):
                 f"skip={(start + off) // bs} seek={(seek + off) // bs} "
                 f"count={n} conv=notrunc")
     bs = _pow2_dividing(start, seek)
+    if bs < _DD_STREAM_BELOW and size >= 2 * _MIB:
+        return _dd_stream(src, dst, start, size, seek)
     head = size // bs * bs
     cmds = [dd(0, bs, head // bs)] if head else []
     tail = size - head
@@ -2515,6 +2925,39 @@ def _dd_range(src, dst, start, size, seek=0):
         tbs = _pow2_dividing(start + head, seek + head, tail)
         cmds.append(dd(head, tbs, tail // tbs))
     return " && ".join(cmds) or "true"
+
+
+_MIB = 1 << 20
+#: Offsets dividing only by blocks smaller than this are copied by
+#: :func:`_dd_stream` instead.
+_DD_STREAM_BELOW = 64 << 10
+
+
+def _dd_stream(src, dst, start, size, seek):
+    """:func:`_dd_range` for offsets on an odd sector (PAD-2220: Cactus
+    Canyon 1.1.7's game partition starts at sector 65537). Moving blocks
+    that both offsets divide meant 512-byte blocks, and 2 GiB read from
+    /mnt/d 512 bytes at a time took twelve minutes.
+
+    Every dd here shares one open input and one open output, so each starts
+    where the one before stopped: the first positions both ends (skip/seek
+    in blocks its own offset divides) and copies up to 1 MiB, the next
+    copies whole MiBs, the last the tail. Plain POSIX dd still (no GNU
+    *_bytes flags, PAD-571), and ``1<>`` opens *dst* without truncating it."""
+    ib = _pow2_dividing(start)
+    ob = _pow2_dividing(seek)
+    head = (-start) % _MIB or _MIB          # a multiple of ib, at most 1 MiB
+    mid = (size - head) // _MIB
+    tail = size - head - mid * _MIB
+    cmds = [f"dd ibs={ib} obs={ob} skip={start // ib} seek={seek // ob} "
+            f"count={head // ib} conv=notrunc"]
+    if mid:
+        cmds.append(f"dd bs={_MIB} count={mid}")
+    if tail:
+        tb = _pow2_dividing(tail)
+        cmds.append(f"dd bs={tb} count={tail // tb}")
+    return (f"( {' && '.join(cmds)} ) < {shlex.quote(src)} "
+            f"1<> {shlex.quote(dst)}")
 
 
 def _size_cmd(path):

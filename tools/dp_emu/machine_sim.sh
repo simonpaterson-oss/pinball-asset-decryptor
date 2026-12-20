@@ -39,7 +39,7 @@ LOG=$OUT/machine_sim.log
 say() { echo "$*" | tee -a "$LOG"; }
 verdict() { say "VERDICT: $*"; cleanup; [ "${1%% *}" = PASS ]; exit $?; }
 cleanup() {
-    pkill -f "^\./start fakepinproc" 2>/dev/null
+    pkill -f "^\./start(\.game)? fakepinproc" 2>/dev/null
     pkill -f "dpprocsw L=" 2>/dev/null
     pkill -f "dpselect --input pipe" 2>/dev/null
     [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null
@@ -169,7 +169,7 @@ power_up() {        # power_up <tag>
 shot() { ffmpeg -loglevel error -y -f x11grab -video_size 1366x768 -i "$DISP+0,0" -frames:v 1 "$OUT/$1.png"; }
 game_cwd() {        # the folder the running game was started in
     local p
-    for p in $(pgrep -f '^\./start fakepinproc'); do readlink "/proc/$p/cwd"; done | sort -u | head -1
+    for p in $(pgrep -f '^\./start(\.game)? fakepinproc'); do readlink "/proc/$p/cwd"; done | sort -u | head -1
 }
 wait_menu() {
     local i
@@ -222,7 +222,7 @@ say "4. RIGHT + START: $B1 ($(sed -n 's/.*making it from \([^ ]*\) .*/\1/p' "$G/
 cp "$G/$V/pad/padselect.log" "$OUT/padselect_1.log"; cp "$G/$V/pad/dpselect.log" "$OUT/dpselect_1.log"
 # PAD-1677: an update carrying a video mode (mkdpmulti --video-mode): the launcher preloads the door, and the
 # runtime is up inside the running game, in both its processes
-if [ -d "$G/$V/pad/vm" ]; then
+if ls "$G/$V/pad/vm/"*.vmcfg >/dev/null 2>&1; then
     grep -q "video mode: .*preloaded" "$G/$V/pad/padselect.log" || verdict "FAIL the launcher did not preload the video mode"
     for _ in $(seq 1 60); do grep -q "ready in the screen" "$G/$V/pad/vm/padvm.log" 2>/dev/null && break; sleep 1; done
     grep -q "ready in the rules' process" "$G/$V/pad/vm/padvm.log" 2>/dev/null \
@@ -231,9 +231,21 @@ if [ -d "$G/$V/pad/vm" ]; then
     cp "$G/$V/pad/vm/padvm.log" "$OUT/padvm_1.log"
     say "4. the video mode's runtime is up in $B1: $(grep -c ready "$G/$V/pad/vm/padvm.log") process(es) ready"
 fi
+# PAD-2155: an update carrying custom modes (mkdpmulti --modes): the modes runtime joins the running game, with the
+# modes from the card's own pad/vm/modes
+if [ -d "$G/$V/pad/vm/modes" ]; then
+    ML=$G/$V/pad/vm/padmodes.log
+    for _ in $(seq 1 60); do grep -q "PadModes joined" "$ML" 2>/dev/null && break; sleep 1; done
+    grep -q "PadModes joined" "$ML" 2>/dev/null \
+        || verdict "FAIL the custom modes did not join the game ($(tail -2 "$ML" 2>/dev/null))"
+    grep -q "custom mode(s) from $G/$V/pad/vm/modes" "$ML" \
+        || verdict "FAIL the modes were not read from the card's pad/vm/modes"
+    cp "$ML" "$OUT/padmodes_1.log"
+    say "4. the custom modes are in $B1: $(sed -n 's/.*PadModes joined [^:]*: \([0-9]*\) custom.*/\1/p' "$ML" | tail -1) mode(s) from pad/vm/modes"
+fi
 
 # ---- 5. the next power-up: nothing pressed ------------------------------------------
-pkill -f "^\./start fakepinproc"; sleep 2
+pkill -f "^\./start(\.game)? fakepinproc"; sleep 2
 pkill -f "bash $G/run.sh" 2>/dev/null
 power_up 2
 wait_menu || verdict "FAIL the menu did not come back at the second power-up"

@@ -136,6 +136,11 @@ A mode written in C (a code mode) is still built with `build_mode.sh`; to keep t
 mode files working beside it, build them into one object:
 `build_mode.sh -o mode.so my_mode.c mode_file.c`.
 
+A mode folder may also hold `notes.md` (PAD-2221): the words its maker types on the
+Modes tab's **Notes** page. The build never reads it, so it never changes
+`modes_fingerprint` or a code mode's object key, and a notes edit rebuilds nothing.
+Duplicate, Copy to…, Save / load and the card's modes bundle carry it with the rest of the folder.
+
 The tab's **Try it** does the loop above for you: it builds the modes into an override set
 with Write's own code (the card's own scenes, a mode's own sounds, the patched game
 program), puts the object in the guest as
@@ -1616,7 +1621,7 @@ of ball (still BALL 1, the mode still running), shots scored on the saved ball, 
 ended the ball (`END (ball ended)`). The control ended the ball on its first drain. A build counts only
 when both hold.
 
-Not proven, so greyed: Godzilla LE 1.16, Iron Maiden LE 1.16 and TMNT LE 1.59 (the save came back as asked,
+Not proven, so greyed: Godzilla LE 1.16, Iron Maiden LE 1.16, TMNT LE 1.59 and Transformers LE 1.00 (the save came back as asked,
 but a drain 40 s after it was given back too, so on those builds, at least in the rig, the save outlasts
 what was asked); Venom LE 1.07 (its control's first drain never ended the ball); Elvira 1.13 and Deadpool LE
 1.14 (no game started in the rig). Not measured anywhere: a machine; a mode's ball save beside the game's
@@ -4886,6 +4891,31 @@ offered: the older builds no card is left of to run (Stern keeps only the curren
 did not end the ball on a lone drain): the follower ends with the ball, as every mode does, and plays no outro then;
 a plain-C mode's completion ending it (the same COMPLETED audit or flag PAD-747's sweep saw).
 
+## Mode Select: the player picks the mode (PAD-2107)
+
+A tester asked for "a mode select screen (ie: Godzilla battle select)" on a game that has none. A mode file that
+starts on `select` keeps its trigger, but meeting the count opens MODE SELECT instead of starting the mode:
+
+```
+name           POWERSLAVE
+trigger        0x00000400 1          # the scoop, once
+starts_on      select
+select_title   PICK YOUR BATTLE      # the heading; none = CHOOSE A MODE
+```
+
+- **The list.** Every valid `select` mode whose count that shot met (and that may start: its starts, cooldown,
+  `after` and `also`) is listed, up to 12, five rows on the screen at a time. Give the modes on one list the same
+  trigger. The heading is the first listed mode's `select_title`.
+- **The pick.** The flipper buttons move (and wrap), Action or Start picks; after 10 s the highlighted mode is
+  taken. While the list is up the buttons are hidden from the game (`pm_button_hide`) and, where the title can
+  (`PM_CAN_SCOOP`), the ball is held in the scoop (`pm_scoop_hold`, 9 s then). The picked mode starts as from its
+  trigger; the trigger counts of every mode listed are cleared for that player.
+- **Closing.** The ball ending, the game ending or another player up closes the list with nothing started. A mode
+  already running when the shot is made keeps the list shut (the trigger counts stay met).
+- **The screen.** The Modes tab writes the panel as a menu (`mode_menus.py`, node `PadMode_modeselect_Menu1` in the
+  hud scene) whenever a form mode starts on select. A card without those screens still picks, unseen.
+- **The log.** `mode select: open N modes ...`, then `mode select: picked i of N, NAME (why, after X ms)`.
+
 ## A mode in the game's Challenge list (PAD-615)
 
 Stern's framework has a **Player Challenge** game on every Spike 2 title: the player picks it on the game's own
@@ -6673,6 +6703,14 @@ switch as the switch drain has it), 0 when none does, -1 where the port knows ne
 ball is served enters on the first step it reads 1: some games launch a served ball by themselves about half a second
 later (Rush, Godzilla), and from the enter on that launch is held.
 
+`pm_trough_hold(1)` keeps drained balls in the trough, for the mode that has the whole game (`pm_own_game`). The
+game's drain is answered as handled, so a drain serves no ball and ends no ball, and a drain to one arms no ball save.
+A ball save already running still serves. The next serve the mode asks for (`pm_ball_save`, `pm_multiball_start`)
+brings a ball back out, and `pm_trough_hold(0)` gives the drain back to the game. `pm_trough_kept()` is 1 while the
+hold is on and no ball is in play. It is refused (0) with no game, a tilt, or no drain hook, and given back by itself
+when the mode ends or gives the game back. The split flipper battle keeps the ball there through its combos, so no ball
+waits in the shooter lane while the players press their buttons (PAD-2078). Spike 2 only.
+
 A part a port lacks is missing from the bits: a title with no scoop line holds the ball in the shooter lane only; the
 ball search is put off where the port names `ball_search_delay` (12 of the ports today). Uncanny X-Men's game does not
 search with the ball in the lane. Spike 2 only for now.
@@ -6749,6 +6787,11 @@ or the game's end). So the game ends after the last teammate's last ball.
   challenge game keeps its own (PAD-640/663: the record in `/dump/pad_challenge_scores`, HIGHEST SCORES' first entry
   pointed at it for the game's end, the game's own records shut for that game). The attract champion pages show
   each board that has a champion.
+- **ENHANCED STANDARD's board (PAD-2092, DoomWalrus666: "high scores for co-op, teams, and other alternative
+  modes"):** a one-player game whose characters' abilities hold (ENHANCED STANDARD, STANDARD taken ENHANCED on the
+  chooser, a team of one) goes on an `ENHANCED STANDARD` board the same way, at the game's end (`coop_scores_end`,
+  first in `chg_scores_wrap`). NORMAL and CHARACTERS (no ability) stay on the game's own boards, as they stay on
+  Insider Connected; a challenge keeps the boards it had. Its players compete, so only the best is asked for initials.
 - **Every teammate's initials (PAD-1441, DoomWalrus666: "the high score is attributed only to player 1"):** the
   end-of-game function walks a category's entry list and, for each entry, files the best player not filed in it yet
   who beats it, asking that player for initials first (its own screen, `PLAYER n - ENTER INITIALS`, once a game;
@@ -7731,7 +7774,17 @@ the runtime (`wifiqr on`, and `only` on a card with no modes). A shipped port of
 the card's own program when the card is written (`mode_write.with_wifi_qr`); a derived port from port_derive.
 
 Proven on the emulator (Godzilla Pro 1.16): the Android code above, scanned in the operator menu, kept by the game as
-`TS:Home Net;P:secret123;`; Stern's own `REG:T:WPA;S:..;P:..;` kept as it came. Spike 2 only for now.
+`TS:Home Net;P:secret123;`; Stern's own `REG:T:WPA;S:..;P:..;` kept as it came.
+
+**Spike 3 (PAD-2143).** The same store in the 64-bit program: `store(x0 = bytes, w1 = length (u16), w2 bit 0 = in the
+menu)`, opening `tbz w2, #0` to a `mov wN, #'X'` with `mov wN, #'T'` after it, and assigning the std::string whose
+address the parser's caller passes in `x1`. portwifi.lines_a64 finds it from the parser (the one function using
+`REG:T:WPA`) and that string: one store on every Spike 3 build in the library. It opens with `adrp`, which
+hook_a64.h's `hook_wrap_at` moves. The runtime reads only the length's 16 bits and bit 0 of the menu flag there (the
+rest of those registers is whatever the caller left). On `/games/pad/padmode/` beside mode64.so, `wifiqr.cfg` is read
+as on Spike 2; spike3_modes.wifi_wanted puts it on the card. A title with no Spike 3 port (AC/DC Remastered) cannot
+have it: no runtime reaches its game. Proven on the Spike 3 emulator (Pokemon LE 0.88, Walking Dead Remastered LE
+0.92): a phone's code handed to the wrapped store is kept in Stern's layout.
 
 ## Prolonged Competition (PAD-1041)
 

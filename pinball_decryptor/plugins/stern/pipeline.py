@@ -219,8 +219,8 @@ def _write_summary_with_modes(counts, modes):
     # PAD-1462: the themes with pictures of their own (Simon: a Write of theme changes alone said "no changes")
     themes = list((modes or {}).get("themes") or ())
     if themes:
-        clips = (clips + " and " if clips else "") + "the pictures of %d theme(s) (%s)" % (
-            len(themes), ", ".join(themes))
+        # themes may hold a video look or a music mode and no pictures (Simon, 2026-12-16): name them as themes
+        clips = (clips + " and " if clips else "") + "%d theme(s) (%s)" % (len(themes), ", ".join(themes))
     if not names:
         base = _write_summary(counts)
         if not clips:
@@ -621,6 +621,17 @@ def _without_hidden_data(assets_dir, log):
         log("Hidden personal data removed from %d replaced file(s) before the Write." % n, "info")
 
 
+def _defaults_staged(assets_dir):
+    """PAD-2112: True when the Defaults tab staged changes for *assets_dir* (settings, the topper, the coin door ...).
+    The app bakes them into the card once it is built, so a Write with nothing else to change still builds the card
+    (the reporter only wanted the topper treated as installed and got "Nothing to write")."""
+    try:
+        from ...core import staged_changes
+        return bool(staged_changes.defaults_staged(assets_dir))
+    except Exception:                                   # noqa: BLE001 - no record, no Defaults
+        return False
+
+
 class SternWritePipeline(BasePipeline):
     """Re-encode edited WAVs back into a copy of the card image (size-neutral)."""
 
@@ -732,7 +743,7 @@ class SternWritePipeline(BasePipeline):
     def _run_write(self):
         self._set_phase(0)  # Detect
         self.plan.step("detect")
-        from ...core import bluetooth_card, remote_buttons, ssh_card, wifi_card
+        from ...core import bluetooth_card, offline_insider, remote_buttons, ssh_card, wifi_card
         from ...core.card_extras import ExtrasError
         try:
             ssh_config = ssh_card.validate_request(self.original_path, self.assets_dir)
@@ -755,8 +766,13 @@ class SternWritePipeline(BasePipeline):
             bluetooth_config = bluetooth_card.validate_request(self.original_path, self.assets_dir)
         except ExtrasError as e:
             raise PipelineError('Bluetooth headphones', str(e)) from e
+        try:
+            # PAD-2091: and Offline Insider, Insider Connected answered on the machine (core/offline_insider.py)
+            insider_config = offline_insider.validate_request(self.original_path, self.assets_dir)
+        except ExtrasError as e:
+            raise PipelineError('Offline Insider', str(e)) from e
         extras_on = (ssh_config is not None or wifi_config is not None or buttons_config is not None
-                     or bluetooth_config is not None)
+                     or bluetooth_config is not None or insider_config is not None)
         # PAD-1531: say who the card lets in over the network, before anything is built
         ssh_card.say_who_gets_in(self.original_path, ssh_config, self._log)
         try:
@@ -813,7 +829,8 @@ class SternWritePipeline(BasePipeline):
                 label=display_for_key(key, self.original_path),
                 update=self.update,
                 **({'project_room': prepared.room} if prepared is not None else {}),
-                **({'allow_empty': True} if extras_on or recovering_ssh else {}))
+                **({'allow_empty': True} if extras_on or recovering_ssh
+                   else {'allow_empty': 'defaults'} if _defaults_staged(self.assets_dir) else {}))
         except CardSizeError as e:
             # the SD card size option's refusal is an answer, not a crash:
             # its sentence, without the traceback an unexpected error gets.
@@ -854,7 +871,7 @@ class SternWritePipeline(BasePipeline):
                         if _mw.preview_on() else
                         "the original card with the last build's preview content taken "
                         "out (%s)") % ", ".join(had_modes))
-        ssh_note = wifi_note = buttons_note = bluetooth_note = ''
+        ssh_note = wifi_note = buttons_note = bluetooth_note = insider_note = ''
         if extras_on:
             self.plan.step("extras")
             marker = str(ssh_card.pending_marker(self.output_path))
@@ -885,6 +902,12 @@ class SternWritePipeline(BasePipeline):
                     step = 'Bluetooth headphones'
                     bluetooth_note = bluetooth_card.apply_to_build(
                         self.original_path, self.output_path, bluetooth_config,
+                        log=self._log, cancel=lambda: self._cancelled)
+                    self._check_cancel()
+                if insider_config is not None:
+                    step = 'Offline Insider'
+                    insider_note = offline_insider.apply_to_build(
+                        self.original_path, self.output_path, insider_config,
                         log=self._log, cancel=lambda: self._cancelled)
                     self._check_cancel()
                 ssh_card.note_build(self.output_path, self.assets_dir)
@@ -919,14 +942,20 @@ class SternWritePipeline(BasePipeline):
             except Exception as e:                      # noqa: BLE001 - the card itself is written and good
                 self._log("The project could not be put on the card (%s). The card is written without it." % e,
                           "warning")
-        if summary == 'no changes' and (ssh_note or wifi_note or buttons_note or bluetooth_note):
+        if summary == 'no changes' and (ssh_note or wifi_note or buttons_note or bluetooth_note
+                                         or insider_note):
             named = [name for name, said in (('remote access (SSH)', ssh_note), ('Wi-Fi start-up', wifi_note),
                                              ('remote buttons', buttons_note),
-                                             ('Bluetooth headphones', bluetooth_note)) if said]
+                                             ('Bluetooth headphones', bluetooth_note),
+                                             ('Offline Insider', insider_note)) if said]
             summary = named[0] if len(named) == 1 else ', '.join(named[:-1]) + ' and ' + named[-1]
+        if summary == 'no changes' and _defaults_staged(self.assets_dir):
+            # PAD-2112: a Write for the Defaults tab's changes alone; the app puts them in once this is done
+            summary = 'the card as it was'
+            guard_note = (guard_note + '\n' if guard_note else '') + 'The settings staged on the Defaults tab go in next.'
         if project_note:
             guard_note = (guard_note + '\n' if guard_note else '') + 'The card carries %s.' % project_note
-        for extra in (wifi_note, buttons_note, bluetooth_note, guard_note):
+        for extra in (wifi_note, buttons_note, bluetooth_note, insider_note, guard_note):
             if extra:
                 ssh_note = (ssh_note + '\n' + extra) if ssh_note else extra
         if recovering_ssh and not extras_on:
@@ -1027,9 +1056,15 @@ def _guard_updater_on(pipe):
         pipe._log("Stern's updater could not be read on this image (%s), so it was left as it is." % e, 'warning')
         return ''
     if before == 'guarded':
-        pipe._log(update_guard.GUARD_TEXT, 'info')
-        return update_guard.GUARD_TEXT
-    if before != 'open':
+        # Simon (2026-12-17): the guard also carries the list of game programs whose automatic install a Write
+        # turned off (core/update_guard.py PROGRAMS); a card guarded by an earlier Write gets it renewed
+        try:
+            current = update_guard.programs_on(out) == update_guard.program_lines(out)
+        except (ExtrasError, OSError, ValueError):
+            current = True
+        if current:
+            return update_guard._said(pipe._log, update_guard.program_lines(out))
+    elif before != 'open':
         return update_guard.apply_to_build(pipe.original_path, out, log=pipe._log)  # says why it is left alone
     marker = str(ssh_card.pending_marker(out))
     try:
@@ -1410,9 +1445,12 @@ class Spike1WritePipeline(BasePipeline):
     Each changed sound is fit to its slot's exact frame count, loudness-
     matched to the original, written into the copy as raw PCM through the ext
     file→disk map, and the card's own /spk/index .sidx validation record for
-    image.bin is refreshed (same manifest scheme + key as Spike 2)."""
+    image.bin is refreshed (same manifest scheme + key as Spike 2).
+    PAD-2119: then the project's video mode (the Video Modes tab's, the first
+    by name) is grown into the copy's game program
+    (:mod:`.spike1_video_modes`)."""
 
-    PHASES = ("Detect", "Stage", "Encode audio", "Patch image")
+    PHASES = ("Detect", "Stage", "Encode audio", "Patch image", "Video mode")
 
     def __init__(self, original_path, assets_dir, output_path,
                  log_cb, phase_cb, progress_cb, done_cb):
@@ -1429,6 +1467,18 @@ class Spike1WritePipeline(BasePipeline):
         if detect_spike1_game(self.original_path) is None:
             raise PipelineError("Detect", _not_a_card(
                 self.original_path, "Original is not a Spike 1 card image."))
+        # PAD-2119: a video mode this game cannot take is said before the
+        # copy, not after minutes of it
+        from . import spike1_video_modes as S1V
+        try:
+            vmode = S1V.plan(self.original_path, self.assets_dir)
+        except S1V.Spike1VideoModeError as e:
+            raise PipelineError("Detect", str(e))
+        if vmode and vmode["slug"]:
+            self._log("Video mode: %s goes into the game program (%s)"
+                      % (vmode["slug"], vmode["title"]))
+        if vmode and vmode.get("modes"):                  # PAD-2162
+            self._log("Custom modes: your modes for %s go into the game program" % vmode["modes"])
         self._check_cancel()
 
         self._set_phase(1)  # Stage (diff vs baseline happens inside)
@@ -1438,12 +1488,27 @@ class Spike1WritePipeline(BasePipeline):
                 log=lambda msg, level="info": self._log(msg, level),
                 progress=self._progress,
                 cancel=lambda: self._cancelled,
-                phase=self._set_phase)
+                phase=self._set_phase, video_mode=bool(vmode))
         except spike1.Spike1Cancelled:
             self._check_cancel()   # raises PipelineError("Cancelled", ...)
             return
         except spike1.Spike1Error as e:
             raise PipelineError("Patch image", str(e))
+        vm_slug = None
+        if vmode:
+            self._set_phase(4)  # Video mode
+            self._check_cancel()
+            try:
+                vm_slug = S1V.write_project_mode(
+                    self.output_path, self.assets_dir, title=vmode["title"], source=self.original_path,
+                    log=lambda msg, level="info": self._log(msg, level))
+            except S1V.Spike1VideoModeError as e:
+                # the copy without its video mode must not look like a build
+                try:
+                    os.remove(self.output_path)
+                except OSError:
+                    pass
+                raise PipelineError("Video mode", str(e))
         skipped = ""
         if result["skipped"]:
             skipped = " (%d skipped — see log)" % len(result["skipped"])
@@ -1454,6 +1519,10 @@ class Spike1WritePipeline(BasePipeline):
             parts.append("%d DMD picture(s)" % result["images"])
         if result.get("text"):
             parts.append("%d line(s) of text" % result["text"])
+        if vm_slug and vm_slug != "modes":
+            parts.append("the video mode %s" % vm_slug)
+        if vmode and vmode.get("modes"):                  # PAD-2162
+            parts.append("your custom modes")
         if parts:
             what = parts[0] if len(parts) == 1 else \
                 ", ".join(parts[:-1]) + " and " + parts[-1]
@@ -1627,6 +1696,12 @@ class SamExtractPipeline(BasePipeline):
                 self._check_cancel()   # a cancel raises PipelineError
                 self._log("  ! %s - the animations are left out" % e,
                           "warning")
+        # PAD-2159: the DMD's text lines, for the Text tab
+        result["text"] = 0
+        if data is not None:
+            from . import sam_text
+            result["text"] = sam_text.extract_text(data, self.output_dir,
+                                                   log)
         return result
 
     def _run(self):

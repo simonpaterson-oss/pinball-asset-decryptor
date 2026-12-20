@@ -4,7 +4,7 @@ a scripted list of steps.  Run as root in WSL beside a hidden JJP run (PAD_HIDDE
     jjpdrive.py <steps file>
 A game needs credits (Wonka is not on free play) and the game in attract first: wait for
 "game state 2 -> 4", give it a while, then coin up and press Start, holding each press 0.3 s.
-Steps, one a line:  press <switch>  |  sleep <s>  |  wait <regex> [timeout s]  |  plunge  |  drain  |  note <text>
+Steps, one a line:  press <switch>  |  sleep <s>  |  wait <regex> [timeout s]  |  plunge  |  autoplunge <s>  |  drain  |  note <text>
   |  touch <file>  |  copy <from> <to> (PAD-1674: a video mode's replay and hold files)
   |  ballin <switch>  |  ballout <switch> (PAD-1674: a ball resting in a VUK or scoop: its switch closed, no idle drain)
   |  mark  |  waitnew <regex> [timeout s] (PAD-1674: as wait, matching only what is logged after the last mark,
@@ -24,14 +24,15 @@ between the flippers into the trough.  The balls' plan goes to PAD_BALL_PLAN (/v
 for the playfield page to draw.
 `wait` reads the runtime log (/var/tmp/jjp_run/jjpe/temp/jjpmodes.log by default)."""
 import heapq, json, os, re, sys, time  # noqa: E401
+import jjpslot  # noqa: E402  this rig slot's own files (PAD-2071)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jjpsw, jjpball  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spike2_emu"))
 import ballpath  # noqa: E402
 import autoplay  # noqa: E402
 
-LOG = os.environ.get("JJP_MODS_LOGFILE", "/var/tmp/jjp_run/jjpe/temp/jjpmodes.log")
-devices = json.load(open(os.environ.get("JJP_DEVICES_JSON", "/var/tmp/jjp_devices.json")))
+LOG = os.environ.get("JJP_MODS_LOGFILE", jjpslot.jail() + "/jjpe/temp/jjpmodes.log")
+devices = json.load(open(jjpslot.devices_json()))
 if not jjpsw.rig_use("drive"):       # the rig lock (PAD-1814): another ticket's game
     sys.exit(75)
 shm = jjpsw.SwitchShm(jjpsw.DEFAULT_SHM)
@@ -164,7 +165,7 @@ for raw in open(sys.argv[1]):
         out("shot %s: %s" % (arg, "ok" if r.returncode == 0 else (r.stderr or r.stdout).strip()[-200:]))
     elif op == "census":               # PAD-1515: the game's own frame and the parts it drew, named
         label, _, dest = arg.partition(" ")
-        d = os.path.join(os.environ.get("JJP_JAIL", "/var/tmp/jjp_run"), "tmp/padmodes/layout")
+        d = os.path.join(jjpslot.jail(), "tmp/padmodes/layout")
         os.makedirs(d, exist_ok=True)
         js = os.path.join(d, label + ".json")
         if os.path.exists(js):
@@ -188,6 +189,9 @@ for raw in open(sys.argv[1]):
             out("census %s: %d part(s), %d named" % (label, len(parts), sum(1 for x in parts if x.get("kind") != "unnamed")))
     elif op == "sleep":
         pump(float(arg))
+    elif op == "autoplunge":           # PAD-2070: autoplunge <s>: the feeder plunges a ball left in the lane after <s> s; 0 = nobody does
+        feeder.plunge_delay_s = float(arg or 0)
+        out("auto-plunge %s" % ("after %.1f s" % feeder.plunge_delay_s if feeder.plunge_delay_s else "off: a ball stays in the lane till the game launches it"))
     elif op == "plunge":
         out("plunge: %s" % (table.plunge() if table is not None else feeder.plunge())); pump(0.5)
     elif op == "drain":

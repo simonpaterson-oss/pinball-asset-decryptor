@@ -12,6 +12,7 @@
 import { html, useState, PageHead, Card, Button, Check, Note, Empty, Select, Icon, Field, call, cx, tip, mediaUrl } from "../core/ui.js";
 import { useNs } from "../core/store.js";
 import { HandicapLevelsDialog, CoopAwardsDialog, CoopCharsDialog } from "./modes_dialogs.js";
+import { BattlePage } from "./battle_page.js";
 
 // the co-op dialogs' styles are the Modes tab's (Simon, 2026-12-02: they moved here from it)
 if (!document.querySelector('link[href="/static/css/tabs/modes.css"]')) {
@@ -45,6 +46,9 @@ const SUB_DOES = {
   handicap: "How hard the game is for every player, and each player's own handicap on top of it.",
   coop: "2-4 players share one game, or play as teams; the styles each game offers and the service menu's co-op rows.",
   online: "Co-op with players on other machines, toward one shared goal.",
+  battle: "Two players, one flipper each, fight as kaiju over three rounds.",
+  insider: "Insider Connected logins, progress and achievements kept on the machine, with no internet.",
+  encounters: "Which Pokémon Discover meets in each place, and how often.",
   flipper: "Flipper skills to practise under PRACTICE on the start menu, with a clip of the technique on the screen.",
 };
 
@@ -317,6 +321,95 @@ function OnlinePage({ p }) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- PAD-2091: Offline Insider
+function InsiderPage({ p }) {
+  const o = p.insider || {};
+  const team = o.team || [];
+  const put = (t) => call("playopts.insider_set_team", t);
+  const edit = (i, k, v) => put(team.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  return html`<div class="po-sub-grid">
+    <div class="po-col">
+      <${Option} title=${o.tick || "Offline Insider"} on=${!!o.on} tip=${o.help}
+        onChange=${(v) => call("playopts.insider_set_on", v)} />
+    </div>
+    <div class="po-col">
+      <${Card} cls="po-opt" title="Home Team" extra=${html`<span class="chip sm">${team.length} / ${o.max || 8}</span>`}>
+        <p class="po-does">${o.team_help}</p>
+        ${team.length ? html`<div class="col" style="gap:6px">${team.map((x, i) => html`<div class="row" style="gap:6px" key=${x.uuid || i}>
+          <${Field} value=${x.name} placeholder="Name" cls="grow" sm maxLength=${o.max_name || 16} disabled=${!o.on}
+            onChange=${(v) => edit(i, "name", v)} />
+          <${Field} value=${x.initials} placeholder="ABC" sm width=${70} maxLength=${3} disabled=${!o.on}
+            onChange=${(v) => edit(i, "initials", v.toUpperCase())} />
+          <${Button} size="sm" icon="trash" disabled=${!o.on} title="Take this player off the Home Team."
+            onClick=${() => put(team.filter((_, j) => j !== i))} />
+        </div>`)}</div>` : html`<p class="hint">No players yet.</p>`}
+        <div class="row"><${Button} size="sm" icon="plus" disabled=${!o.on || team.length >= (o.max || 8)}
+          onClick=${() => put([...team, { name: "Player " + (team.length + 1), initials: "" }])}>Add a player<//></div>
+      <//>
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------- PAD-2177: Pokémon encounters
+function PlaceCard({ pl, max }) {
+  const [who, setWho] = useState("");
+  const add = () => { if (who.trim()) call("playopts.enc_add", pl.biome, who.trim(), 10).then((ok) => ok && setWho("")); };
+  return html`<${Card} cls="po-opt" title=${pl.name} extra=${html`<span class="chip sm">${pl.rows.length} Pokémon</span>`}>
+    <div style="max-height:340px;overflow:auto">
+      <table class="bt-rounds enc-table"><thead><tr><th>No.</th><th>Pokémon</th><th>Weight</th><th>Chance</th><th></th></tr></thead>
+      <tbody>${pl.rows.map((r, i) => html`<tr key=${i}>
+        <td>${r.dex}</td><td>${r.name}${r.added ? html` <span class="chip sm" title=${r.extra ? "The game has no record of this Pokémon, only its picture. The card adds it, catchable." : "The game can't catch this Pokémon. The card makes it catchable."}>new</span>` : null}</td>
+        <td><${Field} sm type="number" width=${76} value=${String(r.weight)} min=0 max=${max}
+          title="How often this Pokémon turns up here. 0 means never."
+          onCommit=${(v) => { const n = parseInt(v, 10); if (Number.isFinite(n) && n !== r.weight) call("playopts.enc_set_weight", pl.biome, r.dex, n); }} /></td>
+        <td>${r.weight ? r.pct + "%" : "never"}</td>
+        <td><${Button} size="sm" kind="ghost" icon="trash" disabled=${pl.rows.length < 2}
+          title=${"Takes " + r.name + " out of " + pl.name + "."}
+          onClick=${() => call("playopts.enc_remove", pl.biome, r.dex)} /></td>
+      </tr>`)}</tbody></table>
+    </div>
+    <div class="row" style="gap:6px;margin-top:6px">
+      <${Field} sm cls="grow" value=${who} placeholder="Number or name" onChange=${setWho}
+        title="A Pokémon to add here, by its Pokédex number or its name. It starts with a weight of 10." />
+      <${Button} size="sm" icon="plus" disabled=${!who.trim()} title=${"Adds this Pokémon to " + pl.name + " with a weight of 10."}
+        onClick=${add}>Add<//>
+    </div>
+  <//>`;
+}
+
+function EncountersPage({ p }) {
+  const e = p.encounters || {};
+  if (e.error) return html`<${Note} kind="err">${e.error}<//>`;
+  if (e.reading || !e.places) return html`<p class="hint">Reading the game's Pokémon from the card…</p>`;
+  return html`<div class="col" style="gap:12px">
+    <${Card} cls="po-opt" title="Your encounters" extra=${html`<span class="chip sm">${e.edited ? "Changed" : "The game's own"}</span>`}>
+      <p class="po-does">A Pokémon's weight sets how often it turns up in that place. A weight of 20 turns up twice as
+        often as 10. A weight of 0 is never met.</p>
+      <p class="po-does">Add a Pokémon to a place by its number or name, or take one out. To make big changes, save the encounters to a file, edit it in a spreadsheet and load it back.
+        The file has the columns biome, dex (or name) and weight.</p>
+      <p class="po-does">The game lets you catch ${e.catchable} of the ${e.species} Pokémon it knows. Put any of the
+        others in a place and the card makes it catchable too, kept in the player's collection like the rest.</p>
+      ${e.can_add ? html`<p class="po-does">The game's pictures include ${e.can_add} Pokémon it never uses. Put one in a place in a loaded file, by number or name, and the card adds it to the game. The same works for a Pokémon you add to the game's Godot project, with a row in its species data and a picture.</p>` : null}
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <${Button} size="sm" icon="save" title="Saves the four places' Pokémon and weights as a CSV file."
+          onClick=${() => call("playopts.enc_export", "pools")}>Save to a file<//>
+        <${Button} size="sm" icon="folder" title="Loads a CSV or TSV file. It replaces the Pokémon and weights here."
+          onClick=${() => call("playopts.enc_import")}>Load from a file<//>
+        <${Button} size="sm" icon="list" title="Saves every Pokémon this game knows as a CSV file, with its number, what it evolves from and whether it can be caught. Pokémon the card can add are listed too."
+          onClick=${() => call("playopts.enc_export", "species")}>Save the species list<//>
+        <${Button} size="sm" kind="ghost" icon="trash" disabled=${!e.edited} title="Puts the game's own Pokémon and weights back."
+          onClick=${() => call("playopts.enc_reset")}>Back to the game's own<//>
+      </div>
+      <p class="hint">Rows used: ${e.used} of ${e.room}. Desert and Mountain always take the same number of rows.</p>
+      ${e.used > e.stock_room ? html`<p class="hint">That is more than the ${e.stock_room} rows the game holds itself, so the card's mode software holds them.</p>` : null}
+      ${(e.added || []).length ? html`<p class="hint">Made catchable on the card: ${e.added.join(", ")}.</p>` : null}
+      ${(e.new || []).length ? html`<p class="hint">Added to the game on the card: ${e.new.join(", ")}.</p>` : null}
+      ${e.problem ? html`<${Note} kind="err">${e.problem}<//>` : null}
+    <//>
+    <div class="po-grid">${e.places.map((pl) => html`<${PlaceCard} key=${pl.biome} pl=${pl} max=${e.max_weight} />`)}</div>
+  </div>`;
+}
+
 // ---------------------------------------------------------------- Flipper Techniques (Simon, 2026-12-12)
 function FlipperPage({ p }) {
   const f = p.flipper || {};
@@ -367,6 +460,9 @@ const SUB_HEAD = {
   handicap: ["Handicap", "How hard the game is for everyone, and a handicap for each player so players of different skill can play one game fairly."],
   coop: ["Co-op & Teams", "Which co-op and team games the card offers, in which styles, and what the operator can change in the service menu."],
   online: ["Online co-op", "Co-op with players on other machines."],
+  insider: ["Offline Insider", "Insider Connected on the machine itself: logins, progress and achievements with no internet and no Stern servers."],
+  battle: ["Split Flipper Battle", "Two players fight with one flipper each. Change the fighters, places, rounds, shots and music."],
+  encounters: ["Encounters", "Which Pokémon you can meet in each of the four places while Discovering, and how often. Write puts them on the card."],
   flipper: ["Flipper Techniques", "Practise a flipper skill for 10, 5 or 1 minute, with a clip of it on the screen."],
 };
 
@@ -386,6 +482,9 @@ export default function PlayOptionsTab() {
       : sub === "handicap" ? html`<div class="po-grid"><${HandicapCards} s=${s} setLevels=${setLevels} /></div>`
       : sub === "coop" ? html`<${CoopPage} s=${s} />`
       : sub === "online" ? html`<${OnlinePage} p=${p} />`
+      : sub === "battle" ? html`<${BattlePage} p=${p} />`
+      : sub === "insider" ? html`<${InsiderPage} p=${p} />`
+      : sub === "encounters" ? html`<${EncountersPage} p=${p} />`
       : sub === "flipper" ? html`<${FlipperPage} p=${p} />`
       : html`<${Overview} p=${p} s=${s} setLevels=${setLevels} />`}
     ${levels ? html`<${HandicapLevelsDialog} s=${s} kind=${levels === "presets" ? "presets" : "levels"} onClose=${() => setLevels(false)} />` : null}

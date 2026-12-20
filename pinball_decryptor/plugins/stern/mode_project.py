@@ -103,11 +103,13 @@ class TitleProfile:
     #                              commands: Godzilla), "inserts" (every insert held in the mode's colour), ""
     bank_tree: str = "auto_loaded"   # item 164: the lcd tree the video bank is in (JP LE, Avengers,
     hud_tree: str = "auto_loaded"    # Iron Maiden keep it in demand_loaded) - and the HUD scene's
+    drawn_screens: bool = False      # PAD-2152: Spike 3 - the runtime draws the modes' screens (modes.padgfx), no HUD graft
     magnet_shot: str = ""            # PAD-381: the shot whose hit is the ball over the magnet; "" = no magnet
     held_coils: tuple = ()           # PAD-381: ((name, label), ...) the other coils a mode may hold, proven ones only
     own_game_coils: tuple = ()       # PAD-1406: ((name, label), ...) held coils only the mode that IS the whole game may
     #                                  hold (`value <name>_own_game 1`: toys and posts the game's rules drive), proven
     toys: tuple = ()                 # PAD-1406: ((name, label, (action, ...)), ...) a toy's own moves (pm_toy): `text toys`
+    mode_toys: tuple = ()            # PAD-2074: the toys any mode may move (`value <name>_modes 1`), as toys
     kickbacks: bool = False          # PAD-1406: the whole game's mode can switch the game's kickbacks (pm_kickback):
     #                                  the port names `site kickback_set` and `data kickback_count` (Guardians)
     ball_devices: tuple = ()         # PAD-1406: ((name, label), ...) the game's ball devices a whole-game mode may keep balls
@@ -507,6 +509,7 @@ STACK_PROVEN = frozenset({
     "mando_pro-1.45",                    # PAD-420 2026-10-08 st3_job (stock card, hidden, muted): a stack no mode started with nothing of the game's running (WAITER asked right after the plunge, before the bounty's first shot): stackgo: started Super Skill Shot: the runtime says one of the game's modes (csuper_skill_shot) is running | WAITER not started (trigger file): one of the game's modes (csuper_skill_shot) is running
     "john_wick_le-1.02",                 # PAD-420 2026-10-08 st3_job (stock card, fresh NVRAM, hidden, muted; its locations base play, 440aecb0): a stack no mode started with nothing of the game's running: stackgo: started Tick Tock: the runtime says one of the game's modes (cmode_tick_tock) is running | WAITER not started (trigger file): one of the game's modes (cmode_tick_tock) is running
     "jaws_pro-1.02",                     # PAD-420 2026-10-08 st3_job (stock card, past Guided Setup, hidden, muted): a stack no mode started with nothing of the game's running; stackgo: started Cast N Catch 1, the runtime said cmode_cast_n_catch_1 is running and WAITER was refused
+    "godzilla_le-1.17", "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/gmjob.sh PHASES=stack STACK_ID=12: a stack no mode refused while the game's Battle vs Ebirah (12) ran: "STACK TEST not started (trigger file): a battle is running"
 })
 
 
@@ -553,6 +556,7 @@ MULTIBALL_PROVEN = frozenset({
     "james_bond_le-1.06",              # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "james_bond_60th_le-1.11",         # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "godzilla_pro-1.16",               # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/mbjob.sh: 3 balls asked for, 3 in play, ball save 5 s serving, add-a-ball, MB TEST END (one ball left)
     "elvira3-1.13",                    # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "dungeons_and_dragons_le-1.00",     # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "deadpool_pro-1.16",               # 2026-09-26 mb_batch.sh: served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
@@ -567,6 +571,7 @@ MULTIBALL_PROVEN = frozenset({
     "batman-1.13",                     # 2026-09-26 mb_batch.sh (SWELF: the rig's device table got its coils): served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "aerosmith_le-1.15",               # 2026-09-26 mb_batch.sh (SWELF: the rig's device table got its coils): served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left)
     "godzilla_le-1.16",                # 2026-09-26 mb_e2e.sh: the same on the Premium (David's card): served 3, jackpots, add-a-ball to 4, drains to 1, END (one ball left)
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/mbjob.sh: 3 balls asked for, 3 in play, ball save 5 s serving, add-a-ball, MB TEST END (one ball left)
     "beatles-1.29",                    # 2026-09-26 mb_e2e.sh: the same on its switch shots (Target 1-4): served 3, jackpots, add-a-ball to 4, drains to 1, END (one ball left)
     "godzilla_pro-1.15",               # 2026-09-26 mb_e2e.sh: served 3 on the start, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left), then the game's own ball end
     "aerosmith-1.16",                    # PAD-420 2026-10-07 mb_job (stock card, hidden, muted): served 3, jackpots, add-a-ball to 4, drains 4-3-2-1, END (one ball left): counts [3, 4, 3, 2, 1]
@@ -625,18 +630,27 @@ MULTIBALL_PROVEN = frozenset({
     # PAD-1287 2026-11-15 (Spike 3 rig slot 37, hidden, muted): a mode.cfg `multiball 3 10` on three Tower target hits,
     # the game served to 3 balls in play (trough 3/6), 3 shots scored, counted 3 -> 2 -> 1 and gave its multiball back
     "walking_dead_remastered_le-0.92/spike3",
+    # PAD-2204 2026-12-18, 0.95 (Spike 3 rig slot 6, hidden, muted, s3proof.sh PROOF=mb CFG=mb_wdr.cfg): MB TEST on three
+    # Tower target hits had 3 balls in play, scored 3 shots, ran its 40 s, counted 3 -> 2 -> 1, "ours is over"
+    "walking_dead_remastered_le-0.95/spike3",
     # PAD-1288 2026-11-15 (Spike 3 rig slot 66, hidden, muted, s3proof.sh PROOF=mb TITLE=fallout_le): MB TEST on three
     # Junk target hits served 3 through the game's serve, scored 3 shots, ran its 40 s, drains 3-2-1, "ours is over"
     "fallout_le-0.82/spike3",
+    "fallout_le-0.83/spike3",      # PAD-2204 2026-12-18 (slot 7, hidden, muted, s3proof.sh PROOF=mb): 3 balls asked, served by the game, "ours is over" at 1 ball
     # PAD-1290 2026-11-15, the Spike 3 card (rig slot 192, hidden, muted, s3proof.sh PROOF=mb, a mode file started on Right
     # target x3): "3 balls asked for (3 in play now) ... the game is serving" through the game's serve, the mode ran its
     # 40 s and scored 3 shots, then "ours is over (1 ball in play)"
     "star_wars_2025_le-0.96/spike3",
+    "star_wars_2025_le-0.98/spike3",  # PAD-2204 2026-12-19 (slot 7, hidden, muted, s3proof.sh PROOF=mb): 3 balls asked, served by the game, "ours is over" at 1 ball
     "star_wars_2025_pro-0.84/spike3",    # PAD-1291 2026-11-15 (Spike 3 rig slot 240, hidden, muted): MB TEST served 3 balls through the game's serve, scored 3 shots (+6,000,000), "ours is over" at one ball
+    "star_wars_2025_pro-0.98/spike3",  # PAD-2204 2026-12-19 (hidden, muted): MB TEST asked for 3 balls, 3 in play, 3 shots (+6,000,000), "ours is over" at 1 ball
     # PAD-1293 2026-11-16, Transformers LE 0.96 (Spike 3 rig slot 163, hidden, muted, s3proof.sh PROOF=mb
     # TITLE=transformers_mtmte_le): MB TEST on three Megatron target left hits, "3 balls asked for (3 in play now) ...
     # the game is serving", 3 shots scored, its 40 s clock ended it and "ours is over (1 ball in play)"
     "transformers_mtmte_le-0.96/spike3",
+    # PAD-2204 2026-12-18, 1.00 (Spike 3 rig slot 7, hidden, muted, s3proof.sh PROOF=mb): MB TEST on three Megatron
+    # target left hits had 3 balls in play, scored 3 shots, ran its 40 s and "ours is over (1 ball in play)"
+    "transformers_mtmte_le-1.00/spike3",
 })
 
 
@@ -683,6 +697,7 @@ BALL_SAVE_PROVEN = frozenset({
     "foo_fighters_le-1.04",             # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
     "godzilla_pro-1.15",                # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
     "godzilla_pro-1.16",                # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/bsjob.sh: 10 s with 1 ball in play saving, a drain inside it served back, then BS TEST END (ball ended), 22 shots
     "guardians_le-1.14",                # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
     "james_bond_60th_le-1.11",          # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
     "james_bond_le-1.06",               # 2026-09-27 rigbatch bs_job.sh: saved drain served back, shots scored on it, next drain ended the ball; control without it ended on the first drain
@@ -735,6 +750,7 @@ BALL_SAVE_PROVEN = frozenset({
     "venom_pro-1.07",                    # PAD-420 2026-10-07 bs_job (stock card, hidden, muted): the save taken, the drain inside it served back, the next drain ended the ball; no control run: END (ball ended): 8 shots, awarded 36000000
     "dungeons_and_dragons_pro-1.10",     # PAD-420 2026-10-07 bs_job (stock card, hidden, muted): the save taken, the drain inside it served back, the next drain ended the ball; no control run: END (ball ended): 4 shots, awarded 10000000
     "godzilla_le-1.16",                  # PAD-420 2026-10-07 bs_job (stock card, hidden, muted; jackpots from its own check): the save taken, the drain inside it served back, the next drain ended the ball; no control run: END (ball ended): 3 shots, awarded 6000000
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/bsjob.sh: 10 s with 1 ball in play saving, a drain inside it served back, then BS TEST END (ball ended), 22 shots
     "guardians_le-1.15",                 # PAD-420 2026-10-07 bs_job (stock card, hidden, muted; orbit jackpots, not drop targets): the save taken, the drain inside it served back, the next drain ended the ball; no control run: END (ball ended): 2 shots, awarded 3000000
     "venom_le-1.07",                     # PAD-420 2026-10-07 bs_job (stock card, hidden, muted; jackpots from its own check, NOPF: pressing every switch starts its own multiball): the save taken, the drain inside it served back, the next drain ended the ball; no control run: END (ball ended): 8 shots, awarded 36000000
     "batman-1.14",                       # PAD-420 2026-10-08 bs_job (stock card, hidden, muted; jackpot presses only, NOPF - its VUK and eject switches left alone): the save taken, the drain inside it served back (auto-launched), shots scored on it, the next drain ended the ball: END (ball ended): 14 shots, awarded 105000000
@@ -770,16 +786,22 @@ BALL_SAVE_PROVEN = frozenset({
     # TEST's 15 s save taken, the drain inside it served back (eject + auto plunger 1 s later), 3 shots scored 6,000,000
     # on that ball, the drain after the save ended it; the control without ball_save ended on its first drain, 5.9 s in
     "fallout_le-0.82/spike3",
+    "fallout_le-0.83/spike3",      # PAD-2204 2026-12-18 (slot 9/7, hidden, muted): SAVE TEST's 15 s save; the drain inside it served (ejected, auto plunged); the control ended on its first drain, 5.8 s in
     # PAD-1290 2026-11-15 (Spike 3 rig slots 190/191, hidden, muted, s3proof.sh PROOF=ballsave): SAVE TEST's 15 s save taken
     # ("the game is saving"), the drain inside it served back (trough eject + auto plunger), 3 shots scored 6,000,000 on
     # that ball and the drain after the save ended it; SAVE CONTROL (no ball_save) ended the ball on its first drain, 5.8 s in
     "star_wars_2025_le-0.96/spike3",
+    "star_wars_2025_le-0.98/spike3",  # PAD-2204 2026-12-19 (slot 8, hidden, muted): SAVE TEST's 15 s save, the game saving; the control ended on its first drain, 5.8 s in
     "star_wars_2025_pro-0.84/spike3",    # PAD-1291 2026-11-15 (Spike 3 rig slot 241, hidden, muted): SAVE TEST's 15 s save, the drain inside it served back (eject, auto plunger), 3 shots +6,000,000 on that ball, the drain after it ended the ball; SAVE CONTROL ended on its first drain (6 s)
+    "star_wars_2025_pro-0.98/spike3",  # PAD-2204 2026-12-19 (hidden, muted): SAVE TEST's 15 s save, the drain inside it served back, 3 shots (+6,000,000); the control ended on its first drain
     # PAD-1292 2026-11-15, Walking Dead Remastered LE 0.92 (Spike 3 rig slot 93, hidden, muted, s3proof.sh
     # PROOF=ballsave CFG=save_wdr.cfg / savectl_wdr.cfg): SAVE TEST's 15 s save taken ("the game is saving"), the drain
     # inside it served back (eject + auto plunger), 3 shots scored 6,000,000 on that ball, the drain after the save
     # ended it; the control without ball_save ended the ball on its first drain
     "walking_dead_remastered_le-0.92/spike3",
+    # PAD-2204 2026-12-18, 0.95 (slot 6, save_wdr.cfg / savectl_wdr.cfg): the drain inside the 15 s save served back
+    # (eject + auto plunger), 3 shots scored 6,000,000, the drain after it ended the ball; the control ended on its first
+    "walking_dead_remastered_le-0.95/spike3",
     # PAD-1293 2026-11-16, Transformers LE 0.96 (Spike 3 rig slots 161/162, hidden, muted, s3proof.sh PROOF=ballsave
     # TITLE=transformers_mtmte_le): SAVE TEST's 15 s save taken, the drain inside it served back (trough eject + auto
     # plunger), 3 shots scored 6,000,000 on that ball, the drain after the save ended it; SAVE CONTROL (no ball_save)
@@ -815,7 +837,9 @@ MAGNET_PROVEN = frozenset({
     "dungeons_and_dragons_le-1.11",    # PAD-1555 2026-11-24 newbuild/magnetjob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1): `magnet 2000` on the Bottom Right Orbit Opto (87): two hits, two grabs, node 9 coil 2 pulse 255 for 60 ms then held, as 1.10 in the same run
     "dungeons_and_dragons_pro-1.11",   # PAD-1555 2026-11-24 newbuild/magnetjob.sh: the same on its Bottom Right Orbit Opto (84): two grabs, node 9 coil 2 driven
     "godzilla_pro-1.16",               # 2026-10-05 rig 1, the stock card: the starting hit grabbed 2000 ms (255 for 350, then 50 for 1650, [coildrive] node 9 coil 6, held to its end), a hit mid-grab refused with no OFF from the game, a grab 6 s later held to its end, a mode stop let go 565 ms early, a drain mid-grab: the game ended the grab's process and the magnet went off 798 ms early, no abort
+    "godzilla_pro-1.17",               # PAD-2185 2026-12-16 rig, the stock 1.17 card, hidden, muted, PAD_COIL_PROBE=1: the Godzilla target hit grabbed 2000 ms (255 for 350, then 50 for 1650, [coildrive] node 9 coil 6, let go when its time ran out); a hit 2 s later refused (the last grab ended less than 3 s ago)
     "godzilla_le-1.16",                # 2026-10-05 rig 1, the stock Premium/LE card: the same (held 2000 to its end, mode stop 584 ms early, drain 782 ms early, no abort); and the first hit started a magnet process of the game's, which the grab stood aside for
+    "godzilla_le-1.17",                # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, PAD_COIL_PROBE=1, six magnet shots: the game's own magnet took the first four (the grab stood aside, as on 1.16), the fifth held 2000 ms (255 for 350, then 50 for 1650, one command) to its end, a sixth 2 s later refused
     "godzilla_pro-1.15",               # PAD-394 2026-10-05 rig 2, the stock card: two grabs held to their end (255 for 350, then 50 for 1650, [coildrive] node 9 coil 6, the game's OFF 2017 / 2000 ms on), a hit 1 s in refused with no OFF from the game, a mode stop let go 115 ms early, no abort
     "jurassic_park_le-1.16",           # PAD-420 2026-10-08 magnet_job (stock card on its slot's own NVRAM, hidden, muted): the T-Rex mouth magnet (held coil trex_magnet, text magnet_coil); the Left ramp enter opto's hit started the mode and grabbed 2000 ms (255 for 300, then 128 for 1700, [coildrive] node 9 coil 7, the game's OFF 2010 ms on), a hit 6 s later grabbed again and a mode stop 1.4 s in let go (OFF, 635 ms of the command left); nothing else of the game's on the coil while it held; no abort
     "james_bond_le-1.06",              # PAD-420 2026-10-08 magnet_job (stock card on its slot's own NVRAM, hidden, muted): the jet pack magnet (held coil jet_pack_magnet, text magnet_coil); the Tank hood target's hit started the mode and grabbed 2000 ms (255 for 1000, then 15 for 1000, [coildrive] node 9 coil 0, ended by the board), a hit 6 s later grabbed again and a mode stop 1.3 s in let go (OFF, 734 ms of the command left); nothing else of the game's on the coil while it held; no abort
@@ -959,7 +983,9 @@ SCOOP_MAX_MS = 10000
 #: mode was kicked at the game's own time, and the mode ending let it go at once.
 SCOOP_PROVEN = frozenset({
     "godzilla_pro-1.16",               # 2026-10-05 rig 1, the stock card: no mode, kicked 1782 ms after landing; scoop_hold 4000, 5776 ms (held 4016); the mode stopped 1.5 s in, let go then (2998 ms); no abort
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/scoopjob.sh: a ball settled, held 4000 ms, let go after 4009-4010 ms, then the kick (node 8 coil 8, 255/255 for 60 ms)
     "godzilla_le-1.16",                # 2026-10-05 rig 1, the stock Premium/LE card: 1785 / 5770 (held 4016) / let go at the mode's end (2591 ms); a TILT during a 10 s hold ended the ball, the hold let go and the game kicked the ball out, no abort
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/scoopjob.sh: a ball settled, held 4000 ms, let go after 4009-4010 ms, then the kick (node 8 coil 8, 255/255 for 60 ms)
     "godzilla_pro-1.15",               # PAD-394 2026-10-05 rig 2, the stock card: no mode, kicked 1829 ms after landing; scoop_hold 4000, 5850 ms (held 4016); the mode stopped 3 s into a hold, let go then (the kick 912 ms later); after the mode ended, 1832 ms; no abort
     "avengers_infinity_le-1.10",       # PAD-420 2026-10-07 the mechanisms helper's run (stock card, hidden, muted): no mode, kicked 1988 ms after landing; scoop_hold 4000, 6003 ms (held 4016); the mode stopped 2.5 s into a hold, kicked 1149 ms later; after the mode, 1986 ms ([coildrive] node 8 coil 7, 200 for 60 ms); no abort
     "dungeons_and_dragons_le-1.10",    # PAD-420 2026-10-07 the mechanisms helper's run (stock card, hidden, muted): its handler takes the event in its second argument (value scoop_event_arg 1): no mode, 1674 ms; scoop_hold 4000, 5698 ms (held 4016); a mode stop 2.5 s in, kicked 996 ms later; after, 1677 ms ([coildrive] node 8 coil 8, 140 for 60 ms); no abort
@@ -1018,6 +1044,7 @@ SHIELD_NEEDS = (("shield_move",), ("shield_motor",),
 #: turned back when the mode ended.
 SHIELD_PROVEN = frozenset({
     "godzilla_le-1.16",                # PAD-392 2026-10-06 rig 1, the stock Premium/LE card: turned 1.5 s after the start, kept toward 18.5 s through six shield-target hits (all scored), put back AWAY at the mode's end; a blocks mode's turn, keep after the ball search and put-back the same run; no abort
+    "godzilla_le-1.17",                # PAD-2185 2026-12-16 rig, the stock 1.17 card, hidden, muted, PAD_COIL_PROBE=1: `shield toward`: turned toward the player (switch 86 -> 87) as the mode started, the game's own return held off while it ran, put back AWAY at the mode's end
 })
 
 
@@ -1038,6 +1065,8 @@ ROSTER_PROVEN = frozenset({
     "godzilla_pro-1.15",               # item 146 runs 3, 4, 6, 8: MOTHRA START (roster pick) ~3000 ms after the pick, battle over at its end
     "godzilla_le-1.16",                # item 146 runs 5, 7: the same on the stock Premium/LE card
     "godzilla_pro-1.16",               # PAD-589 2026-10-15 rig 1, the stock card, hidden, muted: slot 0 claimed (its callout 1888 -> 0); ramps lit, the scoop held, BATTLE SELECTION, Action: START (roster pick) 3017 ms after the pick, the game's battle not started; END (time ran out), battle over for player 1, the pick counted for city 0; the tab's own seven files (one per battle) all claimed, Megalon picked: its mode started 3000 ms later, the same end
+    "godzilla_le-1.17",                # PAD-2185 2026-12-16 rigbatch --speed 1, newbuild/rosterjob.sh, the stock card, hidden, muted: seven mode files on slots 0-6, ramps lit, the scoop held, Action: MOTHRA START (roster pick) slot 0, its clock's end: the pick ends as a WON battle (slot 0, mode id 12, the battle's own stop ran); the LE 1.16 control the same (slot 1)
+    "godzilla_pro-1.17",               # PAD-2185 2026-12-16 the same on the stock Pro 1.17 card: slot 0 picked, START (roster pick), ended as a WON battle
 })
 
 
@@ -1076,8 +1105,10 @@ CHALLENGE_PROVEN = frozenset({
     "stranger_things_le-1.12",         # PAD-615 2026-10-19: the same (its Demogorgon Challenge flag 99): mode started, the game's not; control: the game's started
     "stranger_things_le-1.13",         # PAD-615 2026-10-19: the same (flag 104): mode started, the game's not; control: the game's started
     "godzilla_le-1.16",                # PAD-619 2026-10-19 rig 3: the game-play mode set to King of the Monsters (4) in attract, challenge 0 claimed by its flag: flag 40 cleared at the ball's start, START (challenge pick), the game's end-of-ball call when the mode ended, GAME OVER after the one ball
+    "godzilla_le-1.17",                # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/chal2job.sh: the game-play mode set 1 -> 4 (King of the Monsters), challenge 0 claimed by its flag and picked; CH TEST START (challenge pick) at the first ball
     "godzilla_pro-1.15",               # PAD-619 2026-10-19 rig 1: the same on the stock Pro 1.15 card
     "godzilla_pro-1.16",               # PAD-619 2026-10-19 rig 2: the same on the stock Pro 1.16 card; control (no mode): flags 18 and 40 set, the game's own King of the Monsters
+    "godzilla_pro-1.17",               # PAD-2185 2026-12-16 rigbatch: the same on the stock Pro 1.17 card (its GamePlayModes lines added to the port first)
     "jaws_le-1.02",                    # PAD-619 2026-10-19 rig 1: the same as Jaws Pro below on the stock LE card - 8 -> 1 at the ball's start, START (challenge pick), one ball, GAME OVER
     "venom_le-1.07",                   # PAD-619 2026-10-19 rig 2: the game-play mode set to Challenge Mode Low (11) in attract, challenge 0 claimed: 11 -> 0 (Standard) at the ball's start, START (challenge pick), one ball, GAME OVER
     "venom_pro-1.07",                  # PAD-619 2026-10-19 rig 2: the same on the stock Pro card; control (rig 4, no mode): index kept at 11, flag 18, the game's own challenge
@@ -1138,6 +1169,7 @@ CHALLENGE_MENU_PROVEN = {
     "star_wars_elg-1.10": 2,          # PAD-619 2026-10-20 rig batch_r27: PAD CHALLENGE after the game's 2, picked: START (challenge pick), an extra ball earned in it refused (challenge_extra_ball), the balls getter said 1, GAME OVER after the one ball
     "star_wars_elg-1.10/spike3": 2,   # PAD-1330 2026-11-16 (Spike 3 rig slot 230, hidden, muted, the set spike3_modes.plan built from the library card): PAD CHALLENGE after the game's STANDARD and DJ MIXER (kinds 0 6 256), picked: START (challenge pick) as the ball started, the ball launched for the player 2 s in, the mode's clock ended the ball (0x322180 from the game's bus call), the dead ball drained: the balls read said 1, the extra-ball test refused, GAME OVER, the game's own "Player 1 - Enter Initials / PAD CHALLENGE", the champion shown in attract. Control (the port's balls sites taken out): the same game served BALL 2
     "walking_dead_remastered_le-0.92/spike3": 2,   # PAD-1369 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): PAD CHALLENGE after the game's STANDARD and DJ MIXER (kinds 0 2 256), picked: START (challenge pick) as the ball started, launched for the player, the drain ended the ball with the mode, the extra-ball test refused, the balls read said 1, GAME OVER, PAD CHALLENGE's own high score filed
+    "walking_dead_remastered_le-0.95/spike3": 2,   # PAD-2204 2026-12-18 (Spike 3 rig, hidden, muted; MENU_OPEN=flippers MENU_STAGGER=1): 3 entries (kinds 0 2 256), PAD CHALLENGE picked, START as the ball started, launched, its 30 s clock ended the ball, one ball, the extra ball refused, its own high score filed and shown in attract
     "stranger_things-1.13": 6,        # PAD-619 2026-10-19 rig sweep: PAD CHALLENGE after the game's 6, picked: START (challenge pick) at the ball's start (its handler hands it over), one ball, GAME OVER
     "stranger_things_le-1.12": 6,     # PAD-619 2026-10-19 rig sweep: the same on the stock LE 1.12 card
     "stranger_things_le-1.13": 6,     # PAD-619 2026-10-19 rig sweep: the same on the stock LE 1.13 card
@@ -1162,15 +1194,21 @@ CHALLENGE_MENU_FRAME_PROVEN = {
     "foo_fighters_pro-1.05": "PAD-1555, 2026-11-24 (newbuild/chaljob.sh, stock card, hidden, muted, rigbatch --speed 1; credits dropped, both flipper buttons held in attract): PAD CHALLENGE (`challenge new`) - MODE CHALLENGE appended as entry 9 of 9 (Standard's game-mode index 1), lettered CHALLENGE / PAD CHALLENGE; one left step onto it, START: picked on the start menu, PAD CHALLENGE START (challenge pick) as the ball started",
     "godzilla_le-1.16": "PAD-686, 2026-10-22: one MODE CHALLENGE entry stepped through 13 modes; JET JAGUAR, KING KONG and OXYGEN DESTROYER picked, each started as the ball did (one ball)",
     "godzilla_pro-1.16": "PAD-2004, 2026-12-09 (scripts/proof_pad2004_rig.py, Try it on the stock card, hidden, muted, slot 3; credits dropped, both flipper buttons held in attract): MODE SELECT's 25 stock modes on the one MODE CHALLENGE entry, stepped 1 to 25 and round; BATTLE VS EBIRAH picked, START: lettered CHALLENGE / BATTLE VS EBIRAH, the game's own start of it (rule 12) as the ball started",
+    "godzilla_pro-1.17": "PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/chaljob.sh: MODE CHALLENGE appended (entry 4 of 4, the game-mode index 4); PAD CHALLENGE picked on the start menu, its mode started as the ball did (slot 0, player 1, 30 s)",
+    "godzilla_le-1.17": "PAD-2185 2026-12-16 rigbatch --speed 1, the stock Premium/LE 1.17 card, hidden, muted, newbuild/chaljob.sh: MODE CHALLENGE appended (entry 4 of 4, the game-mode index 4); PAD CHALLENGE picked on the start menu; PAD CHALLENGE START (challenge pick): slot 0, player 1, 30 s (two earlier runs at 4x missed the menu)",
     "fallout_le-0.82/spike3": "PAD-1369, 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): MODE CHALLENGE appended as entry 9 of 9 (Standard's index again, lettered CHALLENGE / PAD CHALLENGE), picked; START (challenge pick) as the ball started, its ball launched for the player, its clock ended the ball (0x935490), the extra-ball test refused, one ball (the game's Standard plays 4), GAME OVER, PAD CHALLENGE's own high score filed",
+    "fallout_le-0.83/spike3": "PAD-2204, 2026-12-18 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the 0.83 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 9 of 9 (the game-mode index 1), shown and picked; START (challenge pick), its 30 s clock ended the ball, one ball, the extra ball not played, GAME OVER, PAD CHALLENGE's own high score filed",
     "pokemon_le-0.82/spike3": "PAD-1369, 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): MODE CHALLENGE appended as entry 3 of 3, picked; START (challenge pick) as the ball started, launched for the player, the drain ended the ball with the mode, the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed",
     "pokemon_le-0.87/spike3": "PAD-1504, 2026-11-22 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the 0.87 card): the start menu 0.87 rebuilt for TOURNAMENT, its count kept as the last index (challenge_menu_frame_count_last); MODE CHALLENGE appended as entry 3 of 3, picked; START (challenge pick) as the ball started, launched for the player, its 30 s clock ended the ball, the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed; beside Prolonged Competition both appended (3 of 3, 4 of 4)",
     "pokemon_pro-0.87/spike3": "PAD-1506, 2026-11-24 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the Pro 0.87 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 3 of 3, shown and picked; START (challenge pick) as the ball started, launched for the player, its 30 s clock ended the ball, one ball, the extra-ball test refused, PAD CHALLENGE's own high score filed; Prolonged Competition beside it went on as entry 4 of 4 and game 1 played as Competition",
     "pokemon_le-0.88/spike3": "PAD-2016, 2026-12-09 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the LE 0.88 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 3 of 3 (the game-mode index 1), shown and picked; START (challenge pick) as the ball started, launched for the player, its 30 s clock ended the ball, one ball, the extra-ball test refused, PAD CHALLENGE's own high score filed. Prolonged Competition (comp.cfg 17 / 1922 / 1917): on the menu as entry 4 of 4, UNTIL POWERED OFF picked, game 1 played as Competition",
     "pokemon_pro-0.88/spike3": "PAD-2016, 2026-12-09 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the Pro 0.88 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 3 of 3 (the game-mode index 1), shown and picked; START (challenge pick) as the ball started, launched for the player, its 30 s clock ended the ball. Prolonged Competition (comp.cfg 17 / 1922 / 1917): on the menu as entry 4 of 4, UNTIL POWERED OFF picked, game 1 played as Competition",
     "star_wars_2025_le-0.96/spike3": "PAD-1369, 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): MODE CHALLENGE appended as entry 8 of 8, picked; START (challenge pick) as the ball started, launched for the player, its clock ended the ball (0x378a30), the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed",
+    "star_wars_2025_le-0.98/spike3": "PAD-2204, 2026-12-19 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the 0.98 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 8 of 8 (the game-mode index 1; TOURNAMENT joined 0.98's menu, the list at sp+440), shown and picked; START (challenge pick) as the ball started, its 30 s clock ended the ball through the game's bus call, its own high score kept apart",
     "star_wars_2025_pro-0.84/spike3": "PAD-1369, 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): MODE CHALLENGE appended as entry 3 of 3 (one step left from STANDARD), picked; START (challenge pick) as the ball started, launched for the player, its clock ended the ball (0x33ea50), the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed",
+    "star_wars_2025_pro-0.98/spike3": "PAD-2204, 2026-12-19 (Spike 3 rig, hidden, muted, PAD CHALLENGE `challenge new` on the 0.98 card; the menu opens with both flipper buttons in attract): MODE CHALLENGE appended as entry 8 of 8, as on the LE 0.98 (its caption CHALLENGE, the entry PAD CHALLENGE), picked; START, its clock ended it, and its own high score went in category 1's place",
     "transformers_mtmte_le-0.96/spike3": "PAD-1369, 2026-11-17 (Spike 3 rig, hidden, muted, the set spike3_modes.plan built from the library card): MODE CHALLENGE appended as entry 6 of 6, picked; START (challenge pick) as the ball started, launched for the player, a scoring shot awarded, the drain ended the ball with the mode, the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed",
+    "transformers_mtmte_le-1.00/spike3": "PAD-2204, 2026-12-18 (Spike 3 rig, hidden, muted, the Try it set from the library card): MODE CHALLENGE appended as entry 7 of 7, its caption CHALLENGE, picked (challenge 16); START (challenge pick) as the ball started, launched for the player after its start clip, its clock ended the mode, the extra-ball test refused, one ball, GAME OVER, PAD CHALLENGE's own high score filed (106650)",
 }
 #: the runtime's room for challenges of the modes' own (N_OWN_CHALLENGE): one MODE CHALLENGE entry holds them all
 #: (PAD-1715: 32, was 16 - David's 13 Heisei modes and four video modes, each a challenge of its own, are 17)
@@ -1246,7 +1284,9 @@ PLACE_PROVEN = frozenset({
     "foo_fighters_le-1.04",          # PAD-710 run all2: Super Skill Shot (8): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1, wins 0 -> 1
     "foo_fighters_pro-1.04",         # PAD-710 run all2: Super Skill Shot (8): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1, wins 0 -> 1
     "godzilla_le-1.16",              # PAD-710 run all2: Jet Fighter Attack (21): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1, reason 1, STARTED audit 0 -> 1, COMPLETED 0 -> 1
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: the game started its Jet Fighter Attack (21) and the mode started in its place
     "godzilla_pro-1.16",             # PAD-710 run all2: Jet Fighter Attack (21): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1, reason 1, STARTED audit 0 -> 1, COMPLETED 0 -> 1
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: the game started its Jet Fighter Attack (21) and the mode started in its place
     "iron_maiden_le-1.18",           # PAD-710 run all2: Rime of the Ancient Mariner Hurry Up (5): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1
     "iron_maiden_pro-1.18",          # PAD-710 run all2: Rime of the Ancient Mariner Hurry Up (5): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1. PAD-716: Soul Shard Hurry Up (0) under a running Fear of the Dark: the song records it won, it sets itself back
     "jaws_le-1.02",                  # PAD-710 run all2: Super Buoys (29): the game's start taken, starts 0 -> 1, completed by its clock: stopped 1, reason 1
@@ -1419,8 +1459,10 @@ DONE_PROVEN = frozenset({
     "foo_fighters_pro-1.04",        # PAD-747 sweep: Super Skill Shot (8) completed - its stop, completed - and a mode file waiting for 1 started on it
     "godzilla_le-1.13",             # PAD-747 sweep: Hedorah (25) completed - its stop through its vtable, completed - and a mode file waiting for 1 started on it
     "godzilla_le-1.16",             # PAD-747 sweep: Super Train (18) completed - its stop, completed - and a mode file waiting for 1 started on it
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: player 1 completed the game's Jet Fighter Attack (21), and the mode waiting for 1 started
     "godzilla_pro-1.15",            # PAD-747 sweep: Hedorah (25) completed - its stop through its vtable, completed - and a mode file waiting for 1 started on it
     "godzilla_pro-1.16",            # PAD-747 sweep: Jet Fighter Attack (21) completed - its stop, completed - and a mode file waiting for 1 started on it
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: player 1 completed the game's Jet Fighter Attack (21), and the mode waiting for 1 started
     "guardians-1.15",               # PAD-747 sweep: Cherry Bomb Multiball (128) completed - its COMPLETED flag - and a mode file waiting for 1 started on it
     "guardians_le-1.14",            # PAD-747 sweep: Cherry Bomb Multiball (128) completed - its COMPLETED flag - and a mode file waiting for 1 started on it
     "guardians_le-1.15",            # PAD-747 sweep: Cherry Bomb Multiball (128) completed - its COMPLETED flag - and a mode file waiting for 1 started on it
@@ -1546,7 +1588,9 @@ WITH_PROVEN = frozenset({
     "foo_fighters_le-1.04",          # PAD-1537 rig: Super Skill Shot (8) followed twice
     "foo_fighters_pro-1.04",         # PAD-1537 rig: Super Skill Shot (8) followed twice
     "godzilla_le-1.16",              # PAD-1537 rig: Jet Fighter Attack (21) followed twice
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: WITH TEST started with the game's Jet Fighter Attack (21) and ended with it
     "godzilla_pro-1.16",             # PAD-1537 rig: Jet Fighter Attack (21) followed twice
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/gmjob.sh: WITH TEST started with the game's Jet Fighter Attack (21) and ended with it
     "guardians-1.15",                # PAD-1537 rig (plain C, PAD_TEST_PLAIN_START): Super Scoring (0) - started with it, its clock ended it
     "guardians_le-1.15",             # PAD-1537 rig (plain C, PAD_TEST_PLAIN_START): Super Scoring (0) - started with it, its clock ended it
     "iron_maiden_le-1.18",           # PAD-1537 rig: Fear of the Dark (1) followed once, its second START refused by the game
@@ -1651,6 +1695,7 @@ BUILDING_FLOORS = {1: "Floor 1", 2: "Floor 2", 3: "Floor 3 (the furthest)"}
 #: mode started (or on its shot) and was put back where it was when the mode ended.
 BUILDING_PROVEN = frozenset({
     "godzilla_le-1.16",                # PAD-589 2026-10-15 rigs 1-2, the stock Premium/LE card, hidden, muted: `building 3` - floor 0 -> 3 1.5 s after the start (the stepper -150 -> -7650, 1.5 s), kept there 18 s, put back on floor 0 at the mode's end; `building 2 0x08000000` - floor 0 -> 2 on the Maser target's hit, kept to the end, put back on 0. A hit on the Building Hit Opto itself had the game send it home 2.3 s later (the runtime then stood aside)
+    "godzilla_le-1.17",                # PAD-2185 2026-12-16 rig, the stock 1.17 card, hidden, muted, PAD_COIL_PROBE=1: `building 3` - floor 0 -> 3 as the mode started; `building 2 0x08000000` - floor 0 -> 2 on the Maser target's hit; at each mode's end the game had sent it to floor 0 itself
 })
 
 
@@ -1695,6 +1740,10 @@ SHAKE_CALLS = {"ms strength force": ((), ()), "ms force": ((), ()),
 #: The builds where a mode file's ``shake`` lines were seen reach the board in the emulator (PAD-474: every
 #: latest build with a shaker, C:/tmp/PAD-474/shake_job.sh through rigbatch.sh, docs/plans/pad474_shaker.md).
 SHAKER_PROVEN = frozenset({
+    # PAD-2074 2026-12-12 s3proof.sh PROOF=coil (rig, hidden, muted; a mode with coil_hold pikachu_post 3000, a medium shake on Left orbit, the
+    # balloon down as it starts and up on the Action button): every Left orbit hit shook once through the game's own
+    # medium shake (334 ms, drive 7, the Shaker Motor setting read), LE and Pro 0.88
+    "pokemon_le-0.88/spike3", "pokemon_pro-0.88/spike3",
     "foo_fighters_le-1.05",           # PAD-1555 2026-11-24 newbuild/shakejob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1): shake 1500 ms at 2, the game's table caps it at 1200: node 1 coil 0 pulse 31/255 for 1200 ms
     "foo_fighters_pro-1.05",          # PAD-1555 2026-11-24 newbuild/shakejob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1): shake 1500 ms at 2, the game's table caps it at 1200: node 1 coil 0 pulse 31/255 for 1200 ms
     "king_kong_le-1.00",              # PAD-1555 2026-11-24 newbuild/shakejob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1, its own SHAKER MOTOR adjustment re-read off the build): shake 1500 ms at 2: node 1 coil 0 pulse 31/255 for 1500 ms
@@ -1706,6 +1755,7 @@ SHAKER_PROVEN = frozenset({
     "dungeons_and_dragons_pro-1.11",  # PAD-1555 2026-11-24 newbuild/shakejob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1, its own SHAKER MOTOR adjustment re-read off the build): one power: shake 484 ms at 0: node 1 coil 0 pulse 51/255 for 480 ms
     "metallica_spike-1.05",           # PAD-1555 2026-11-24 newbuild/shakejob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1, its own SHAKER MOTOR adjustment re-read off the build): one power: shake 1024 ms at 0: node 1 coil 0 pulse 40/255 for 1020 ms
     "godzilla_le-1.16",                # PAD-414 2026-10-06 rig 1, the stock Premium/LE card, PAD_COIL_PROBE=1: shake start 1500 2 -> node 1 coil 0 31/255 for 1500 ms; the game's jackpot shake on each left ramp (51/255, 500 ms), a hit while it ran refused; shake end 1000 3 ran out after the mode (no OFF); pm_end mid-shake sent the game's OFF with 4001 ms left
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/shakejob.sh: shake 1500 ms at 2 through the game's own shake (setting 4): node 1 coil 0, 31/255 for 1500 ms
     "aerosmith-1.16",                  # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 3: start 32/255 1020 ms, OFF at the stop (524 ms left); its short shake 32/255 200 ms on a hit; end 32/255 600 ms ran out
     "aerosmith_le-1.16",               # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 3: start 32/255 1020 ms, OFF at the stop (524 ms left); its short shake 32/255 200 ms on a hit; end 32/255 600 ms ran out
     "avengers_infinity_le-1.10",       # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 4: start 51/255 500 ms, OFF at the stop (351 ms left); its short shake 51/255 200 ms on a hit; end 23/255 600 ms ran out
@@ -1720,6 +1770,7 @@ SHAKER_PROVEN = frozenset({
     "foo_fighters_le-1.04",            # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 4: start 51/255 330 ms, OFF at the stop (134 ms left); its short shake 23/255 200 ms on a hit; end 23/255 600 ms ran out
     "foo_fighters_pro-1.04",           # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 4: start 51/255 330 ms, OFF at the stop (184 ms left); its short shake 23/255 200 ms on a hit; end 23/255 600 ms ran out
     "godzilla_pro-1.16",               # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 4: start 51/255 1000 ms, OFF at the stop (500 ms left); its hit shake 51/255 200 ms on a hit; end 23/255 600 ms ran out
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/shakejob.sh: shake 1500 ms at 2 through the game's own shake (setting 4): node 1 coil 0, 31/255 for 1500 ms
     "guardians-1.15",                  # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 3: start 32/255 1020 ms, OFF at the stop (526 ms left); its short shake 32/255 200 ms on a hit; end 32/255 600 ms ran out
     "guardians_le-1.15",               # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 3: start 32/255 1020 ms, OFF at the stop (527 ms left); its short shake 32/255 200 ms on a hit; end 32/255 600 ms ran out
     "iron_maiden_le-1.18",             # PAD-474 2026-10-09 stock card, PAD_COIL_PROBE=1: node 1 coil 0, setting 4: start 51/255 500 ms, OFF at the stop (283 ms left); its short shake 51/255 200 ms on a hit; end 32/255 600 ms ran out
@@ -2007,7 +2058,9 @@ WIZARDS_PROVEN = frozenset({
     "dungeons_and_dragons_le-1.10",    # PAD-713: Tiny's Dice Game started (ACTIVE 1, the mode's own start); Tavern Brawl waited while it ran (ctinys_dice_game in its way)
     "dungeons_and_dragons_pro-1.10",   # Tiny's Dice Game started (ACTIVE 1); Tavern Brawl waited while it ran
     "godzilla_le-1.16",   # Monster Zero started (ACTIVE 1); Terror of Mechagodzilla waited while it ran
+    "godzilla_le-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/wizjob.sh: Monster Zero started for player 1, Terror of Mechagodzilla waited while it ran
     "godzilla_pro-1.16",   # Monster Zero started (ACTIVE 1); Terror of Mechagodzilla waited while it ran
+    "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted: newbuild/wizjob.sh: Monster Zero started for player 1, Terror of Mechagodzilla waited while it ran
     "iron_maiden_le-1.18",   # 2 Minutes to Midnight started (ACTIVE 1); Number of the Beast waited while it ran
     "iron_maiden_pro-1.18",   # 2 Minutes to Midnight started (ACTIVE 1); Number of the Beast waited while it ran
     "jaws_le-1.02",   # 4th of July started (ACTIVE 1); Super Cast 'n Catch waited while it ran
@@ -2156,6 +2209,8 @@ VIDEO_CANNOT = {
     # reach the game's switch drain, so a video mode holding its buttons cannot be proven (video_mode_spike3.md)
     "transformers_mtmte_le-0.96/spike3": "A video mode cannot play on %(label)s yet: the app has not been able to "
                                          "test how a video mode keeps its flipper and Start buttons from the game.",
+    "transformers_mtmte_le-1.00/spike3": "A video mode cannot play on %(label)s yet: the app has not been able to "
+                                         "test how a video mode keeps its flipper and Start buttons from the game.",   # PAD-2204: as 0.96
 }
 
 #: PAD-1656: what a screen game needs of a Spike 2 port to keep the pinball game waiting while a video mode plays: the
@@ -2174,11 +2229,16 @@ VIDEO_SITES = ("switch_edge", "flippers_off", "flippers_on", "coop_add_player", 
 VIDEO_PROVEN_SPIKE3 = frozenset((
     "star_wars_elg-1.10/spike3",                 # PAD-1673 stages 2 and 4: 15/15, the control, Night Harbour played
     "star_wars_2025_le-0.96/spike3",             # PAD-1673: 16/16 (Action is its LOCKDOWN BUTTON)
+    "star_wars_2025_le-0.98/spike3",             # PAD-2204: 16/16, the control with a coin first
     "star_wars_2025_pro-0.84/spike3",            # PAD-1673: 16/16
+    "star_wars_2025_pro-0.98/spike3",            # PAD-2204: 16/16, the control with a coin first
     "walking_dead_remastered_le-0.92/spike3",    # PAD-1673: 16/16
+    "walking_dead_remastered_le-0.95/spike3",    # PAD-2204: 16/16 (slot 7)
     "pokemon_le-0.82/spike3",                    # PAD-1673: 16/16
     "pokemon_pro-0.87/spike3",                   # PAD-1673: 16/16
     "fallout_le-0.82/spike3",                    # PAD-1673: 15/15, and begun with the ball in play 15/15
+    "fallout_le-0.83/spike3",                    # PAD-2204: 15/15 begun with the ball in play, the control 15/15
+                                                 # (a coin first: the game is not on free play)
     "pokemon_le-0.87/spike3",                    # PAD-1722: 16/16, the control 16/16, a flipper held across it 16/16
     "pokemon_le-0.88/spike3",                    # PAD-2016: 16/16; the control 15/16 (no 2nd player), as Pro 0.87 today
     "pokemon_pro-0.88/spike3",                   # PAD-2016: 16/16; the control 15/16 (no 2nd player), as Pro 0.87 today
@@ -2192,6 +2252,7 @@ VIDEO_SITES_SPIKE3 = tuple(n for n in VIDEO_SITES if n != "coop_add_player")
 
 def _video_cannot(key, label, port, arch="arm"):
     """PAD-1672: ``[("video", why)]`` when a video mode cannot play on this build, else ``[]``."""
+    # parity: dispatch, Spike 3 has its own video check
     if arch == "a64":
         return _video_cannot_spike3(key, label, port)
     if key in VIDEO_CANNOT:
@@ -2284,6 +2345,12 @@ def _ball_devices(port):
 #: PAD-1406: toys whose moves were proven in the emulator: Uncanny X-Men LE 0.98's Sentinel head (2026-11-19 toyjob.sh:
 #: the game's own up command ran its head motor, node 9 coil 5 at 86/255, stopped by the game's own logic)
 TOYS_PROVEN = frozenset({("uncanny_xmen_le-0.98", "sentinel_head")})
+#: PAD-2074: toys whose moves were proven from an ordinary mode (the mode file's `toy` lines) in the emulator
+#: (PAD-2074 2026-12-12 s3proof.sh PROOF=coil, rig, hidden, muted: Pokemon 0.88's Meowth balloon, held by a process
+#: of ours - down as the mode started, held there the whole 40 s, back up by the game's own hook as it ended on LE; down
+#: as it started and up on the first Action press on Pro, the motor running to MEOWTH DOWN / MEOWTH UP each time)
+TOYS_PROVEN = TOYS_PROVEN | frozenset({("pokemon_le-0.88/spike3", "meowth_balloon"),
+                                       ("pokemon_pro-0.88/spike3", "meowth_balloon")})
 
 
 def _toys(port, key):
@@ -2307,6 +2374,10 @@ def _pulse_coils(port, key):
 
 
 HELD_COILS_PROVEN = frozenset({
+    # PAD-2074 2026-12-12 s3proof.sh PROOF=coil (rig, hidden, muted; a mode with coil_hold pikachu_post 3000, a medium shake on Left orbit, the
+    # balloon down as it starts and up on the Action button): HOLD 3000 ms
+    # on node 9 coil 6 (the game's device 15 on LE, 12 on Pro), 255 for 32 ms then 56, let go as its time ran out
+    ("pokemon_le-0.88/spike3", "pikachu_post"), ("pokemon_pro-0.88/spike3", "pikachu_post"),
     # PAD-1555 2026-11-24 newbuild/coiljob.sh (PAD_COIL_PROBE=1, the object's own powers): coil_hold 2000 - HOLD, the
     # command on its own board address, and the hold ran its 2000 ms ("its time ran out") once the runtime read the
     # object's on-time word at +32 (`value ccoil_ontime_at`; at +36 every hold was let go 13 ms in); LE 1.00 twice
@@ -2334,6 +2405,8 @@ HELD_COILS_PROVEN = frozenset({
     ("dungeons_and_dragons_pro-1.11", "magnet_hold"),   # PAD-1555 2026-11-24 newbuild/coiljob.sh (stock card, hidden, muted, PAD_COIL_PROBE=1): coil_hold 2000 - HOLD, one command on its board address
     ("godzilla_le-1.16", "mg_magnet"),  # 2026-10-05 rig 1, the stock Premium/LE card: held 2000 ms as the mode started (255 for 250, then 80 for 1750: its own adjustments), OFF at its end
     ("godzilla_le-1.16", "bridge"),     # the same run: held 2000 ms on the left ramp (255 for 300, then 25 for 1700), a hit mid-hold refused, held again, a mode stop let go 617 ms early; no abort
+    ("godzilla_le-1.17", "mg_magnet"),  # PAD-2185 2026-12-16 rig, the stock 1.17 card, hidden, muted, PAD_COIL_PROBE=1: held 2000 ms as the mode started (255 for 250, then 80 for 1750, node 9 coil 7), let go when its time ran out
+    ("godzilla_le-1.17", "bridge"),     # the same day: held 2000 ms on the left ramp (255 for 300, then 25 for 1700, node 9 coil 3), a hit mid-hold refused
     # PAD-394 2026-10-05 rig 2, the stock King Kong LE 0.97 card, the three held 2000 ms as the mode started, each
     # ONE command at the object's own powers and the game's OFF 2016 ms on ([coildrive] node 9 coils 0, 1, 7), then
     # a mode stop 1.5 s into a second hold let all three go with 490-500 ms of it left; no abort
@@ -2536,6 +2609,7 @@ STACK_BALLS_PROVEN = frozenset({
     "batman-1.14",                       # PAD-420 2026-10-08 st_job (stock card, hidden, muted; the port's 22 block lines in): our own multiball stopped with its three balls in play, a stack no mode refused (a multiball is running), then started at one ball: WAITER not started (trigger file): a multiball is running
     "star_wars_elg-1.10/spike3",         # PAD-1285 2026-11-14 stackmb (Spike 3 rig slot 86, hidden, muted): the game's own Death Star multiball held a stack no mode back twice (a multiball is running); two drains later it started on its trigger
     "star_wars_2025_pro-0.84/spike3",    # PAD-1291 2026-11-15 stackmb (Spike 3 rig slot 240, hidden, muted): six centre (jump) ramp shots started the game's own 2-ball multiball; a stack no mode was held back (a multiball is running) and started on its trigger after the drain to one ball
+    "star_wars_2025_pro-0.98/spike3",    # PAD-2204 2026-12-19 stackmb (hidden, muted): a stack no mode was held back (a multiball is running), then started on its trigger and ended on its clock
 })
 
 
@@ -2766,7 +2840,8 @@ BUS_IDS = 208
 #: (PAD-1289 2026-11-15, the banner was still up on all three):
 #: star_wars_elg-1.10/spike3: PAD-1271 (slot 41) TRENCH RUN started on its third trigger hit and scored five shots;
 #: walking_dead_remastered_le-0.92/spike3: PAD-1287 (slot 37) TARGET RUSH started on the third Tower target hit
-#: (switch 54) and scored 6 shots;
+#: (switch 54) and scored 6 shots; walking_dead_remastered_le-0.95/spike3: PAD-2204 (slot 6, edge_wdr.cfg) EDGE TEST
+#: started on the third Tower target hit and scored 6 shots on Left loop, Right loop and Right spinner;
 #: pokemon_le-0.82/spike3: PAD-1289 (slot 129, `value switch_hit_log`) Berry target left 36, Left orbit 48, Rear ramp
 #: made 50, Captive ball-target 71 each one hit and one shot, a mode started on Berry target left x3 and scored on the
 #: other three, and the written card's mode scored on Left outlane and Left return lane.
@@ -2788,11 +2863,21 @@ BUS_IDS = 208
 #: 37 of its switch lines in a game and every one reached the modes from the switch drain's edges, each id 3 below its
 #: device-table rank (proofs/titles/transformers_mtmte_le-0.96.switch_ids); a mode file started on Megatron target left
 #: x3 and scored 6 shots on Right orbit, Center loop and Left orbit.
+#: transformers_mtmte_le-1.00/spike3: PAD-2204 2026-12-18 (slot 6): the census gave 0.96's ids for all 37 lines; CLOCK TEST
+#: (slot 7) started on Megatron target left x3 and scored 6 shots (+21,000,000) before its 25 s ran out.
+#: star_wars_2025_le-0.98/spike3: PAD-2204 2026-12-19 (slot 6): the census gave 0.96's ids for all 27 lines; CLOCK TEST
+#: started on Right spinner opto x3 and scored 6 shots (+21,000,000) on Left orbit, At-at target and Right orbit.
+#: star_wars_2025_pro-0.98/spike3: PAD-2204 2026-12-19: the census gave 0.84's ids for all 27 lines; CLOCK TEST
+#: scored 6 shots (+21,000,000) before its clock ran out.
 SWITCH_SHOTS_PROVEN = frozenset({"beatles-1.29", "star_wars_elg-1.10/spike3", "walking_dead_remastered_le-0.92/spike3",
+                                 "walking_dead_remastered_le-0.95/spike3",
                                  "pokemon_le-0.82/spike3", "pokemon_le-0.87/spike3", "pokemon_pro-0.87/spike3",
                                  "pokemon_le-0.88/spike3", "pokemon_pro-0.88/spike3",
                                  "star_wars_2025_le-0.96/spike3",
-                                 "star_wars_2025_pro-0.84/spike3", "transformers_mtmte_le-0.96/spike3"})
+                                 "star_wars_2025_le-0.98/spike3",
+                                 "star_wars_2025_pro-0.84/spike3", "star_wars_2025_pro-0.98/spike3",
+                                 "transformers_mtmte_le-0.96/spike3",
+                                 "transformers_mtmte_le-1.00/spike3"})
 #: Builds whose shots from the framework's switch drain (site switch_edge, `switch` lines) were seen
 #: reaching a mode in the emulator, each switch once, as ``<game>-<version>`` (2026-09-23: The Beatles
 #: 1.29 and Star Wars ELG 1.10 of generation B, Batman 66 1.13 and Rush LE 1.18 of generation A).
@@ -2816,11 +2901,17 @@ SWITCH_SHOTS_PROVEN = frozenset({"beatles-1.29", "star_wars_elg-1.10/spike3", "w
 #: PAD-1555 (2026-11-24, newbuild/checkjob.sh + edgecheck.py, stock cards, hidden, muted): Metallica 1.05 - each of the
 #: 49 playfield switches gamecheck presses (twice), 35 gave one shot a press on a bit of its own and the same 14 none
 #: (the Coffin locks 88-93 and the like), exactly as the 1.04 control in the same run.
+#: PAD-2185 (2026-12-16, newbuild/checkjob.sh + edgecheck.py, the stock 1.17 cards, hidden, muted): Godzilla 1.17
+#: Premium/LE gave 3 of 36 switches one shot a press and Pro 2 of 30, as the 1.16 controls; a toy mode started on the
+#: Right scoop (53) and scored it three times on each (the 1.17 ports had taken shots from switch_hit sites until then).
 SWITCH_EDGE_PROVEN = frozenset({"beatles-1.29", "star_wars_elg-1.10", "batman-1.13", "rush_le-1.18",
                                 "godzilla_pro-1.15", "godzilla_pro-1.16", "godzilla_le-1.16",
+                                "godzilla_le-1.17", "godzilla_pro-1.17",
                                 "metallica_spike-1.04", "metallica_spike-1.05",
                                 "star_wars_elg-1.10/spike3", "walking_dead_remastered_le-0.92/spike3",
-                                "transformers_mtmte_le-0.96/spike3"})
+                                "walking_dead_remastered_le-0.95/spike3",   # PAD-2204: the slingshots and pops (0x2400) came as edges
+                                "transformers_mtmte_le-0.96/spike3",
+                                "transformers_mtmte_le-1.00/spike3"})   # PAD-2204: the census, all 37 switch lines as edges
 
 #: PAD-1403: builds whose cabinet button shots (cabinet_buttons.py: presses, releases, holds, combos, from buttons.cfg)
 #: were seen reaching a mode in the emulator, as ``<game>-<version>``. 2026-11-18 (C:/tmp/PAD-1403: mkset.py built each
@@ -2833,6 +2924,7 @@ BUTTON_SHOTS_PROVEN = frozenset({
     "beatles-1.29", "deadpool_le-1.16", "deadpool_pro-1.16", "dungeons_and_dragons_le-1.10",
     "dungeons_and_dragons_pro-1.10", "elvira3-1.13", "foo_fighters_le-1.04", "foo_fighters_pro-1.04",
     "godzilla_le-1.16", "godzilla_pro-1.16", "guardians-1.15", "guardians_le-1.15", "iron_maiden_le-1.18",
+    "godzilla_le-1.17", "godzilla_pro-1.17",   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/btnjob.sh with each card's Try it buttons.cfg: none in attract; 15 of 15 button shots once each at their own action
     "iron_maiden_pro-1.18", "james_bond_60th_le-1.11", "james_bond_le-1.06", "james_bond_pro-1.06", "jaws_le-1.02",
     "jaws_pro-1.02", "john_wick_le-1.02", "john_wick_pro-1.02", "jurassic_park_le-1.16", "jurassic_park_pro-1.16",
     "jurassic_park_the_pin-1.05", "king_kong_le-0.97", "king_kong_pro-0.97", "led_zeppelin_le-1.22",
@@ -2846,7 +2938,10 @@ BUTTON_SHOTS_PROVEN = frozenset({
     "king_kong_le-1.00", "king_kong_le-1.01", "king_kong_pro-1.01", "avengers_infinity_le-1.12",
     "avengers_infinity_pro-1.12", "foo_fighters_le-1.05", "foo_fighters_pro-1.05", "metallica_spike-1.05",
     "dungeons_and_dragons_le-1.11", "dungeons_and_dragons_pro-1.11",
-    "venom_le-1.07", "venom_pro-1.07"})
+    "venom_le-1.07", "venom_pro-1.07",
+    # PAD-2074 2026-12-12 s3proof.sh PROOF=coil (rig, hidden, muted, the card's buttons.cfg): Spike 3's edge point feeds
+    # the buttons as Spike 2's does - each Action press one shot, its release one, none in attract; LE and Pro 0.88
+    "pokemon_le-0.88/spike3", "pokemon_pro-0.88/spike3"})
 
 
 def button_shots_proven(tkey):
@@ -2919,6 +3014,8 @@ TITLE_SCENES = {
                               bank="fe35b5b897c2b0df6fe583b0168a6cda", clip_proven=True),
     "godzilla_le-1.16": dict(hud="f9daed5a19aafc807bf9eb3c2def6c27", screen_proven=True,
                              bank="fe35b5b897c2b0df6fe583b0168a6cda", clip_proven=True),
+    "godzilla_le-1.17": dict(screen_proven=True, hud="f9daed5a19aafc807bf9eb3c2def6c27", bank="fe35b5b897c2b0df6fe583b0168a6cda", clip_proven=True),   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/mediajob.sh + mediacheck.py (the card + its Try it set): our clip PadMode_media_test_Clip played at the mode's start and our screen PadMode_media_test_Screen was found on the glass
+    "godzilla_pro-1.17": dict(screen_proven=True, hud="f9daed5a19aafc807bf9eb3c2def6c27", bank="fe35b5b897c2b0df6fe583b0168a6cda", clip_proven=True),   # PAD-2185 2026-12-16 rigbatch, the stock 1.17 card, hidden, muted, newbuild/mediajob.sh + mediacheck.py (the card + its Try it set): our clip PadMode_media_test_Clip played at the mode's start and our screen PadMode_media_test_Screen was found on the glass
     "jaws_le-1.02": dict(screen_proven=True, hud="2714280910e8768b6a17dba50fb150f7", 
                          bank="908389471bb1044c57d8ad25b0471ca8", clip_proven=True),
     "turtles_pro-1.58": dict(bank="cf92bc5a7a4bb06fcd90a3bb90d55baa", clip_proven=False),
@@ -2987,15 +3084,20 @@ TITLE_SCENES = {
     # title's HUD measured. Proofs: Spike 3 rig, hidden, muted, a Try it set (spike3_modes.plan) with CLIP TEST, its
     # magenta title clip at the mode's start, on one trigger shot; the share of the glass it covered
     "walking_dead_remastered_le-0.92/spike3": dict(bank="537bf7815a04a655b5388f11c4762664", clip_proven=True),   # its in-play bank 71e39c43; 2026-11-18: 38-40% of the glass at 0-8 s, 0% before; on 60ed7e50 the same clip played unseen
+    "walking_dead_remastered_le-0.95/spike3": dict(bank="f76026959e64d43e0223035b79a83bdf", clip_proven=True),   # PAD-2204 2026-12-18 clipproof.sh: 41.5% of the glass at 1-8 s, 0% before
     "star_wars_2025_le-0.96/spike3": dict(bank="f4eba4baa564300f00bd2a6c0b484ce7", clip_proven=True),   # its in-play bank 3a9d7db5; 2026-11-18: 49% at 1 s (the game's skill-shot video back by 3 s), 0% before; an attract item 47%; on 60ed7e50 the clip played unseen
+    "star_wars_2025_le-0.98/spike3": dict(bank="f4eba4baa564300f00bd2a6c0b484ce7", clip_proven=True),   # PAD-2204 2026-12-19: the bank 0.96's; 53% after the start, 0% before
     "star_wars_2025_pro-0.84/spike3": dict(bank="4b0834ccf5aac497528a805d5f6b35a4", clip_proven=True),   # its in-play bank 3a9d7db5, as the LE; 2026-11-18: 49% at 0-3 s, 0% before and at 8 s; an attract item 47%
+    "star_wars_2025_pro-0.98/spike3": dict(bank="4b0834ccf5aac497528a805d5f6b35a4", clip_proven=True),   # PAD-2204 2026-12-19: the bank 0.84's; 53% after the start, 0% before
     "pokemon_le-0.82/spike3": dict(bank="8b0ceb32002a4c661217be7019bdbb11", clip_proven=True),   # 60ed7e50, its only bank; 2026-11-18: 72% at 0-3 s of the 6 s clip, 0% before and at 8 s
     "pokemon_le-0.87/spike3": dict(bank="32eb5f813905cf4b00a0304c7195bbb4", clip_proven=True),   # PAD-1504: 60ed7e50 again, its scene.radium changed in 0.87; 2026-11-22: 72-75% from 1.7 s to 9.5 s after the trigger, 0% before and after
     "pokemon_pro-0.87/spike3": dict(bank="32eb5f813905cf4b00a0304c7195bbb4", clip_proven=True),   # PAD-1506: the LE 0.87's bank byte for byte (60ed7e50); 2026-11-24: 72-75% for the 6 s clip, 0% before; an attract item 88% for its 8 s
     "pokemon_le-0.88/spike3": dict(bank="ff9a569d6051d790a26da3ca1174e493", clip_proven=True),   # PAD-2016: 60ed7e50 again, its scene.radium changed in 0.88 (285 clips); 2026-12-09: CLIP TEST's JUKEBOX_LOOP4 played from the tick, still drawing 1 s on
     "pokemon_pro-0.88/spike3": dict(bank="ff9a569d6051d790a26da3ca1174e493", clip_proven=True),   # PAD-2016: the LE 0.88's bank byte for byte; 2026-12-09: the same clip, the game decoding it (s3vid) as the mode began
     "fallout_le-0.82/spike3": dict(bank="4ccd1a8c8814e7db01666271105f6cc7", clip_proven=True),   # 60ed7e50, its only bank; 2026-11-18: 64% at 1-3 s, 0% before and at 8 s
+    "fallout_le-0.83/spike3": dict(bank="c1e465960f9bf365b3831e6150ecaba4", clip_proven=True),   # PAD-2204 2026-12-18: 0.83 rewrote 60ed7e50; 74% after the start, 0% before
     "transformers_mtmte_le-0.96/spike3": dict(bank="26d398bdc2be14090caf149bb4d34210", clip_proven=True),   # 60ed7e50, its only bank; 2026-11-18: 33-35% at 0-3 s (the play screen's video), 0% before and at 8 s
+    "transformers_mtmte_le-1.00/spike3": dict(bank="af6607879614762af86c0ab83651a167", clip_proven=True),   # PAD-2204: 60ed7e50 rewritten; 2026-12-18 clipproof.sh: 38.9% of the glass
     "star_wars_le-1.31": dict(screen_proven=True, hud="9183de0da4e6ed603f16064ec7a8493b", bank="8d984a6a6e50a1d50241c80c0edab0b5", clip_proven=True),   # PAD-420 2026-10-08 media proof (stock card, hidden, muted; the ball-start hero / path choice confirmed with the Action Button first): our screen and clip seen on the glass (magenta 44% clip, 45% screen, 0.0% before)
     "star_wars_pro-1.31": dict(screen_proven=True, hud="101c344663e5acdcf0e9e5d42ef0f2ae", bank="8d984a6a6e50a1d50241c80c0edab0b5", clip_proven=True),   # PAD-420 2026-10-08 media proof (round 4: two playfield switches first, its ball-start path/hero choice off the glass) (stock card, hidden, muted): our screen and clip seen on the glass (magenta 44% clip, 45.1% screen, 0.0% before)
     "stranger_things-1.13": dict(screen_proven=True, hud="e3bb429535838471027451e9f6f86950", bank="e3bb429535838471027451e9f6f86950", clip_proven=True),   # PAD-420 2026-10-07 media proof (stock card, hidden, muted): our screen seen on the glass (magenta 6.5% screen, 0.0% before); the clip not yet; PAD-420 2026-10-08 media proof (round 7, no census): the clip seen on the glass (magenta 75%) in a Video grafted into the HUD - its HUD draws no video bank in play
@@ -3015,6 +3117,7 @@ TITLE_SOUND_UNHEARD = {}      # item 163: Jaws's and The Beatles' callouts are h
 #: backglass says it. Every latest Spike 2 build is here; a directory not listed is written
 #: out from its words (``_title_words``).
 _TITLE_NAMES = {
+    "ac_dc_remastered": "AC/DC Remastered",          # PAD-2150: the Spike 3 build
     "aerosmith": "Aerosmith",
     "avengers_infinity": "Avengers: Infinity Quest",
     "batman": "Batman 66",
@@ -3219,12 +3322,14 @@ SPIKE3_LABEL = " (Spike 3)"
 def profile_key(game, version, arch="arm"):
     """A profile's key: the game dir and the version with its dots as underscores
     (``turtles_pro_1_59``), and :data:`SPIKE3_KEY` after it for a Spike 3 build."""
+    # parity: dispatch, a Spike 3 build has its own profile key
     return "%s_%s%s" % (game, str(version).replace(".", "_"), SPIKE3_KEY if arch == "a64" else "")
 
 
 def table_key(game, version, arch="arm"):
     """The key the proven-in-the-emulator tables (LAMPS_PROVEN, TITLE_SCENES ...) use for a
     build: ``<game>-<version>``, with ``/spike3`` after it for a Spike 3 build."""
+    # parity: dispatch, a Spike 3 build has its own table key
     return "%s-%s%s" % (game, version, "/spike3" if arch == "a64" else "")
 
 
@@ -3277,17 +3382,20 @@ def profile_from_port(path):
                                "nothing" % (base, ", ".join(missing)))
     shots, switch_shots = _shots_with_switches(port)
     shots, button_shots = _CB.with_button_shots(                       # PAD-1403
-        shots, game, arch, reserved=sum({int(m) for _sw, m, _n in port.get("switch", ())}))
+        shots, game, arch, reserved=sum({int(m) for _sw, m, _n in port.get("switch", ())}),
+        proven=button_shots_proven(tkey))                                # PAD-2074: Spike 3, proven builds only
     if not shots:
         raise ModeProjectError("%s names no shots" % base)
     # PAD-1284: the 64-bit runtime builds its std::strings itself (the program's are the C++11 ABI and it
     # imports no constructor), so a Spike 3 port's screens and clips need no string_new site
+    # parity: the 64-bit runtime builds its own strings, no string_new site
     have = set(sites) | ({"string_new"} if arch == "a64" else set())
     runtime = tuple(cap for cap, (s, d, v) in RUNTIME_NEEDS.items()
                     if all(n in have for n in s) and all(data.get(n) for n in d)
                     and all(n in values for n in v))
     if "clips" not in runtime and (_clip_layer(have, data, values) or _clip_v2(have, data, values, port["scene"])):
         runtime = tuple(c for c in RUNTIME_NEEDS if c in runtime or c == "clips")
+    # parity: dispatch, a Spike 3 build has its own label
     label = title_label(game, version) + (SPIKE3_LABEL if arch == "a64" else "")
     callouts, scenes = port["callout"], port["scene"]
     measured = TITLE_SCENES.get(tkey, {})
@@ -3329,7 +3437,17 @@ def profile_from_port(path):
         no("lights", "The app does not know a light show of %(label)s's to sweep a color "
                      "with.")
     hud = scenes.get("hud", "")
-    if "screens" not in runtime:
+    grafted = ("screens" in runtime and hud and measured.get("hud") and _hud_is_profiled(measured["hud"])
+               and measured.get("screen_proven"))
+    # PAD-2152: on Spike 3 the runtime draws the modes' screens over the display. Star Wars ELG's HUD did take a
+    # grafted screen, but its scene is drawn at twice the glass's scale: meters ran off the edge, unseen, and
+    # the game's own portraits covered the screen. Drawn, it matches the other Spike 3 titles.
+    # parity: Spike 3 runtime draws the modes' screens over the display
+    drawn_screens = arch == "a64"
+    grafted = grafted and not drawn_screens
+    if grafted or drawn_screens:
+        pass
+    elif "screens" not in runtime:
         no("screen", "The app has not found how %(label)s draws its screens, so a mode cannot "
                      "show one of its own yet.")
     elif not hud:
@@ -3357,6 +3475,7 @@ def profile_from_port(path):
     elif not measured.get("clip_proven"):
         no("clip", "A clip added to %(label)s's video bank has not been seen on the screen in "
                    "the emulator yet.")
+    # parity: Spike 3 carries a mode's own sounds only on titles whose spare sounds are measured
     if arch == "a64" and not end_sound_carried(game, version, arch):
         # PAD-1296: spike3_modes appends a mode's own sounds to the card's image.bin, swapped in on carriers
         no("own_sound", "The app has not found spare sounds on %(label)s to carry a sound of the mode's own "
@@ -3478,6 +3597,7 @@ def profile_from_port(path):
         light_route=light_route,
         bank_tree=measured.get("bank_tree", "auto_loaded"),
         hud_tree=measured.get("hud_tree", "auto_loaded"),
+        drawn_screens=drawn_screens,                                         # PAD-2152
         magnet_shot=_magnet_shot_name(port),                 # PAD-381
         held_coils=tuple((n, lab) for n, lab in _held_coils(port) if (key, n) in HELD_COILS_PROVEN),
         coil_caps=_coil_caps(port, [n for n, _l in _held_coils(port) if (key, n) in HELD_COILS_PROVEN]
@@ -3486,6 +3606,7 @@ def profile_from_port(path):
         pulse_coils=_pulse_coils(port, key),                                 # PAD-1406
         ball_devices=_ball_devices(port),                                    # PAD-1406
         toys=_toys(port, key),                                               # PAD-1406
+        mode_toys=tuple(t for t in _toys(port, key) if port["value"].get("%s_modes" % t[0])),   # PAD-2074
         kickbacks="kickback_set" in sites and bool(port["data"].get("kickback_count")),   # PAD-1406
         shield_rule=port["text"].get("shield_rule", "").strip(),             # PAD-392
         building_rule=next((n for _i, n in _game_rules(port) if n in BUILDING_RULES), ""),   # PAD-589
@@ -3547,6 +3668,9 @@ SPARE_IO_PROVEN = frozenset({
     "star_wars_pro-1.31", "stranger_things-1.13", "stranger_things_le-1.13", "sword_of_rage_le-1.19",
     "sword_of_rage_pro-1.19", "turtles_le-1.59", "turtles_pro-1.59", "uncanny_xmen_le-0.98",
     "uncanny_xmen_pro-0.98", "venom_le-1.07", "venom_pro-1.07",
+    # PAD-2185 2026-12-16 newbuild/sparejob.sh (rigbatch, the stock 1.17 cards, hidden, muted): input 8:21 closed came
+    # as the instrument's pulse, and the spare output 1:1 went out as [coildrive] node 1 coil 1 200/255 for 30 ms
+    "godzilla_le-1.17", "godzilla_pro-1.17",
     # 2026-10-29 run 3, the OLDER framework (the listener table, the board table, the game's coil query; rerun.sh on rigs
     # 1 and 4, the same job): each listener table checked out (93-110 switches, as each switch list), the spare input
     # closing came as the mode's shot in a game and the spare output 1:1 went out on the bus; the game never drove it
@@ -3576,9 +3700,14 @@ SPARE_IO_PROVEN = frozenset({
     "pokemon_le-0.88/spike3",          # PAD-2016: 98 switches; 8:13 -> shot twice; output 9:1 (pulse, held, OFF)
     "pokemon_pro-0.88/spike3",         # PAD-2016: 96 switches; 9:12 -> shot twice; output 9:0 (pulse, held, OFF)
     "star_wars_2025_le-0.96/spike3",   # 87 switches; 9:15; outputs 1:1 8:6 9:0 13:0
+    "star_wars_2025_le-0.98/spike3",   # PAD-2204 2026-12-19: 87 switches; 9:15 (hit); outputs 1:1 8:6 9:0 13:0 fired and let go
     "star_wars_2025_pro-0.84/spike3",  # 84 switches; 9:13; outputs 1:1 8:6 9:5
+    "star_wars_2025_pro-0.98/spike3",  # PAD-2204 2026-12-19: 84 switches; 9:13; outputs 1:1 8:6 9:5, one command each
     "transformers_mtmte_le-0.96/spike3",   # 96 switches; 9:14; outputs 1:1 9:0 13:1
+    "transformers_mtmte_le-1.00/spike3",   # PAD-2204: 96 switches; 9:14; output 9:0
+    "fallout_le-0.83/spike3",      # PAD-2204: 110 switches; 8:15 -> shot twice; 9:1 as n9 40 01 c8 03, the held .. 3c 2c 01, OFF n9 4d 01
     "walking_dead_remastered_le-0.92/spike3",   # 90 switches; 8:12; output 1:1
+    "walking_dead_remastered_le-0.95/spike3",   # PAD-2204: 90 switches; 8:12; output 9:1
 })
 
 #: PAD-1329: proven builds with no spare driver output at all (every output of every driver board is the game's), so a
@@ -3625,6 +3754,10 @@ LAMP_NEEDS = (("lamp_group",), ("lamp_layers", "light_count"),
 #: inserts light nothing from the tab: Lights and "Light the shots that score" stay greyed.
 LAMPS_PROVEN = frozenset((
     "godzilla_le-1.16", "godzilla_pro-1.15", "godzilla_pro-1.16",    # item mode-leds RUN 5/6
+    # PAD-2185 2026-12-16 newbuild/lightsjob.sh (rigbatch, the stock 1.17 cards, hidden, muted): every RGB insert 13/13
+    # and every single-colour one (LE 69/69, Pro 67/67) lit while the mode ran, none before or after; the same seven
+    # (the building fire lamps and the Action button) are not in led_io
+    "godzilla_le-1.17", "godzilla_pro-1.17",
     # item 164 (2026-09-25): a mode file's light_all held every insert in magenta; the shim's LED
     # view (dump/padled) had the addressed inserts in it while the mode ran, not before or after
     "beatles-1.29", "deadpool_le-1.14", "deadpool_pro-1.16", "dungeons_and_dragons_le-1.00", "elvira3-1.13",
@@ -4031,7 +4164,7 @@ def card_arch(image):
     got = _CARD_ARCH.get(k)
     if got is None:
         from . import spike3
-        got = _CARD_ARCH[k] = "a64" if spike3.is_spike3_card(image) else "arm"
+        got = _CARD_ARCH[k] = "a64" if spike3.is_spike3_card(image) else "arm"  # parity: dispatch, each era has its own CPU architecture
     return got
 
 
@@ -4594,10 +4727,19 @@ class ModeSpec:
     # starts as the game starts that mode and ends as the game's mode ends - its start clip and sound are that mode's
     # intro, its end clip and sound its outro; -1 = none
     with_mode: int = -1
+    # PAD-2107: with starts_on "select", the mode's start shot (counted as usual) opens MODE SELECT, a chooser drawn
+    # on the screen that lists every mode starting on select whose count that shot met: the flippers move, Action
+    # or Start picks, and the one picked starts. This is the chooser's title ("" = SELECT_TITLE); the first mode
+    # listed gives it
+    select_title: str = ""
     # PAD-414: the cabinet's shaker: [[when, what, strength, shot]] - when "start", "shot" (on every hit of `shot` while it
     # runs) or "end" (left to run out after the end); what is a time in ms at `strength` (0 hard .. 3 soft) or the
     # name of one of the game's own shakes (the profile's shakes; strength then unused). Up to SHAKES_MAX
     shakes: list = field(default_factory=list)
+    # PAD-2074: the game's toys moved by their own commands - [[toy, move, when, shot]]: toy and move are the
+    # profile's toys' (Pokemon's Meowth balloon: down, up), when "start", "shot" (every hit of `shot` while it runs)
+    # or "end"; shot "" unless when is "shot". Up to TOY_MOVES_MAX. The runtime puts the toy back as it ends
+    toy_moves: list = field(default_factory=list)
     # PAD-1479: online co-op counts - [[when, count, amount, shot]]: when "start", "shot" (every hit of `shot` while it
     # runs), "won" (its end shot made, or its clock run out when it has none) or "end"; amount added to the online
     # count `count` (online_coop.count_problem) in the game's report. shot "" unless when is "shot". Up to ONLINE_MAX
@@ -4758,8 +4900,11 @@ def _switch_off_what_it_cannot(spec, p):
         spec.starts_on = "shot"
     if starts_on_with(spec) and not p.can("with"):                   # PAD-1537
         spec.starts_on, spec.with_mode = "shot", -1
+    if starts_on_select(spec) and not p.can("screen"):              # PAD-2107: the chooser is drawn on the screen
+        spec.starts_on = "shot"
     if not p.can("shaker"):
         spec.shakes = []
+    spec.toy_moves = _toy_moves_kept(spec.toy_moves, p)     # PAD-2074
     if not p.can("shows"):
         spec.show_start = spec.show_end = spec.show_hit = ""
     if not p.can("wizard"):
@@ -4911,7 +5056,7 @@ def retarget(spec, p):
 MODEL_FIELDS = ("start_shot", "start_or", "start_also", "start_sequence", "scoring_shots", "shot_award", "end_shot",
                 "add_ball_shot", "multiball_on_shot", "magnet_ms", "scoop_hold_ms", "coil_holds",
                 "shield", "building_floor", "building_shot", "shakes", "show_start", "show_end", "show_hit",
-                "game_wizard", "online")
+                "game_wizard", "online", "toy_moves")
 #: what each model word is called in the words
 MODEL_WORDS = {"pro": "Pro", "le": "Premium/LE", "premium": "Premium", "prem": "Premium"}
 
@@ -4992,6 +5137,9 @@ def _map_shots(spec, fn):
     if isinstance(spec.shakes, list):                  # PAD-414
         spec.shakes = [[r[0], r[1], r[2], one(r[3])] if isinstance(r, (list, tuple)) and len(r) == 4 else r
                        for r in spec.shakes]
+    if isinstance(spec.toy_moves, list):               # PAD-2074
+        spec.toy_moves = [[r[0], r[1], r[2], one(r[3]) if r[3] else r[3]] if isinstance(r, (list, tuple))
+                          and len(r) == 4 else r for r in spec.toy_moves]
     if isinstance(spec.online, list):                  # PAD-1479
         spec.online = [[r[0], r[1], r[2], one(r[3]) if r[3] else r[3]] if isinstance(r, (list, tuple)) and len(r) == 4
                        else r for r in spec.online]
@@ -5038,6 +5186,7 @@ def _port_model(out, old_key, p):
             out.building_floor, out.building_shot = 0, ""
         if not p.can("shaker"):
             out.shakes = []
+        out.toy_moves = _toy_moves_kept(out.toy_moves, p)   # PAD-2074
     return port
 
 
@@ -5916,6 +6065,7 @@ def validate(spec, folder=None):
     out += validate_shield(spec, p)                    # PAD-392
     out += validate_building(spec, p)                  # PAD-589
     out += validate_shakes(spec, p)                    # PAD-414
+    out += validate_toy_moves(spec, p)                 # PAD-2074
     out += validate_online(spec, p)                    # PAD-1479
     out += validate_shows(spec, p)                     # PAD-418
     out += validate_more_to_start(spec, p)
@@ -6298,6 +6448,53 @@ def shake_lines(spec, p):
         body = "game %s" % what if isinstance(what, str) else "%d %d" % (int(what), int(strength))
         out.append("shake          %s %s%s" % (when, body, " 0x%08x" % p.mask([shot]) if when == "shot" else ""))
     return out
+# ---- PAD-2074: the game's toys, moved by an ordinary mode -------------------------------------
+#: the runtime's limit (mode_file.c): `toy` lines a mode may have
+TOY_MOVES_MAX = 4
+TOY_MOVE_WHEN = ("start", "shot", "end")
+
+
+def _toy_moves_kept(rows, p):
+    """*rows* (a spec's toy_moves) without the rows title *p* has no toy or move for."""
+    if not isinstance(rows, list):
+        return rows
+    acts = {n: set(a) for n, _l, a in (getattr(p, "mode_toys", ()) or ())}
+    return [r for r in rows if isinstance(r, (list, tuple)) and len(r) == 4 and r[1] in acts.get(r[0], ())]
+
+
+def validate_toy_moves(spec, p):
+    """Every reason the toy moves cannot be built; nothing when the mode moves none."""
+    rows = spec.toy_moves if isinstance(spec.toy_moves, list) else []
+    if not rows:
+        return []
+    out = []
+    toys = {n: (lab, set(a)) for n, lab, a in (getattr(p, "mode_toys", ()) or ())}
+    shots = dict(p.shots)
+    if len(rows) > TOY_MOVES_MAX:
+        out.append("A mode moves the game's toys at most %d times." % TOY_MOVES_MAX)
+    for r in rows:
+        name, move, when, shot = (list(r) + ["", "", "", ""])[:4] if isinstance(r, (list, tuple)) else ("", "", "", "")
+        if name not in toys:
+            out.append("%s has no toy called %r a mode can move." % (p.label, name))
+            continue
+        if move not in toys[name][1]:
+            out.append("The %s has no move called %r." % (toys[name][0], move))
+        if when not in TOY_MOVE_WHEN:
+            out.append("The %s moves as the mode starts, on a shot or as it ends." % toys[name][0])
+        elif when == "shot" and shot not in shots:
+            out.append("%s has no shot called %r to move the %s on." % (p.label, shot, toys[name][0]))
+    return out
+
+
+def toy_move_lines(spec, p):
+    """The runtime lines of the toy moves: ``toy start|shot|end <toy> <move> [mask]``."""
+    out = []
+    for name, move, when, shot in _toy_moves_kept(spec.toy_moves if isinstance(spec.toy_moves, list) else [], p):
+        if when in TOY_MOVE_WHEN and (when != "shot" or shot in dict(p.shots)):
+            out.append("toy            %s %s %s%s" % (when, name, move, " 0x%08x" % p.mask([shot]) if when == "shot" else ""))
+    return out
+
+
 # ---- PAD-1479: online co-op counts -------------------------------------------------------------
 #: the runtime's ONLINE_MAX (mode_file.c): `online` lines a mode may have
 ONLINE_MAX = 4
@@ -6508,6 +6705,26 @@ def done_ids(spec, p):
     return sorted(set(picked) & set(have)) if picked else have
 
 
+#: PAD-2107: the title MODE SELECT shows when no mode on it names one (mode_file.c SEL_HEAD)
+SELECT_TITLE = "CHOOSE A MODE"
+#: PAD-2107: the slug MODE SELECT's screens are named by: PadMode_modeselect_Menu1 (mode_file.c SEL_NODE)
+SELECT_SLUG = "modeselect"
+
+
+def starts_on_select(spec):
+    """True when the mode's start shot opens MODE SELECT and the mode starts when the player picks it (PAD-2107)."""
+    words = (spec.starts_on or "shot").split()
+    return bool(words) and words[0] == "select"
+
+
+def select_title(spec):
+    """The title MODE SELECT shows for ``spec`` (PAD-2107): its own, upper case and cut to fit, or SELECT_TITLE."""
+    from .mode_menus import TITLE_MAX
+    t = " ".join(str(getattr(spec, "select_title", "") or "").split()).upper()
+    t = "".join(c for c in t if 32 <= ord(c) < 127)[:TITLE_MAX].strip()
+    return t or SELECT_TITLE
+
+
 def starts_on_sequence(spec):
     """True when the mode starts on its ``start_sequence`` made in order (PAD-314)."""
     words = (spec.starts_on or "shot").split()
@@ -6553,11 +6770,17 @@ def _validate_starts_ends(spec, p, ends=True):
     out = []
     words = (spec.starts_on or "shot").split()
     events = tuple(getattr(p, "events", ()) or ())
-    if words[0] not in ("shot", "event", "sequence", "battle", "challenge", "game_mode", "completed", "with_game"):
+    if words[0] not in ("shot", "event", "sequence", "battle", "challenge", "game_mode", "completed", "with_game",
+                        "select"):
         out.append("A mode starts on a shot, on shots made in order, on one of the game's events, on a battle "
                    "picked on the game's selection screen, as a challenge picked in the game's Challenge mode, "
-                   "in the place of one of the game's own modes, once some of the game's modes are completed, or "
-                   "with one of the game's own modes.")
+                   "in the place of one of the game's own modes, once some of the game's modes are completed, "
+                   "with one of the game's own modes, or when the player picks it on Mode Select.")
+    elif words[0] == "select":                      # PAD-2107
+        if not p.can("screen"):
+            out.append("Mode Select needs the game's screen, which the app cannot draw on for %s yet." % p.label)
+        elif not start_shots(spec):
+            out.append("Pick the shot that opens Mode Select.")
     elif words[0] == "with_game":                   # PAD-1537
         n = _int_or_none(getattr(spec, "with_mode", -1))
         if not p.can("with"):
@@ -6694,11 +6917,12 @@ def runtime_cfg(spec, slug, sound_key=None, own_sounds=None, own_sound_ms=None):
     lines += shield_lines(spec, p)          # PAD-392: the shield targets toward the player while it runs
     lines += building_lines(spec, p)        # PAD-589: the building to a floor as it starts or on a shot
     lines += shake_lines(spec, p)           # PAD-414: the cabinet's shaker
+    lines += toy_move_lines(spec, p)        # PAD-2074: the game's toys
     lines += online_lines(spec, p)          # PAD-1479: online co-op counts
     lines += show_lines(spec, p)            # PAD-418: the game's own light shows at its start and end
     if spec.screen and p.can("screen"):
         lines += [
-            "screen_scene   %s" % p.hud_scene,
+            "screen_scene   %s" % ("hud" if p.drawn_screens else p.hud_scene),   # PAD-2152: hud = the drawn set
             "screen_node    %s" % names["screen_node"],
             "screen_text    %s" % names["screen_text"],
             "restore_after  %d" % int(spec.restore_after),
@@ -7317,6 +7541,9 @@ def _starts_ends_lines(spec, lines, p, ends=True):
             if others:
                 seq.append("%-14s 0x%08x" % ("trigger_seq_reset", p.mask(others)))
         out[2:2] = ["starts_on      sequence"] + seq
+    elif starts_on_select(spec) and p.can("screen"):  # PAD-2107: its trigger opens MODE SELECT, the pick starts it
+        at = next((i + 1 for i, line in enumerate(out) if line.startswith("trigger ")), 2)
+        out[at:at] = ["starts_on      select", "select_title   %s" % select_title(spec)]
     if not ends or starts_on_with(spec):                                     # PAD-436: a mode that hands over never runs
         return out
     kind, name = ends_on_parts(spec)

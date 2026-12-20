@@ -15,15 +15,15 @@ first mod](getting-started.md) is a shorter walk through one song swap, and
 3. **Replace**: swap the sounds, videos, pictures and text you want.
 4. **Write**: build a new card image, then flash it.
 
-Every tab has a **?** button in the top bar with tips for that tab.
+The **?** menu in the top bar has **Tips for this tab** on every tab.
 
 ## Getting started
 
 - **The Getting started page** opens the first time the app starts: a short
   video and a few steps for each common job (extract a card, swap a song,
   build and flash, write an image to an SD card, a multi-boot card, trying
-  it in the emulator, moving mods to a new game version). The **Getting
-  started** button in the top bar brings it back, and a tick on the page
+  it in the emulator, moving mods to a new game version). **?** >
+  **Getting started** in the top bar brings it back, and a tick on the page
   opens it at every start.
 - **The picker** shows a card per manufacturer with its games. A greyed,
   struck-through game can't be decrypted yet (Spooky's Total Nuclear
@@ -38,9 +38,15 @@ Every tab has a **?** button in the top bar with tips for that tab.
   machine; Stern rows can also transfer mods.
 - **Update to 1.17** shows on a Stern Spike 2 row when newer code is out:
   pick the new card image you downloaded from Stern, and the app carries
-  the machine's project onto it (replacements, text, modes), saying what
-  can't be carried before it builds anything. On a multi-boot card every
-  image of that game is updated and the other games stay as they are.
+  the machine's whole project onto it: replacements, text, modes, add-ons
+  like co-op, split flipper and practice, the Service menu rows, settings,
+  themes and changes to the game's own modes. The project's own files
+  (random clips, music mode files, pictures) go into the new project too,
+  and it says what can't be carried before it builds anything.
+- **When the update doesn't fit** the new card at its own size, the card is
+  built for the smallest SD card size that holds it, and the result says
+  which size the machine needs. On a multi-boot card every image of that
+  game is updated and the other games stay as they are.
 - **Putting the update on the machine:** Send to machine, or Build / flash
   SD card with Keep the card's own settings ticked, keeps its settings,
   audits and high scores. A card built here refuses Stern's own updater.
@@ -103,6 +109,17 @@ project: the Replace, Write and Mod Pack tabs all work out of it.
     cancelled read can't pass for a backup.
 - **Leave `.checksums.md5` alone.** It is how the Replace tabs and Write
   tell what you changed.
+- **Source control** gets the project ready for a team to keep in Git,
+  Mercurial or Perforce. **Git: .gitignore only** is the default: every
+  extract writes a `.gitignore` that leaves out the build output, logs,
+  caches and this PC's settings, so a repository holds the assets and
+  your edits. It makes no repository.
+  - **Git: .gitignore + git init** also makes the repository, and sends
+    videos, sounds and pictures through Git LFS when it is installed.
+    Nothing is committed for you.
+  - Perforce uses `.p4ignore` once `P4IGNORE` is set to it.
+  - Your own lines in the ignore file, outside the app's marked block,
+    are kept. **None** writes nothing.
 - **Re-extracting overwrites your edits** (after a confirmation). Use one
   project folder per firmware version.
 - **"The source image has changed"** means the card image is no longer the
@@ -742,7 +759,7 @@ Right-click the log > **Copy current session log** copies just this
 session.
 
 **Language:** English (US and UK), Spanish, German and French. Switch with
-the globe button in the top bar or ⚙ > **Language**.
+⚙ > **Language** in the top bar.
 
 ## Discord
 

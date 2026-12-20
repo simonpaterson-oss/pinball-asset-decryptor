@@ -61,12 +61,24 @@ bytes from its ext4 superblock through PAD's own decryptor, needing no root.
 
 Any failure (no menu, no choice, no such directory, the bind refused) boots img0 the
 same way; if even that bind fails, img0's game runs straight from its directory. The
-hook's cases are `test/padselect_s3_test.sh` (11, every branch).
+hook's cases are `test/padselect_s3_test.sh` (every branch).
 
 Every image runs on **image 0's rootfs**. All eleven stored cards carry the same
 Buildroot release; `plan` says so when the images' versions differ. `/data` (the
-settings, audits and scores) is one store shared by every image, as on a Spike 2
-multi-boot card.
+settings, audits and scores) is one store shared by every image.
+
+### High-score tables (PAD-2088)
+
+An image may keep its own high-score table while the settings and audits stay one
+set for the cabinet. `--hiscores "g0;g1;..."` (one group per image, the tab's ✎ ticks)
+writes `hiscores=N|<group>` lines into images.conf; an image with none plays into
+`shared` once any image names one. Before the bind the hook hands the table on, as
+codeselect/select.sh does on Spike 2: `s3select --scores-save` copies the score block
+(id 0x6ce092eb, 34 rows of 96 bytes) of `/data/nv/<title>`'s newest LKRAM into
+`/data/nv.hs/<group of the image that played last>/<title>`, and `--scores-load` writes
+the booting image's group's block into a NEW LKRAM generation. `/data/nv.hs/last.<title>`
+names the group the store holds. Everything else in LKRAM (adjustments 0x593f102b,
+audits 0xc435abbd) is left alone. The hook's cases are in `test/padselect_s3_test.sh`.
 
 ### The menu on the Pi: `make PLATFORM=s3`
 
@@ -158,6 +170,34 @@ EDITION as its own setting (id 33, value 1, range 1-2); with EDITION = 2 in the 
 power-up booted image 1 (DARK SIDE) with no menu. The operator menu reaches Machine Settings >
 Attract Mode on the rig, but the Spike 3 emulator opens no setting page at all (the stock card
 too), so the row on the page is checked from the program (`menu_settings.check`).
+
+## What a Spike 2 card has, on this one (PAD-2148)
+
+- **`build.json`** in `/games/pad`: per image its source path and stamp
+  (`treesync.source_stamp`), title, version, file count and bytes, plus the layout.
+  `inspect` (no root, PAD's own decryptor) reads it with `images.conf` and
+  `media.json`; the tab's Load card and Update in place run on it.
+- **`update`**: an image whose source is the one recorded is kept (renamed if it moved);
+  one in a slot (or of a title) already on the card is synced file by file, a file of
+  the same size compared byte for byte first (every release stamps all its files anew);
+  a new one is copied whole; a tree nothing claims is removed. `--dry-run` prints the
+  tab's `update-*` rows without root. A leftover `.pad_update_*` tree refuses.
+- **`extract`**: each image as a card of its own (the card copied, its games partition
+  holding that tree alone at the top), named after the card it came from.
+- **own settings** (`scores=N|name`): the hook binds `/data/nv.own/<name>/<title>` over
+  `/data/nv/<title>`; the first boot copies the shared store.
+- **`--layout store`** (compact): after each tree lands, a file with the same bytes,
+  mode and owner as one already on the card becomes a hard link to it. `plan` estimates
+  the saving from each card's `.sidx` (size + MD5 per file) as `image-size shared`.
+  Every write to a tree is a new file, never through a link; a shared file of the same
+  bytes keeps its first tree's time, so the update's checks leave file times out.
+- **no validator bypass**: each `.sidx` lists only its own game's folder and the hook
+  binds that image's tree, so each image passes as on its own card.
+- **no machine volume, settings tile or menu sound**: the `s3` menu has no sound output
+  (only the game starts the TAS5711 amp), machine volume only sets the menu's own
+  loudness, and the settings tile's colour correction is the menu rewriting the game's
+  shaders (`colour.c`), which knows only Spike 2's 32-bit program; Spike 3's 64-bit
+  rewrite is PAD-2149's, in Python, and has to reach `colour.c` first.
 
 ## Proven (2026-11-13, the emulator, real cards)
 

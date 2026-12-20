@@ -1439,17 +1439,22 @@ static void binds_playfield(int n)
  * the item-49 withhold gate, and Start-on-a-first-run must keep working on
  * the compiled ids until the table lands (the 2 s poll then re-resolves and
  * re-exports). A wire missing from a list keeps its compiled id - today's
- * behaviour, stated in the log. */
-static const struct { const char *what; short node, bit; } cab_wire[] = {
-    { "Service Select",   0,  8 },
-    { "Service Plus",     0,  9 },
-    { "Service Minus",    0, 10 },
-    { "Service Back",     0, 11 },
-    { "Start Button",     1, 11 },
-    { "Left Coin",        1, 16 },
-    { "Action Button",    1,  2 },   /* = LOCKDOWN BUTTON on older lists */
-    { "Tilt Pendulum",    1, 14 },
-    { "Coin Door Closed", 0, 23 },   /* the interlock the C toggle holds */
+ * behaviour, stated in the log.
+ * PAD-2217: START alone also has a whole-name fallback, used only when its
+ * wire is missing.  The two Home Editions (jurassic_park_the_pin,
+ * star_wars_elg) have no node 1 board; their "START BUTTON" sits on node 8
+ * (bit 39 / bit 35).  Whole name, not a substring: 26 lists also carry a
+ * "TOURNAMENT START BUTTON". */
+static const struct { const char *what; short node, bit; const char *name; } cab_wire[] = {
+    { "Service Select",   0,  8, NULL },
+    { "Service Plus",     0,  9, NULL },
+    { "Service Minus",    0, 10, NULL },
+    { "Service Back",     0, 11, NULL },
+    { "Start Button",     1, 11, "START BUTTON" },
+    { "Left Coin",        1, 16, NULL },
+    { "Action Button",    1,  2, NULL },   /* = LOCKDOWN BUTTON on older lists */
+    { "Tilt Pendulum",    1, 14, NULL },
+    { "Coin Door Closed", 0, 23, NULL },   /* the interlock the C toggle holds */
 };
 
 static void binds_cabinet(int n)
@@ -1463,6 +1468,15 @@ static void binds_cabinet(int n)
         for (k = 0; k < n; k++)
             if (sw_node[k] == cab_wire[w].node &&
                 sw_bit[k]  == cab_wire[w].bit) break;
+        if (k == n && cab_wire[w].name) {
+            for (k = 0; k < n; k++)
+                if (!strcmp(sw_nm[k], cab_wire[w].name)) break;
+            if (k < n)
+                fprintf(stderr, "[padglhost] cabinet %-16s not at node %d bit %d: "
+                        "\"%s\" at node %d bit %d, by name\n", binds[i].what,
+                        cab_wire[w].node, cab_wire[w].bit, cab_wire[w].name,
+                        sw_node[k], sw_bit[k]);
+        }
         if (k == n) {
             fprintf(stderr, "[padglhost] cabinet %-16s (node %d bit %d) not "
                     "in this title's list: id stays %d\n", binds[i].what,
@@ -1712,6 +1726,25 @@ static int my_rig_slot(void)
 /* "[rig 2: item/48] " - who this run is for, at the front of every window
  * title (watch.sh sets PAD_TITLE_TAG from padpath.sh's pad_title_tag). Empty
  * for David's own runs from main, so those titles are exactly as before. */
+/* The emulator the windows are named for (PAD-2186): "Spike 2" unless the rig
+ * says otherwise - s3run.sh says "Spike 3". The window matchers (zorder.py,
+ * padwinpos.py, screenrec.py) read either. */
+static const char *emu_label(void)
+{
+    const char *e = getenv("PAD_EMU_LABEL");
+    return (e && *e) ? e : "Spike 2";
+}
+
+/* The game the title names: PAD_GAME_TITLE when the rig's PAD_GAME is only a
+ * directory name (Spike 3's is "game"), else PAD_GAME, else the emulator. */
+static const char *title_game(void)
+{
+    const char *g = getenv("PAD_GAME_TITLE");
+    if (!(g && *g))
+        g = getenv("PAD_GAME");
+    return (g && *g) ? g : emu_label();
+}
+
 static const char *title_tag(void)
 {
     static char tag[96];
@@ -2367,7 +2400,7 @@ static void legend_open(int scr)
     win_place(legend_win, lx, ly);
     {
         char lt[160];
-        snprintf(lt, sizeof lt, "%sControls - Spike 2 emulator", title_tag());
+        snprintf(lt, sizeof lt, "%sControls - %s emulator", title_tag(), emu_label());
         XStoreName(xdpy, legend_win, lt);
     }
     win_brand(legend_win);
@@ -2552,9 +2585,8 @@ static int win_open(void)
      * game you are debugging. PAD_GAME is the rig's name for the directory
      * under games/; watch.sh always sets it. */
     {
-        const char *g = getenv("PAD_GAME");
-        snprintf(win_title, sizeof win_title, "%s%s - Stern Spike 2 emulator",
-                 title_tag(), (g && *g) ? g : "Spike 2");
+        snprintf(win_title, sizeof win_title, "%s%s - Stern %s emulator",
+                 title_tag(), title_game(), emu_label());
         XStoreName(xdpy, xwin, win_title);
     }
     win_brand(xwin);
@@ -3728,9 +3760,8 @@ static void win2_open(int disp)
          * key on it, ahead of their generic "- Stern Spike 2 emulator"
          * needles, so the second window cannot steal the game window's slot. */
         static char title[160];
-        const char *g = getenv("PAD_GAME");
-        snprintf(title, sizeof title, "%s%s [display %d] - Stern Spike 2 "
-                 "emulator", title_tag(), (g && *g) ? g : "Spike 2", disp);
+        snprintf(title, sizeof title, "%s%s [display %d] - Stern %s "
+                 "emulator", title_tag(), title_game(), disp, emu_label());
         XStoreName(xdpy, xwin2, title);
     }
     win_brand(xwin2);

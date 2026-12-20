@@ -179,10 +179,15 @@ public static class Glue {
     }
 
     // ---- balls and game modes (PAD-1424 start rules)
+    // PAD-2137: the players in the game (co-op's team score and banner)
+    public static int NumPlayers() { return HasPlayers() ? Mode.machine.game.players.Count : 0; }
     static Player Up() { return HasPlayers() ? Mode.machine.game.player() : null; }
     public static int BallsPerGame() { return (int)Mode.machine.settings.balls_per_game.current_value; }
     // no ball number of its own: balls_remaining counts down at each ball's end (not an extra ball's)
     public static int Ball() { var p = Up(); return p == null ? 0 : (int)(BallsPerGame() - p.balls_remaining + 1); }
+    // PAD-2132: practice mode - this ball is the player's last (the player's balls left, the game's own count)
+    public static string LastBall() { var p = Up(); if (p == null) return null; p.balls_remaining = 1; return "balls left 1"; }
+    public static void LastBallUndo() { }
     public static int Player() { return HasPlayers() ? Mode.machine.game.current_player : 0; }
     public static int ExtraBallsLeft() { var p = Up(); return p == null ? 0 : p.extra_ball; }
     public static int ExtraBallsAwarded() { var p = Up(); return p == null ? -1 : p.extra_ball; }
@@ -312,6 +317,43 @@ public static class Glue {
     }
 
     public static AudioSource VoiceChannel() { return Mode.machine.voice_channel; }
+
+    // PAD-2138: the game's colour writes to its LED boards, remapped for the operator's Color Blind row.  The
+    // r, g, b leaves of Warden (Unity's main thread); the byte[] forms only pass on to them, the palette ones
+    // carry palette numbers, not colours, and are left as they are.
+    static readonly Dictionary<string, Detour> ac = new Dictionary<string, Detour>();
+    public static string AccessHook() {
+        Type B = typeof(byte), O = typeof(bool);
+        var got = new List<string>();
+        Ac(got, "set_led", "AcSet", B, B, B, B, O);
+        Ac(got, "set_led_full_color", "AcFull", B, B, B, B, O);
+        Ac(got, "set_led_12_bit", "AcTwelve", B, B, B, B, O);
+        Ac(got, "breathe_led", "AcBreathe", B, B, B, B, O);
+        Ac(got, "chirp_led", "AcChirp", B, B, B, B, O);
+        Ac(got, "blink_led", "AcBlink", B, B, B, B, B, O);
+        Ac(got, "set_n_leds", "AcSetN", B, B, B, B, B, O);
+        Ac(got, "blink_n_leds", "AcBlinkN", B, B, B, B, B, B, O);
+        Ac(got, "set_all_leds", "AcAll", B, B, B, O);
+        Ac(got, "crossfade_led", "AcFade", B, B, B, B, B, B, B, O);
+        return PadAccess.Got(got);
+    }
+    static void Ac(List<string> got, string name, string ours, params Type[] args) {
+        var d = PadAccess.Hook(typeof(Warden), name, args, ours, got);
+        if (d != null) ac[name] = d;
+    }
+    static void AcSet(byte w, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["set_led"], () => Warden.set_led(w, r, g, b, o)); }
+    static void AcFull(byte w, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["set_led_full_color"], () => Warden.set_led_full_color(w, r, g, b, o)); }
+    static void AcTwelve(byte w, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["set_led_12_bit"], () => Warden.set_led_12_bit(w, r, g, b, o)); }
+    static void AcBreathe(byte w, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["breathe_led"], () => Warden.breathe_led(w, r, g, b, o)); }
+    static void AcChirp(byte w, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["chirp_led"], () => Warden.chirp_led(w, r, g, b, o)); }
+    static void AcBlink(byte w, byte r, byte g, byte b, byte sp, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["blink_led"], () => Warden.blink_led(w, r, g, b, sp, o)); }
+    static void AcSetN(byte w, byte n, byte r, byte g, byte b, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["set_n_leds"], () => Warden.set_n_leds(w, n, r, g, b, o)); }
+    static void AcBlinkN(byte w, byte n, byte r, byte g, byte b, byte sp, bool o) { PadAccess.Colour(w, ref r, ref g, ref b); PadAccess.Pass(ac["blink_n_leds"], () => Warden.blink_n_leds(w, n, r, g, b, sp, o)); }
+    static void AcAll(byte r, byte g, byte b, bool o) { PadAccess.Colour("all", ref r, ref g, ref b); PadAccess.Pass(ac["set_all_leds"], () => Warden.set_all_leds(r, g, b, o)); }
+    static void AcFade(byte w, byte ra, byte ga, byte ba, byte rb, byte gb, byte bb, bool o) {
+        PadAccess.Colour(w, ref ra, ref ga, ref ba); PadAccess.Colour(w, ref rb, ref gb, ref bb);
+        PadAccess.Pass(ac["crossfade_led"], () => Warden.crossfade_led(w, ra, ga, ba, rb, gb, bb, o));
+    }
     public static List<AudioSource> MusicSources() {
         return new List<AudioSource> { Mode.machine.music_channel, Mode.machine.precision_timing_channel };
     }

@@ -11,9 +11,11 @@ record's ``send_ranges`` gain the changed ranges, so a Send to a machine
 carries them.
 
 On a card with modes the machine runs ``pad/padmode/game.pad`` (the program
-with the modes' operator-menu rows), so that one is patched too.  The menu
-widening, coin door, final wizard, topper and start-volume patches are Spike 2
-(32-bit) only and are not offered on a Spike 3 card.
+with the modes' operator-menu rows), so that one is patched too.  PAD-2154
+adds the start volume (all nine titles) and the menu reveal (Pokemon LE/Pro,
+the only titles with hidden rows that would show) through :func:`patch_extras`.
+The coin door, final wizard and topper patches stay Spike 2 only; see
+docs/plans/pad2154_spike3_menu_patches.md for why.
 """
 
 import os
@@ -85,8 +87,7 @@ def _patch_in_place(card, patch, log=None, key_source=None):
     built Spike 3 card *card* (:func:`programs`; *first* is True for the title's own) and
     write what changed in place, through the encrypted games volume: the program's ``.sidx``
     record is refreshed and the build manifest's ``send_ranges`` get the changed runs."""
-    from . import engine, spike3_card, spike3_write
-    from .ext4 import Ext4Reader
+    from . import engine, spike3_card
     log = log or (lambda *a, **k: None)
     if key_source is None:
         from .spike3_keys import Spike3KeySource
@@ -95,39 +96,8 @@ def _patch_in_place(card, patch, log=None, key_source=None):
         key_source = Spike3KeySource.discover(
             image_path=src, image_id=spike3_card.image_id(src))
     vol = spike3_card.open_games(card, writable=True, key_source=key_source)
-    sent = {}
     try:
-        reader = Ext4Reader(vol, 0, vol.size)
-        found = programs(reader)
-        if not found:
-            raise ValueError("this card has no game program at /games/game")
-        for i, (rel, node) in enumerate(found):
-            raw = bytes(reader.read_file_bytes(node))
-            new = bytes(patch(raw, rel, i == 0))
-            if len(new) != len(raw):
-                raise ValueError("a patch changed the game program's size")
-            runs = changed_runs(raw, new)
-            if not runs:
-                continue
-            for off, n in runs:
-                body = new[off:off + n]
-                for d, k in reader.disk_ranges(node, off, n):
-                    vol.seek(d)
-                    vol.write(body[:k])
-                    body = body[k:]
-            vol.flush()
-            fd, staged = tempfile.mkstemp(prefix="pad_s3prog_")
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(new)
-                spike3_write._sidx_refresh(vol, reader, "/" + rel, node, staged, log)
-            finally:
-                try:
-                    os.remove(staged)
-                except OSError:
-                    pass
-            sent["/games/" + rel] = [[off, n] for off, n in runs]
-        vol.flush()
+        sent = _patch_programs(vol, patch, log)
     finally:
         vol.close()
     if sent:
@@ -144,22 +114,157 @@ def _patch_in_place(card, patch, log=None, key_source=None):
     return sent
 
 
-def bake(card, vals, ranges=None, names=None, log=None, key_source=None):
+def _patch_programs(vol, patch, log, whole=None):
+    """:func:`_patch_in_place`'s work on the open games volume *vol*. PAD-2115: *whole*
+    ``{path in /games: host file}`` names programs that go on the card whole (a menu-grown
+    program, the music modes' one): those are patched in their host file, whose ``.sidx``
+    record the caller refreshes as it puts them on, and *vol* is left alone for them."""
+    from . import spike3_write
+    from .ext4 import Ext4Reader
+    whole = {k.lstrip("/"): v for k, v in (whole or {}).items()}
+    sent = {}
+    reader = Ext4Reader(vol, 0, vol.size)
+    found = programs(reader)
+    if not found:
+        raise ValueError("this card has no game program at /games/game")
+    for i, (rel, node) in enumerate(found):
+        host = whole.get(rel.lstrip("/"))
+        if host:
+            with open(host, "rb") as f:
+                raw = f.read()
+        else:
+            raw = bytes(reader.read_file_bytes(node))
+        new = bytes(patch(raw, rel, i == 0))
+        if len(new) != len(raw):
+            raise ValueError("a patch changed the game program's size")
+        runs = changed_runs(raw, new)
+        if not runs:
+            continue
+        if host:
+            with open(host, "r+b") as f:
+                for off, n in runs:
+                    f.seek(off)
+                    f.write(new[off:off + n])
+            continue
+        for off, n in runs:
+            body = new[off:off + n]
+            for d, k in reader.disk_ranges(node, off, n):
+                vol.seek(d)
+                vol.write(body[:k])
+                body = body[k:]
+        vol.flush()
+        fd, staged = tempfile.mkstemp(prefix="pad_s3prog_")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(new)
+            spike3_write._sidx_refresh(vol, reader, "/" + rel, node, staged, log)
+        finally:
+            try:
+                os.remove(staged)
+            except OSError:
+                pass
+        sent["/games/" + rel] = [[off, n] for off, n in runs]
+    vol.flush()
+    return sent
+
+
+def patch_extras(raw, new, vals, expose=None, log=None):
+    """PAD-2154: *new* (the program *raw* with its settings written) with the
+    two code-and-data patches Spike 2 builds also get: the built-in start volume
+    moved to a staged Master Volume default (:mod:`.factory_volume`), and the
+    Adjustments menu's Feature page widened through the setting named *expose*
+    (:mod:`.menu_visibility`).  Returns ``(bytes, n settings revealed)``.  A
+    build that can't take one of them is left as it is for that one and said so
+    through *log*.  Same size."""
+    from .adjustments import AdjustmentTable
+    from .explorer import CardImage
+    note = log or (lambda *a, **k: None)
+    table = AdjustmentTable(raw, wide_ok=True)
+    out = CardImage._with_master_volume(table, bytes(new), dict(vals or {}), log)
+    shown = 0
+    if expose:
+        from . import menu_visibility
+        try:
+            plan = menu_visibility.widen_plan(table)
+        except Exception:                               # noqa: BLE001
+            plan = None
+        idx = table.by_name.get(expose)
+        cands = (plan or {}).get("candidates") or []
+        if idx is not None and any(c["id"] == idx for c in cands):
+            out = menu_visibility.widened_bytes(table, out, idx, plan=plan)
+            shown = sum(1 for c in cands if c["id"] <= idx)
+        else:
+            note("This card's operator menu can't be opened up to \"%s\" (it "
+                 "isn't one of this build's hidden settings), so the menu was "
+                 "left as it ships." % expose, "warning")
+    if len(out) != len(raw):
+        raise ValueError("the menu or volume patch changed the program's size")
+    return out, shown
+
+
+def colour(card, prof, log=None, key_source=None, vol=None, whole=None):
+    """PAD-2149: the color profile *prof* applied to everything the game draws, written into
+    the built Spike 3 card *card*'s game programs in place (shader_profile.patch64: the
+    corrected drawing shaders in the program's own spare room).  *vol*/*whole* as
+    :func:`stock_words`.  Returns the title's program's report (shader_profile.plan's shape)."""
+    from . import shader_profile
+    log = log or (lambda *a, **k: None)
+    said = []
+
+    def patch(raw, _rel, first):
+        if not shader_profile.is_a64(raw):
+            return raw
+        new, report = shader_profile.patch64(raw, prof)
+        if first:
+            said.append(report)
+        return new
+
+    if vol is not None:
+        _patch_programs(vol, patch, log, whole=whole)
+    else:
+        _patch_in_place(card, patch, log=log, key_source=key_source)
+    report = said[0] if said else []
+    if any(r[3] == "corrected" for r in report):
+        log("Color profile (%s): %s." % (prof.label(), shader_profile.describe(report)), "info")
+    else:
+        log("Color profile: the app found no drawing shader it can correct in this game, so the "
+            "colors are left as they are.", "warning")
+    return report
+
+
+def bake(card, vals, ranges=None, names=None, log=None, key_source=None,
+         expose=None):
     """Write the settings into the built Spike 3 card *card*, in place.  Returns
-    the number of settings (plus score slots) the title's own program took."""
+    the number of settings (plus score slots) the title's own program took.
+    *expose* (PAD-2154) is the ``AD_`` name the operator menu is opened up to,
+    as on Spike 2; a staged Master Volume also moves the built-in start volume.
+    A modes card's ``game.pad`` (the copy of the program that runs) takes the
+    same patches, quietly, when it is the same build."""
     took = []
 
     def patch(raw, _rel, first):
         new, n_set, n_names = patch_program(raw, vals, ranges, names)
+        say = log if first else None
+        shown = 0
+        if expose or "AD_SOUND_MASTER_VOLUME_SETTING" in (vals or {}):
+            try:
+                new, shown = patch_extras(raw, new, vals, expose, say)
+            except ValueError:
+                if first:
+                    raise
         if first:
             took.append(n_set + n_names)
+            if shown and log:
+                log("The machine's Adjustments menu will now show %d setting(s) "
+                    "it normally hides, through \"%s\"." % (shown, expose),
+                    "success")
         return new
 
     _patch_in_place(card, patch, log=log, key_source=key_source)
     return took[0] if took else 0
 
 
-def stock_words(card, assets_dir, log=None, key_source=None):
+def stock_words(card, assets_dir, log=None, key_source=None, vol=None, whole=None):
     """PAD-2001: the numbers the Modes tab staged in the game's own modes (their word rows:
     a title, a timer, a count) written into the built Spike 3 card *card*'s game programs,
     in place.  Operator-setting rows are left to :func:`bake`.  Returns how many numbers
@@ -184,5 +289,8 @@ def stock_words(card, assets_dir, log=None, key_source=None):
             buf[off:off + len(body)] = body
         return bytes(buf)
 
-    _patch_in_place(card, patch, log=log, key_source=key_source)
+    if vol is not None:             # PAD-2115: the override set's copy-on-write volume
+        _patch_programs(vol, patch, log, whole=whole)
+    else:
+        _patch_in_place(card, patch, log=log, key_source=key_source)
     return took[0] if took else 0

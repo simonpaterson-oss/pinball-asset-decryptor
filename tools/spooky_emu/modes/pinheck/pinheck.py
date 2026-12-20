@@ -18,7 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _load(name):
-    spec = importlib.util.spec_from_file_location("pad_pinheck_" + name, os.path.join(HERE, name + ".py"))
+    return _load_path("pad_pinheck_" + name, os.path.join(HERE, name + ".py"))
+
+
+def _load_path(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -38,6 +42,11 @@ MODE_SIZE = 352
 BLOCKS_MAGIC = 0x31424850       # "PHB1"
 BLK_FILE = 24
 BLOCKS_MAX = 32768
+#: PAD-2130: each mode's values for players 1..4 at title.cfg's handicap and difficulty, after struct pad_data
+#: (padheck.c's struct pad_levels); the blocks section comes after it
+LEVELS_MAGIC = 0x314C4850       # "PHL1"
+LEVEL_PLAYERS = 4
+LEVELS_SIZE = 4 + 4 + 4 + MAX_MODES + MAX_MODES * LEVEL_PLAYERS * 8
 #: start_on words -> padheck.c's EV_ bits (every one the runtime reads off the game, PAD-1469)
 EVENTS = {"ball_start": 1, "first_ball": 2, "last_ball": 4, "valid_playfield": 8, "ball_saved": 16,
           "extra_ball": 32, "multiball_end": 64}
@@ -65,10 +74,11 @@ def runtime(stem):
     with open(p, "rb") as f:
         b = f.read()
     magic, ver, entry, data, run = struct.unpack_from("<5I", b)
+    link = struct.unpack_from("<I", b, 20)[0] if ver >= 2 else 0      # PAD-2134: pad_link_send
     t = H.HOOKS[stem]
     if magic != HEAD_MAGIC or entry < t["free_flash"] or data != t["free_flash"] + _align(len(b)):
         raise Refused("%s is not a padheck runtime for %s" % (p, stem))
-    return b, dict(version=ver, entry=entry, data=data, run=run)
+    return b, dict(version=ver, entry=entry, data=data, run=run, link_send=link)
 
 
 def _align(n, a=256):
@@ -175,6 +185,14 @@ def lamp_level(rgb, port=None):
     return 0 if not v else max(1, round(v * mx / 255))
 
 
+def bases(m):
+    """A mode's values as written, as pack_mode packs them: seconds, complete, start_count, ball_save, mb_save."""
+    mb = _words(m.get("multiball"))
+    return dict(seconds=min(_int(m.get("seconds"), 20), 0xFFFF), complete=min(_int(m.get("complete")), 0xFFFF),
+                start_count=min(_int(m.get("start_count"), 1), 0xFFFF), ball_save=min(_int(m.get("ball_save")), 120),
+                mb_save=min(int(mb[1]), 120) if len(mb) > 1 else 10)
+
+
 def pack_mode(m, port):
     """One struct pad_mode (352 bytes) from a checked mode dict."""
     fn = m.get("file", "?")
@@ -188,11 +206,12 @@ def pack_mode(m, port):
             raise Refused("%s: %s %s is not a sound of this game (three letters/digits, SFX/_F?/xxx.wav)" % (fn, k, s))
         sounds += s.encode("ascii").ljust(4, b"\0")
     panel = PANELS.get((m.get("panel") or "middle").strip(), 1)
+    b = bases(m)
     flags = ((1 if (m.get("start_count_reset") or "game").strip() == "ball" else 0) |
              {"ball": 2, "game": 4}.get((m.get("start_once") or "no").strip(), 0))
     body = struct.pack("<16s8s8sHHHBBII", title.encode("ascii"), start, shots,
-                       min(_int(m.get("start_count"), 1), 0xFFFF), min(_int(m.get("seconds"), 20), 0xFFFF),   # PAD-1508: empty = the documented 20 s
-                       min(_int(m.get("complete")), 0xFFFF), panel, flags,
+                       b["start_count"], b["seconds"],   # PAD-1508: empty seconds = the documented 20 s
+                       b["complete"], panel, flags,
                        _int(m.get("points"), 1000000), _int(m.get("complete_points"))) + sounds
     # PAD-1469: start rules, lamps, balls, coils
     ev = 0
@@ -230,8 +249,7 @@ def pack_mode(m, port):
     body += bytes(combo).ljust(6, b"\0")
     cs = _int(m.get("combo_seconds"), 5) if (m.get("combo_seconds") or "").strip() else 5   # 0: no limit (PAD-1508)
     body += struct.pack("<BB", min(cs, 255), int(mb[0]) if mb else 0)
-    body += struct.pack("<BBBB", min(int(mb[1]), 120) if len(mb) > 1 else 10, min(times, 6),
-                        min(_int(m.get("ball_save")), 120), hold_mode)
+    body += struct.pack("<BBBB", b["mb_save"], min(times, 6), b["ball_save"], hold_mode)
     body += bytes(c for c, _t in coils) + bytes(min(t, 255) for _c, t in coils)
     body += struct.pack("<BBH", hold[0], hold[1], min(hold[2], 5000)) + b"\0\0"
     body += spike2_rules(m, port, fn)
@@ -320,6 +338,84 @@ def pack_data(modes, port, off=False):
     return struct.pack("<IBB", DATA_MAGIC, len(modes), 1 if off else 0) + title_head(port) + names + body
 
 
+_MJ = []
+
+
+def _mj():
+    """tools/jjp_emu/mkjjpmodes.py: the handicap and difficulty parsing and sums every runtime shares."""
+    if not _MJ:
+        _MJ.append(_load_path("pad_pinheck_mkjjpmodes", os.path.join(HERE, "..", "..", "..", "jjp_emu", "mkjjpmodes.py")))
+    return _MJ[0]
+
+
+def levels_of(title):
+    """(handicap on, [four levels], difficulty on, difficulty index) of title.cfg's keys (a dict); a value
+    that cannot be read is off (the check refuses it before a build)."""
+    J = _mj()
+    bad, hc = J.parse_handicap((title or {}).get("handicap", ""))
+    if bad:
+        hc = (False, [0] * LEVEL_PLAYERS)
+    bad, df = J.parse_difficulty((title or {}).get("difficulty", ""))
+    if bad:
+        df = (False, J.DIFFICULTY_MEDIUM)
+    return hc[0], list(hc[1]), df[0], df[1]
+
+
+#: where struct pad_data keeps the co-op style (its pad1 byte, after lamp_max and balls)
+COOP_AT = 66
+
+
+def coop_style(title):
+    """title.cfg's coop (PAD-2137) as the runtime plays it: 0 off, 1 co-op, 2 teams.  A pinHeck game has no
+    operator menu, so the game plays what title.cfg asks for."""
+    bad, got = _mj().parse_coop((title or {}).get("coop", ""))
+    return got[1] if not bad and got[0] else 0
+
+
+def with_coop(data, title):
+    """The packed data with title.cfg's co-op style in struct pad_data's pad1 byte."""
+    out = bytearray(data)
+    out[COOP_AT] = coop_style(title)
+    return bytes(out)
+
+
+def level_rows(m, title):
+    """[four dicts]: mode m's values for players 1..4 (bases' keys), as P-ROC's pad_levels works them out."""
+    J = _mj()
+    hc_on, hc, df_on, df = levels_of(title)
+    b = bases(m)
+    if not (hc_on or df_on) or (m.get("use_handicap") or "yes").strip().lower() == "no":
+        return [dict(b) for _p in range(LEVEL_PLAYERS)]
+    rows = []
+    for p in range(LEVEL_PLAYERS):
+        h, d = (hc[p] if hc_on else 0), (df if df_on else J.DIFFICULTY_MEDIUM)
+        rows.append(dict(seconds=min(J.level_scale(b["seconds"], h, d), 0xFFFF),
+                         complete=min(J.level_scale(b["complete"], h, d, True), 0xFFFF),
+                         start_count=b["start_count"] if b["start_count"] <= 1 else
+                         min(J.level_scale(b["start_count"], h, d, True), 0xFFFF),
+                         ball_save=min(120, J.level_scale(b["ball_save"], h, d)),
+                         mb_save=min(120, J.level_scale(b["mb_save"], h, d))))
+    return rows
+
+
+def pack_levels(modes, title):
+    """struct pad_levels (padheck.c), after struct pad_data: empty when title.cfg has neither handicap nor
+    difficulty on (the runtime then runs every mode as written)."""
+    hc_on, hc, df_on, df = levels_of(title)
+    if not (hc_on or df_on):
+        return b""
+    J = _mj()
+    out = struct.pack("<I4bB3x", LEVELS_MAGIC, *[(h if hc_on else 0) for h in hc], df if df_on else J.DIFFICULTY_MEDIUM)
+    out += bytes(0 if (m.get("use_handicap") or "yes").strip().lower() == "no" else 1 for m in modes).ljust(MAX_MODES, b"\0")
+    rows = b""
+    for i in range(MAX_MODES):
+        for r in (level_rows(modes[i], title) if i < len(modes) else [dict.fromkeys(bases({}), 0)] * LEVEL_PLAYERS):
+            rows += struct.pack("<HHHBB", r["seconds"], r["complete"], r["start_count"], r["ball_save"], r["mb_save"])
+    out += rows
+    assert len(out) == LEVELS_SIZE, len(out)
+    return out
+
+
 def _untext(tok):
     """A .blk text word ('<text>, %XX one byte) -> the text."""
     s, out, i = tok[1:], bytearray(), 0
@@ -384,15 +480,22 @@ def pack_blocks(modes, port):
     return out + b"\0" * (-len(out) % 4)
 
 
-def build_prg(stock, modes, port, off=False):
-    """The stock PRG with the runtime, the modes and the tick patch: bytes, or Refused."""
+def build_prg(stock, modes, port, off=False, title=None, sounds=None):
+    """The stock PRG with the runtime, the modes and the tick patch: bytes, or Refused.  *title*: title.cfg's keys
+    (the handicap and difficulty, PAD-2130); None takes the ones mkspkmodes.check_modes left on the modes.
+    *sounds*: sounds.cfg's text (PAD-2134): then every call of the game's link_send goes through the runtime's
+    pad_link_send, which plays the person's sounds in place of the game's."""
     stem = port.get("prg") or ""
     try:
         t = H.check(stock, stem)
     except H.Refused as e:
         raise Refused(str(e))
     rt, head = runtime(stem)
-    data = pack_data(modes, port, off) + pack_blocks(modes, port)
+    if title is None:
+        title = next((m["_title"] for m in modes if m.get("_title") is not None), {})
+    snd = pack_sounds(sounds, port, title) if sounds else b""
+    data = pack_data(modes, port, off) + pack_levels(modes, title) + snd + pack_blocks(modes, port)
+    data = with_coop(data, title)
     base = t["free_flash"] - H.FLASH
     end = head["data"] - H.FLASH + len(data)
     if base < len(stock) or end > H.FLASH_SIZE:
@@ -402,7 +505,211 @@ def build_prg(stock, modes, port, off=False):
     if H.word(stock, t["tick_site"]) != H.jal(t["tick_target"]):
         raise Refused("%s: the tick site %08X is not jal %08X" % (stem, t["tick_site"], t["tick_target"]))
     struct.pack_into("<I", out, t["tick_site"] - H.FLASH, H.jal(head["entry"]))
+    if snd:
+        if not head.get("link_send"):
+            raise Refused("the mode runtime for %s is too old for sounds: build it again (build.sh)" % stem)
+        sites = link_sites(stock, t)
+        if not sites:
+            raise Refused("%s: no call of the game's link_send found" % stem)
+        for a, op in sites:
+            struct.pack_into("<I", out, a - H.FLASH, _jump(op, head["link_send"]))
     return bytes(out)
+
+
+# ---------------------------------------------------------------------------- PAD-2134: music modes and sounds
+SND_MAGIC = 0x31534850          # "PHS1" (padsounds.c)
+SND_PLAYS = 24                  # files one game sound turns through
+SND_ENTS = 48                   # game sounds with a sound of the person's
+SND_SHOTS = 32
+SND_TURN, SND_RANDOM, SND_JUKEBOX = 0, 1, 2
+NAME_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _jump(op, target):
+    """A j (op 2) or jal (op 3) to *target*."""
+    return (op << 26) | ((target >> 2) & 0x03FFFFFF)
+
+
+def _jumps_to(prg, size, target):
+    """[(address, op)]: every j and jal to *target* in the first *size* bytes of *prg*."""
+    out = []
+    for op in (2, 3):
+        w = struct.pack("<I", _jump(op, target))
+        at = prg.find(w, 0, size)
+        while at >= 0:
+            if at % 4 == 0:
+                out.append((H.FLASH + at, op))
+            at = prg.find(w, at + 1, size)
+    return sorted(out)
+
+
+def link_sites(stock, t):
+    """The game's calls of its link_send (jal, and j for a tail call), which a sounds build points at
+    pad_link_send."""
+    return _jumps_to(stock, min(len(stock), t["size"]), t["link_send"])
+
+
+def parse_sounds(text):
+    """sounds.cfg (tools/jjp_emu/MODES.md; the lines pinball_decryptor/plugins/mode_sounds.py writes)."""
+    out = {"names": [], "set": {}, "turn": {}, "random": set(), "mturn": {}, "mrandom": set(), "shot": [],
+           "attract": [], "agap": 0, "jpool": {}, "jsong": []}
+    for line in (text or "").splitlines():
+        a = line.rstrip("\r").split("\t")
+        if not a or not a[0] or a[0].startswith("#"):
+            continue
+        k, a = a[0], a[1:]
+        try:
+            if k == "modes":
+                out["names"] = a[1].split("|") if len(a) > 1 else []
+            elif k == "set":
+                out["set"][(int(a[0]), a[1])] = a[2]
+            elif k == "turn":
+                out["turn"][a[0]] = a[1:]
+            elif k == "random":
+                out["random"].add(a[0])
+            elif k == "mturn":
+                out["mturn"][(int(a[0]), a[1])] = a[2:]
+            elif k == "mrandom":
+                out["mrandom"].add((int(a[0]), a[1]))
+            elif k == "shot":
+                out["shot"].append((a[0], a[1], a[2] if len(a) > 2 else ""))
+            elif k == "attract":
+                out["attract"].append(a[0])
+            elif k == "agap":
+                out["agap"] = int(a[0])
+            elif k == "jpool":
+                out["jpool"][a[0]] = a[1:]
+            elif k == "jsong":
+                out["jsong"].append((a[0], int(a[1]), a[2]))
+        except (IndexError, ValueError):
+            continue
+    return out
+
+
+def sound_key(key):
+    """A game sound's key (its path in the project, SFX/_FC/C01.wav) -> its name on the card (b"C01"), or None."""
+    stem = key.replace(chr(92), "/").rsplit("/", 1)[-1].rsplit(".", 1)[0].upper()
+    if len(stem) != 3 or not all(c in NAME_CHARS for c in stem):
+        return None
+    return stem.encode("ascii")
+
+
+def sound_files_of(cfg):
+    """The person's files sounds.cfg plays (sounds/sNNN.wav), each once, in the order of the file."""
+    seen = []
+    for f in (list(cfg["set"].values()) + [x for v in cfg["turn"].values() for x in v] +
+              [x for v in cfg["mturn"].values() for x in v] + [s[1] for s in cfg["shot"]] +
+              [s[2] for s in cfg["jsong"]]):
+        if f and f not in seen:
+            seen.append(f)
+    return seen
+
+
+def free_names(files, port):
+    """{file: card name (b"AZZ")}: the person's files under names no game sound has, in the folder of the game's
+    first sound, from ZZ down, so the game's own names (which count up) are left alone."""
+    taken = {n.upper() for n in port.get("sounds") or ()}
+    folder = (sorted(taken) or ["P00"])[0][0]
+    names = (folder + a + b for a in reversed(NAME_CHARS) for b in reversed(NAME_CHARS))
+    out = {}
+    for f in files:
+        for n in names:
+            if n not in taken:
+                out[f] = n.encode("ascii")
+                break
+        else:
+            raise Refused("no free sound names left on %s's card" % port.get("title", "the game"))
+    return out
+
+
+def music_mode(cfg, title):
+    """The music mode the build bakes in (a pinHeck game has no operator menu of PAD's): title.cfg's musicmode,
+    else the person's first music mode (2) when they made one, else the game's own (1)."""
+    n = max(1, len(cfg["names"]))
+    try:
+        m = int(str((title or {}).get("musicmode", "")).strip())
+    except ValueError:
+        m = 2
+    return min(max(m, 1), n)
+
+
+def sound_plays(cfg, mode, names):
+    """[(name, kind, [(name, weight)])]: what each game sound plays in music mode *mode* (the turn rules of
+    MODES.md: mode 1 the game sound, then its turn files; a mode with a set or mturn for it, the set file (else the
+    game sound), then its mturn files; a jukebox song in place of a sound marked as a song)."""
+    keys = []
+    for k in (list(cfg["turn"]) + [k for (m, k) in cfg["set"]] + [k for (m, k) in cfg["mturn"]] +
+              [k for ks in cfg["jpool"].values() for k in ks]):
+        if k not in keys:
+            keys.append(k)
+    pools = {}
+    for pool, ks in cfg["jpool"].items():
+        for k in ks:
+            pools.setdefault(k, pool)
+    out = []
+    for k in keys:
+        own = sound_key(k)
+        if own is None:
+            continue
+        if k in pools:
+            songs = [(names[f], max(1, min(w, 3))) for p, w, f in cfg["jsong"] if p == pools[k] and f in names]
+            if songs:
+                out.append((own, SND_JUKEBOX, songs))
+                continue
+        if mode >= 2 and ((mode, k) in cfg["set"] or (mode, k) in cfg["mturn"]):
+            first = cfg["set"].get((mode, k))
+            files = (([names[first]] if first in names else [own]) +
+                     [names[f] for f in cfg["mturn"].get((mode, k), []) if f in names])
+            kind = SND_RANDOM if (mode, k) in cfg["mrandom"] else SND_TURN
+        elif k in cfg["turn"]:
+            files = [own] + [names[f] for f in cfg["turn"][k] if f in names]
+            kind = SND_RANDOM if k in cfg["random"] else SND_TURN
+        else:
+            continue
+        if len(files) > 1 or files[0] != own:
+            out.append((own, kind, [(n, 1) for n in files]))
+    return out
+
+
+def sound_shots(cfg, port, names):
+    """[(switch number, name)]: the shots that play a file.  A shot for one game mode only is left out: the
+    runtime cannot see a pinHeck game's own modes."""
+    ids = port.get("switch_ids") or {}
+    return [(int(ids[sw]), names[f]) for sw, f, mode in cfg["shot"]
+            if not mode and sw in ids and f in names and 0 <= int(ids[sw]) < 64]
+
+
+def pack_sounds(text, port, title):
+    """The section after the levels (struct snd_sec, padsounds.c) for sounds.cfg's *text*; Refused when it holds
+    more than the runtime takes."""
+    cfg = parse_sounds(text)
+    names = free_names(sound_files_of(cfg), port)
+    mode = music_mode(cfg, title)
+    plays, shots = sound_plays(cfg, mode, names), sound_shots(cfg, port, names)
+    if len(plays) > SND_ENTS:
+        raise Refused("%d game sounds play sounds of yours: the game's runtime takes %d" % (len(plays), SND_ENTS))
+    if len(shots) > SND_SHOTS:
+        raise Refused("%d shots play sounds: the game's runtime takes %d" % (len(shots), SND_SHOTS))
+    body = b""
+    for own, kind, files in plays:
+        if len(files) > SND_PLAYS:
+            raise Refused("%s plays %d files: the game's runtime takes %d" % (own.decode(), len(files), SND_PLAYS))
+        body += (own + bytes([kind, len(files), 0]) + bytes(x[1] for x in files).ljust(SND_PLAYS, b"\0") +
+                 b"".join(x[0] for x in files).ljust(3 * SND_PLAYS, b"\0"))
+    body += b"".join(bytes([sw]) + n for sw, n in shots)
+    size = 12 + len(body)
+    size += -size % 4
+    return (struct.pack("<II4B", SND_MAGIC, size, len(plays), len(shots), mode, 0) + body).ljust(size, b"\0")
+
+
+def card_files(text, sounds_dir, port):
+    """[(path on the card, file)]: the person's files a sounds build plays, as SFX/_F<f>/<name>.wav (the sound
+    board finds a sound by its name); sounds.cfg names them sounds/sNNN.wav, *sounds_dir* holds them."""
+    out = []
+    for f, n in free_names(sound_files_of(parse_sounds(text)), port).items():
+        n = n.decode()
+        out.append(("SFX/_F%s/%s.wav" % (n[0], n), os.path.join(sounds_dir, f.replace("/", os.sep).split(os.sep)[-1])))
+    return out
 
 
 def is_modes_build(prg):
@@ -422,6 +729,10 @@ def stock_of(prg):
         if len(prg) > off + 20 and struct.unpack_from("<I", prg, off)[0] == HEAD_MAGIC:
             s = bytearray(prg[:t["size"]])
             struct.pack_into("<I", s, t["tick_site"] - H.FLASH, H.jal(t["tick_target"]))
+            ver, link = struct.unpack_from("<I", prg, off + 4)[0], struct.unpack_from("<I", prg, off + 20)[0]
+            if ver >= 2 and link:                       # PAD-2134: the link_send calls put back
+                for a, op in _jumps_to(s, t["size"], link):
+                    struct.pack_into("<I", s, a - H.FLASH, _jump(op, t["link_send"]))
             return bytes(s)
     return prg
 

@@ -410,6 +410,9 @@ int pm_block_rules_keep_names(const char *names);   /* the same by name: "Destru
  * calls were held back. */
 int pm_own_game(int on);
 int pm_own_game_on(void);    /* 1 while a mode of ours has the whole game */
+/* PAD-2200: while the calling mode has the whole game (pm_own_game(1)), on = a Start adds no player (Start's
+ * other uses, its reset with the left flipper, stay). Given back with the game. 1 = taken, 0 = the mode has no game. */
+int pm_no_new_players(int on);
 /* PAD-1406: THE FLIPPERS, for the mode that has the whole game (its rules are the ones that would kill them). Off and
  * back on through the game's own all-flippers off and on (each flipper's enable, which the node board's rule follows:
  * the coils fire at the game's own powers, from the board, as ever). The flippers alone: slingshots, pop bumpers,
@@ -421,6 +424,22 @@ int pm_own_game_on(void);    /* 1 while a mode of ours has the whole game */
  * (`site flippers_off` / `flippers_on`: every newest Spike 2 build). pm_flippers_off: 1 while a mode has them off. */
 int pm_flippers(int on);
 int pm_flippers_off(void);
+/* PAD-2078: single flippers kept off, by the framework's flipper index (bit 0 = the first flipper the game lists, on
+ * Godzilla the lower left; bit 1 the lower right): pm_flipper_freeze(1u << 1) kills the right flipper alone, 0 gives
+ * every frozen one back. The same limits as pm_flippers (the mode that has the whole game, in a game, not tilted, not
+ * in a drain to one), and the build's flipper policy must sit where every newest Spike 2 build has it (else 0).
+ * Dropped at the ball's end, a tilt and the mode's end. pm_flippers_frozen: the mask kept off now. */
+int pm_flipper_freeze(unsigned mask);
+unsigned pm_flippers_frozen(void);
+/* PAD-2078 round 18: one flipper fired by another's button, by the framework's flipper index: pm_flipper_follow(1, 0)
+ * has the lower right flipper flip when the LEFT button is pressed (at its own power, from the node board's own rule,
+ * as ever), and its own button does nothing; pm_flipper_follow(1, -1) gives it its button back. The same limits as
+ * pm_flipper_freeze, and the build's flipper records must be where every newest Spike 2 build has them
+ * (pm_flipper_follow_known); else 0. Dropped at the ball's end, a tilt and the mode's end.
+ * pm_flipper_following: the flipper it follows now, -1 its own. */
+int pm_flipper_follow(unsigned flipper, int follows);
+int pm_flipper_follow_known(void);
+int pm_flipper_following(unsigned flipper);
 /* PAD-1406: THE GAME'S OWN ONE-SHOT DEVICES, for the mode that has the whole game: a toy or kicker the game fires as one
  * pulse (Uncanny X-Men's Sentinel kicking target, "sentinel_kick"), fired through the game's own function for it, at
  * the operator's power and time for it. 1 = fired; 0 = refused, the reason in mode.log: not the whole game's mode, no
@@ -988,6 +1007,14 @@ int pm_screen_game_on(void);             /* 1 while a mode of yours has the game
  * pm_screen_game(1) on the first step this reads 1: the game's own launch (Rush, Godzilla: ~0.5 s after the serve)
  * is held from then on. */
 int pm_ball_in_shooter_lane(void);
+/* PAD-2078 round 13: the ball kept in the trough. pm_trough_hold(1), for the mode that has the whole game (pm_own_game),
+ * makes a drain stay in the trough: the game's drain is answered as handled, so it serves no ball and ends no ball, and
+ * a drain to one arms no ball save. A ball save already running still serves. The next serve the mode asks for
+ * (pm_ball_save, pm_multiball_start) brings a ball back out; pm_trough_hold(0) gives the drain back to the game.
+ * 1 = set (0 refused: not the whole game's mode, no game, a tilt, or no drain hook). Given back by itself when the mode
+ * ends or gives the game back. pm_trough_kept: 1 while the hold is on and no ball is in play. Spike 2 only. */
+int pm_trough_hold(int on);
+int pm_trough_kept(void);
 
 #ifdef PM_INPUT_FOLD
 /* PAD-1656: the one step of the input block, shared by the runtime and the desk harness (and lifted by the tests):
@@ -1115,6 +1142,29 @@ int pm_challenge_folder(unsigned slot, const char *words);           /* 1 = set;
 #define PM_LAUNCH_PLAYER  (-1)
 int pm_challenge_launch(unsigned slot, int ms);                     /* 1 = set; the holder only */
 int pm_ball_launch_known(void);                                      /* 1 = the port names the game's launch */
+/* PAD-2078: a challenge game serves its ball as the ball starts, before the mode that took the pick has begun. A mode
+ * with screens of its own first (a fighter pick, an intro) keeps that ball back: pm_challenge_hold_serve(slot, 1) for an
+ * own challenge it added (from on_init, after pm_challenge_add), and the ball start's serve is not made while that
+ * challenge is the pick; pm_challenge_serve() makes it (from the game's next bus call) when the mode is ready - 1 = a
+ * serve was owed and now comes. pm_challenge_serve_owed: 1 while one is kept back. Needs the port's `site serve_ball`.
+ * pm_challenge_end_ball() ends the challenge game's ball the game's own way while your mode runs on, so your screen
+ * stays up to the game's end: from your tick, the game's "end this ball now" (flippers off, the ball drains, no bonus,
+ * then game over and its high scores); from your .ball_end, the ball now ending plays no bonus. Call pm_end once
+ * pm_in_game() is 0. 1 = done; 0 = not your mode's challenge game, or the port cannot (then pm_end ends it as before). */
+int pm_challenge_hold_serve(unsigned slot, int on);                 /* 1 = set; the adder only */
+int pm_challenge_serve(void);
+int pm_challenge_serve_owed(void);
+int pm_challenge_end_ball(void);
+/* PAD-2222: pm_challenge_end_game() ends it as pm_challenge_end_ball does, and the game with it for every player: in a
+ * game of 2-4 (the Split Flipper Battle's two fighters, logged in as players 1 and 2) no later player's ball comes and
+ * the challenge's pick is not played again for them. The game's count of players goes down to the player up (the
+ * port's `data coop_players`); without it each later player's ball ends as it starts, with no bonus. 1 = done, 0 as
+ * pm_challenge_end_ball. pm_players(): the game's count of players now (1-4), 0 when the port does not name it. */
+int pm_challenge_end_game(void);
+unsigned pm_players(void);
+/* PAD-2078 round 6: the value now of a service menu row the Write added for a mode, named by its cfg file beside the
+ * runtime (e.g. "battleidle.cfg": BATTLE AUTO QUIT, seconds); *fallback* when the card has no such row. */
+int pm_cfg_setting(const char *name, int fallback);
 
 /* ---- the end of a ball held for a mode's total (PAD-622; MODE_SDK.md "Holding the end of a ball") ------------
  * The game's own mini-wizards (James Bond) show their TOTAL when the ball drains in one, and the game's end of ball

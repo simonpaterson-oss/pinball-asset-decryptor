@@ -4,6 +4,7 @@ import base64
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1132,6 +1133,12 @@ def _find_project_file(filename):
     return candidate  # fall back (caller checks isfile and reports)
 
 
+def _video_exts():
+    """The video file extensions the app knows, lower case with the dot."""
+    from ...core.video import VIDEO_EXTS
+    return {e.lower() for e in VIDEO_EXTS}
+
+
 def _stage_project_file(filename, cache_dir):
     """Copy a project file into the Docker cache directory.
 
@@ -1637,6 +1644,10 @@ EDATA_DIR = "{edata_dir}"
 GAME_NAME = "{game_name}"
 EXTRACT_GRAPHICS = {extract_graphics}
 EXTRACT_SOUNDS = {extract_sounds}
+# Only the video clips (PAD-2127: the Video tab's quality check and source
+# search read the clips alone, not the whole game).
+VIDEOS_ONLY = {videos_only}
+VIDEO_EXTS = {video_exts}
 
 # The engine's shared trees, which no game's fl.dat lists and which the
 # original pipeline never decrypted — they shipped into system/ as ciphertext
@@ -1828,6 +1839,13 @@ def main():
                   "(key '{{}}')".format(len(SCHEME_BY_PATH), len(entries),
                                         GAME_NAME), flush=True)
 
+    if VIDEOS_ONLY:
+        before = len(entries)
+        entries = [e for e in entries
+                   if os.path.splitext(e.path)[1].lower() in VIDEO_EXTS]
+        print("Filtered to {{}}/{{}} video files".format(
+            len(entries), before), flush=True)
+
     # Filter entries by selected categories
     if not EXTRACT_GRAPHICS or not EXTRACT_SOUNDS:
         def _keep(e):
@@ -1961,6 +1979,51 @@ def _with_disk_full_hint(message):
               "space — its virtual disk is separate from your drive. Increase "
               "the virtual disk limit in Docker Desktop (Settings → "
               "Resources) or free up space in it, then run this again.")
+
+
+def _gb(n, round_up=False):
+    tenths = n / (1000 ** 3) * 10
+    if round_up:
+        tenths = max(1, -(-int(tenths * 1000) // 1000))
+    return f"{tenths / 10:.1f} GB"
+
+
+def _no_room_message(need, free, folder):
+    """Plain words for "the new image won't fit in the output folder"."""
+    return (f"There isn't enough free space to save the new game image. "
+            f"It needs about {_gb(need)} in {folder}, and that drive has "
+            f"{_gb(free)} free. Free up at least {_gb(need - free, True)} on that "
+            f"drive, then run this again.")
+
+
+# PAD-2087: the rebuilt ISO came out 0.2% bigger than the stock one on a
+# tester's Sonic; 1% over the input keeps a margin without refusing a drive
+# that would have fitted.
+_OUTPUT_ROOM_MARGIN = 1.01
+
+
+def _output_space_shortfall(image_path, out_dir, replaced=None):
+    """(need, free) in bytes when *out_dir* can't hold the new image, else None.
+
+    The write run saves a new image about the size of the one it started
+    from.  *replaced* is the output file a re-run deletes first, so its size
+    counts as free.  Anything unreadable returns None: the check only ever
+    stops a run it is sure would fail.
+    """
+    import os
+    try:
+        size = os.path.getsize(image_path)
+        free = shutil.disk_usage(out_dir).free
+        if replaced and os.path.isfile(replaced):
+            free += os.path.getsize(replaced)
+    except (OSError, TypeError, ValueError):
+        return None
+    need = int(size * _OUTPUT_ROOM_MARGIN)
+    return (need, free) if free < need else None
+
+
+_XORRISO_NO_ROOM = re.compile(
+    r"Image size (\d+)s exceeds free space on media (\d+)s")
 
 
 class PipelineError(Exception):
@@ -2314,6 +2377,17 @@ class DecryptionPipeline:
             self.log(f"  Tools: not checked, {name} did not start"
                      f"{' (%s)' % why if why else ''}.", "info")
             return False
+
+    def _random_clips(self):
+        """PAD-2135: :func:`_jjp_random_clips`; a problem is logged, the card still goes."""
+        try:
+            _jjp_random_clips(self, getattr(self, "assets_folder", ""), getattr(self, "image_path", ""))
+        except Exception as e:                              # noqa: BLE001 - the card still goes
+            self.log("Random clips skipped: %s" % e, "warning")
+        try:                                                # PAD-2134: and the Audio tab's music modes and sounds
+            _jjp_sounds(self, getattr(self, "assets_folder", ""), getattr(self, "image_path", ""))
+        except Exception as e:                              # noqa: BLE001 - the card still goes
+            self.log("Music modes and sounds skipped: %s" % e, "warning")
 
     def _is_iso(self):
         """Check if the input file is an ISO image."""
@@ -4525,6 +4599,7 @@ class ModPipeline(DecryptionPipeline):
                 ok, msg = self.executor.check_path_accessible(path)
                 if not ok:
                     raise PipelineError("Scan", f"{label} path error:\n{msg}")
+            self._check_output_space()
 
             # Phase 0: Scan for changes (pure Python, no WSL needed)
             self.on_phase(0)
@@ -4670,6 +4745,24 @@ class ModPipeline(DecryptionPipeline):
             self.on_phase(cleanup_phase)
             self._phase_cleanup()
             self.on_done(False, f"Unexpected error: {e}")
+
+    def _check_output_space(self):
+        """Stop before the long run when the new image can't be saved.
+
+        PAD-2087: a Mac with 5.9 GB free spent 47 minutes encrypting, then
+        xorriso refused to write the 8.9 GB ISO.  The new image lands in the
+        assets folder on the host, so the host's own free space decides.
+        """
+        import os
+        replaced = None
+        if self._is_iso():
+            base = os.path.splitext(os.path.basename(self.image_path))[0]
+            replaced = os.path.join(self.assets_folder, f"{base}_modified.iso")
+        short = _output_space_shortfall(self.image_path, self.assets_folder,
+                                        replaced)
+        if short:
+            raise PipelineError("Scan", _no_room_message(*short,
+                                                         self.assets_folder))
 
     # --- Extract override ---
 
@@ -5516,6 +5609,11 @@ class ModPipeline(DecryptionPipeline):
                 hint = ("\n\nExit 137 means the process was killed — usually "
                         "the container ran out of memory. Increase the "
                         "Docker Desktop memory limit and try again.")
+            elif _XORRISO_NO_ROOM.search(detail):
+                m = _XORRISO_NO_ROOM.search(detail)
+                hint = "\n\n" + _no_room_message(
+                    int(m.group(1)) * 2048, int(m.group(2)) * 2048,
+                    self.assets_folder)
             elif "no space left" in detail.lower():
                 hint = ("\n\nThe output drive is full. Free up disk space "
                         "and try again.")
@@ -5709,11 +5807,13 @@ class StandaloneDecryptPipeline(DecryptionPipeline):
     def __init__(self, image_path, output_path, fl_dat_path,
                  log_cb, phase_cb, progress_cb, done_cb,
                  full_dump=False, extract_graphics=True,
-                 extract_sounds=True):
+                 extract_sounds=True, videos_only=False):
         super().__init__(image_path, output_path,
                          log_cb, phase_cb, progress_cb, done_cb)
         self.fl_dat_path = fl_dat_path  # can be None for fully dongle-free
         self.full_dump = full_dump
+        # Decrypt the video clips alone and skip the checksums (PAD-2127).
+        self.videos_only = videos_only
         self.extract_graphics = extract_graphics
         self.extract_sounds = extract_sounds
 
@@ -5805,7 +5905,8 @@ class StandaloneDecryptPipeline(DecryptionPipeline):
             # the output folder, so the mod pipeline can detect changes to
             # any of them.
             wsl_out = self.executor.to_exec_path(self.output_path)
-            self._generate_checksums(wsl_out)
+            if not getattr(self, "videos_only", False):
+                self._generate_checksums(wsl_out)
 
             self._succeeded = True
             self.on_phase(cleanup_phase)  # Cleanup
@@ -5942,6 +6043,8 @@ class StandaloneDecryptPipeline(DecryptionPipeline):
             game_name=game_name,
             extract_graphics="True" if self.extract_graphics else "False",
             extract_sounds="True" if self.extract_sounds else "False",
+            videos_only=repr(bool(getattr(self, "videos_only", False))),
+            video_exts=repr(tuple(sorted(_video_exts()))),
         )
 
         # Write script to WSL /tmp
@@ -6215,6 +6318,48 @@ class StandaloneDecryptPipeline(DecryptionPipeline):
         self.log("Cleanup complete.", "success")
 
 
+def _jjp_random_clips(pipe, project, card):
+    """PAD-2135: the Video tab's random clips into the title's mode folder (plugins/mode_clips.py), where the Modes
+    tab's build takes them to the machine with the custom modes."""
+    from .. import mode_clips as MC
+    from ..stern import clip_variants as CV
+    from . import custom_modes as CM
+    from .manufacturer import MC_SYSTEM
+    want = CV.load(project)
+    label = CM.label_for_card(card) if card else ""
+    if not label:
+        if want:
+            pipe.log("Random clips: the app has no custom-mode runtime for this game's version, so its clips "
+                     "play as they are.", "warning")
+        return 0
+    n = MC.sync(project, CM.title_dir(label, seed=bool(want)), log=lambda m, lv="info": pipe.log(m, lv),
+                can=lambda rel: MC_SYSTEM if rel.startswith("system/") else "")
+    if n:
+        pipe.log("Random clips go to the machine with this game's custom modes. On the Modes tab, build the "
+                 "install disc or USB stick for %s after this card." % CM.display_name(label), "info")
+    return n
+
+
+def _jjp_sounds(pipe, project, card):
+    """PAD-2134: the Audio tab's music modes and sound options into the title's mode folder (plugins/mode_sounds.py),
+    where the Modes tab's build takes them to the machine with the custom modes."""
+    from .. import mode_sounds as MS
+    from . import custom_modes as CM
+    want = MS.any_wanted(project)
+    label = CM.label_for_card(card) if card else ""
+    if not label:
+        if want:
+            pipe.log("Music modes and sounds: the app has no custom-mode runtime for this game's version, so its "
+                     "sounds play as they are.", "warning")
+        return 0
+    n = MS.sync(project, CM.title_dir(label, seed=want), log=lambda m, lv="info": pipe.log(m, lv),
+                can=lambda rel: "it is one of the machine's own files" if rel.startswith("system/") else "")
+    if n:
+        pipe.log("Music modes and sounds go to the machine with this game's custom modes. On the Modes tab, build "
+                 "the install disc or USB stick for %s after this card." % CM.display_name(label), "info")
+    return n
+
+
 class StandaloneModPipeline(ModPipeline):
     """Mod pipeline using pure Python crypto instead of dongle/chroot.
 
@@ -6267,6 +6412,7 @@ class StandaloneModPipeline(ModPipeline):
                 ok, msg = self.executor.check_path_accessible(path)
                 if not ok:
                     raise PipelineError("Scan", f"{label} path error:\n{msg}")
+            self._check_output_space()
 
             # Start Docker container if on macOS
             if isinstance(self.executor, DockerExecutor):
@@ -6310,6 +6456,7 @@ class StandaloneModPipeline(ModPipeline):
             except remote_access.RemoteAccessError as e:
                 raise PipelineError("Encrypt", str(e)) from None
             self._check_cancel()
+            self._random_clips()                         # PAD-2135
 
             if self._is_iso():
                 self.on_phase(4)  # Convert
@@ -6836,16 +6983,14 @@ class StandaloneModPipeline(ModPipeline):
                                              frozenset()))
         if wants_full and pinned:
             self.log(
-                f"  {rel_path}: this game stores every sound at a fixed "
-                f"size, so the full-length option cannot apply — fitting to "
-                f"the original slot instead.", "info")
+                f"  {rel_path}: fitted to the original's length, because "
+                f"this game stores every sound at a fixed size.", "info")
         elif getattr(self, 'skip_duration_match', False):
             self.log(f"  Duration matching skipped (keep original length)",
                      "info")
             return content
         elif rel_path in getattr(self, 'keep_full_length_paths', frozenset()):
-            self.log(f"  {rel_path}: keeping full length (per-slot override) — "
-                     "not trimming to the original slot length", "info")
+            self.log(f"  {rel_path}: plays at its own length", "info")
             return content
 
         import io as _io
@@ -7082,8 +7227,7 @@ class StandaloneModPipeline(ModPipeline):
                      "info")
             return content
         if rel_path in getattr(self, 'keep_full_length_paths', frozenset()):
-            self.log(f"  {rel_path}: keeping full length (per-slot override) — "
-                     "not trimming to the original slot length", "info")
+            self.log(f"  {rel_path}: plays at its own length", "info")
             return content
 
         import os
@@ -7285,7 +7429,9 @@ class StandaloneModPipeline(ModPipeline):
             full_path = ecoredata.image_path_for_rel(rel_path, edata_prefix)
             entry = entry_map.get(full_path)
             if not entry:
-                self.log(f"[FAIL] {rel_path} (not found in fl.dat)", "error")
+                self.log(f"[FAIL] {rel_path} (left out: the game has no file "
+                         f"by this name, and only its own files can be "
+                         f"replaced)", "error")
                 fail += 1
                 continue
 
@@ -10097,6 +10243,7 @@ class DirectSSDModPipeline(StandaloneModPipeline):
             self._check_cancel()
 
             self.on_phase(2)  # Encrypt
+            self._random_clips()                             # PAD-2135
             if isinstance(self.executor, DockerExecutor):
                 # macOS: use debugfs to write to raw image / raw device
                 self._phase_encrypt_standalone()
@@ -10257,7 +10404,9 @@ class DirectSSDModPipeline(StandaloneModPipeline):
                 full_path = ecoredata.image_path_for_rel(rel_path, edata_prefix)
                 entry = entry_map.get(full_path)
                 if not entry:
-                    self.log(f"[FAIL] {rel_path} (not found in fl.dat)", "error")
+                    self.log(f"[FAIL] {rel_path} (left out: the game has no file "
+                             f"by this name, and only its own files can be "
+                             f"replaced)", "error")
                     fail += 1
                     continue
 

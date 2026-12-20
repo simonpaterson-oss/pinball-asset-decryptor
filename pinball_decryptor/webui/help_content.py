@@ -95,6 +95,25 @@ HELP_CONTENT = {
          "1. Extract and change that game's own image, and build it.\n"
          "2. On the Multi-boot tab, load the card, point that game's row at your build "
          "and update the card in place."),
+        ("Godot project",
+         "Some Stern Spike 3 games (Pokemon) draw their screens with the Godot "
+         "engine. With **Godot project** ticked, Extract also saves that game as a "
+         "project the Godot editor opens, in the **godot_project** folder. Open it "
+         "with the Godot version the log names (4.4.1 for Pokemon).\n\n"
+         "- Write puts the scripts, scenes, pictures, fonts and other files you "
+         "changed or added there back onto the card.\n"
+         "- A font you swap for another keeps the game's size and smoothing "
+         "settings.\n"
+         "- A script with an error stops the Write, so a typo never reaches the "
+         "machine.\n"
+         "- Files you delete from the project stay in the game.\n"
+         "- The first time the editor opens the project it imports the game's "
+         "pictures. That can take a few minutes.\n"
+         "- The video player and clips are Stern's own. In the editor they are "
+         "stand-ins (in addons/pad_editor_standins): scenes with them open and "
+         "run, but play no video.\n"
+         "- If GDRE Tools isn't installed yet, the app downloads it the first "
+         "time (35 MB, or 71 MB on a Mac)."),
         ("Projects",
          "The folder you extract into **is** your project: a hidden file in it keeps "
          "the manufacturer, stock image and options, so opening it again restores "
@@ -1558,6 +1577,29 @@ HELP_CONTENT = {
     # the mode maker is in every copy since PAD-763 (core/preview.RELEASED).
     # The key stays so every notebook tab has an entry.
     # PAD-1554: add-ons made by other people, pulled from their author's project (webui/tabs/plugins.py)
+    # Simon (2026-12-16): the Themes tab
+    "Themes": [
+        ("What a theme is",
+         "A theme is another look for the game that the operator picks in the service menu (the **Themes** "
+         "row). It shows from the next power up.\n\n"
+         "Theme 1 is the project as it is. Each other theme starts the same as theme 1 and keeps only what you "
+         "change for it:\n\n"
+         "- **Pictures**: choose them on the Images tab with the theme picked (**Edit pictures** takes you there).\n"
+         "- **Picture colors**: a color profile of its own for a picture, in the Colors bar on Images or Scenes.\n"
+         "- **Video look**: a color look over every video the game plays, such as black and white or sepia.\n"
+         "- **Music**: one of the project's Music modes.\n\n"
+         "A theme can hold any of these alone. A theme with only a video look, or only music, is fine."),
+        ("Video look",
+         "Tick **Video look** and the Colors bar opens on the theme's look. Use it as you would for a picture: "
+         "presets, sliders, curves. Saturation at 0 gives black and white.\n\n"
+         "The machine changes the colors as it plays each video, so the videos are not stored twice and the card "
+         "is no bigger. Pictures, text and scores drawn over the video are not changed."),
+        ("Music",
+         "Pick one of the project's Music modes. Picking the theme in the service menu sets the **Music Mode** "
+         "row to it, and the operator can still change that row afterwards. On a card with no Music Mode row, "
+         "the theme's music plays. With **As the Music Mode row**, the row decides as it does without themes.\n\n"
+         "Make Music modes on the Audio tab first."),
+    ],
     "Plugins": [
         ("What it's for", [
             "Optional add-ons that other people made and publish themselves. A plugin is not part of this app: "
@@ -1597,7 +1639,9 @@ HELP_CONTENT = {
             "restarts either way; the game, its settings and high scores stay as they are. The open "
             "project's tick follows, so a card you write from it later matches.\n"
             "- If the Bluetooth entry goes away after the game crashed, the plugin has switched itself "
-            "off. With remote access set up, **Check it on the machine** switches it back on.\n"
+            "off. With remote access set up, **Check it on the machine** switches it back on. Restarting "
+            "the game does not switch it off, except on a machine that got the plugin from an older version "
+            "of this app: **Put it on the machine now**, or writing the card again, fixes that.\n"
             "- In the game: hold the left flipper in attract mode and choose Bluetooth, or open Service and "
             "choose Bluetooth with the coin door buttons.\n"
             "- Paired headphones and their settings are kept on the machine, not on the card you write.",
@@ -1876,9 +1920,14 @@ HELP_CONTENT = {
             "**Medium**, **Hard** or **Extra Hard**. Tick it on the Handicap page, then Write.\n\n"
             "- The service menu gets a **GAME DIFFICULTY** row: 0 Very Easy, 1 Easy, 2 Medium, 3 Hard, "
             "4 Extra Hard. Medium by default, which is the game's own settings as the operator set them.\n"
-            "- Each preset makes the game's own settings easier or harder: the ball save time, and how hard "
-            "its modes and multiballs are to light. Easy and Very Easy add 4 and 6 seconds of ball save. "
-            "Hard and Extra Hard take off 2 and 4 seconds.\n"
+            "- Each preset makes the game's own settings easier or harder: the ball save, how hard modes and "
+            "multiballs are to light, and the game's timers. Easy and Very Easy add 4 and 6 seconds of ball "
+            "save. Hard and Extra Hard take off 2 and 4 seconds.\n"
+            "- Timers, such as the battle timers, the time bonuses and the ball saves in modes and multiballs, "
+            "run longer on the easier presets and shorter on the harder ones. Easy adds 10% and Very Easy 25%. "
+            "Hard takes off 10% and Extra Hard 25%. Each stays within what the game allows.\n"
+            "- On Godzilla, extra balls and jackpots also need fewer shots on the easier presets and more on "
+            "the harder ones.\n"
             "- **Presets…**, under the tick, shows what each preset changes, as a table. Change any cell to "
             "the game's own value or to any value that setting offers. **Defaults** puts the app's choices "
             "back.\n"
@@ -2042,6 +2091,10 @@ HELP_CONTENT = {
          "Speaker lights: Batman 66, Deadpool, Dungeons & Dragons, Elvira's House of Horrors, Foo Fighters Pro, "
          "Godzilla, James Bond 007, Jaws, Jurassic Park, Star Wars, Uncanny X-Men and Venom. On the other games "
          "the page says why not."),
+        ("Jersey Jack, Spooky and Pinball Brothers",
+         "The page makes shows for these games' cabinet and backbox lights too. On a Jersey Jack game it is called "
+         "**Hot rails**, Jersey Jack's name for the light strips along the cabinet. The shows are kept with the "
+         "game's modes and go onto the card with them. Pick the game's card on **Select card** first."),
     ],
     "Write": [
         ("What a build does",
@@ -2506,7 +2559,9 @@ HELP_CONTENT = {
             "Some games lock a feature behind the topper accessory being fitted. Venom only "
             "offers the Ghost Rider host on the character-select screen when a topper is "
             "detected; Jaws hides the The Shark Is Broken challenge and John Wick hides "
-            "the Tick Tock Mr. Wick challenge from the mode-of-play menu. The **Topper** "
+            "the Tick Tock Mr. Wick challenge from the mode-of-play menu. Godzilla hides "
+            "the King of the Monsters Time Attack challenge from its mode-of-play menu. "
+            "The **Topper** "
             "box appears only on the games checked to work this way, and names the "
             "feature it frees.",
             "- Tick **Make the game treat the topper as installed** and the next Build "
@@ -4152,6 +4207,9 @@ PREVIEW_HELP = {
                 "- Each team size has its own high score board (2-PLAYER CO-OP, 3-PLAYER CO-OP, "
                 "4-PLAYER CO-OP), shown with the game's champions in attract. A team's score never "
                 "goes on the game's own boards.\n"
+                "- A one-player game where the character's special ability works (ENHANCED STANDARD, or "
+                "STANDARD played ENHANCED) has its own board too, ENHANCED STANDARD, shown in attract with "
+                "the others. A game with no special ability goes on the game's own boards as usual.\n"
                 "- When a team beats its board's high score, every teammate enters their initials, one "
                 "after the other (PLAYER 2 - ENTER INITIALS), and the board shows them together: "
                 "**DWL+DAV+ABC**. In a team game the same goes for every player on the winning team. "
@@ -4334,7 +4392,12 @@ PREVIEW_HELP = {
                 "and ends when the game's mode ends, playing its start clip and sound, then its end clip and "
                 "sound. The game's mode plays as always; the game's music is turned down under your sounds, "
                 "and where the game shows a clip of its own as the mode starts or ends, yours plays in its "
-                "place. Each of the game's own modes has **Add an intro and outro…** on its page.\n"
+                "place. Each of the game's own modes has **Add an intro and outro…** on its page. "
+                "Or the player can pick it on **Mode Select**: give two or more modes the same shot and pick "
+                "*the player picking it on Mode Select* on each. That shot then brings up a list of them on the "
+                "screen. The flippers move through it, Action or Start picks, and the picked mode starts. With "
+                "no pick in 10 seconds, the highlighted one starts. On games with a scoop, the ball waits in "
+                "the scoop while the player chooses.\n"
                 "3. **Runs for:** how long it runs.\n"
                 "4. **Points per shot:** which shots score and what the first one "
                 "pays. A minus number takes that much away on each hit.\n"
@@ -4382,6 +4445,13 @@ PREVIEW_HELP = {
              "ends starts it.\n"
              "- A card carries one end sound of a mode's own: the first mode that has "
              "one. The Sound section says whose."),
+            ("Notes",  # PAD-2221
+             "- Every mode has a **Notes** tab, last in its row of tabs. Write what the mode "
+             "does, how to play it or what is left to do, for yourself or anyone you share it with.\n"
+             "- Notes save as you type. They go with the mode when you duplicate it, copy it "
+             "or save it to a file. The game never reads them, so changing them never "
+             "rebuilds the mode.\n"
+             "- A video mode has its Notes at the bottom of its page on the Video modes tab."),
             ("Modes made of blocks", [
                 "**New mode > Blocks** makes a small working mode on this card's "
                 "shots, built from blocks instead of the form or C.",
@@ -4548,6 +4618,12 @@ PREVIEW_HELP = {
     # (core/preview.RELEASED), read through sections_for like the Modes tips
     "vpx": {
         "Visual Pinball": [
+            # PAD-2226: the same notice the tab opens with
+            ("No longer developed",
+             "PAD is no longer developing Visual Pinball support. What is here keeps working as it "
+             "is, but there will be no new tables, maps, platforms or fixes for it, and VPX questions "
+             "and requests sent to PAD are not answered. For help, tables and maps, go to the "
+             "spike2-vpx and Unspike communities. They are not part of PAD."),
             ("What it's for",
              "Play a Visual Pinball table with the real Stern game behind it. The game "
              "from your own card image runs in the emulator; the table is its playfield. "
@@ -4692,6 +4768,21 @@ PREVIEW_HELP["modes"]["Video Modes"] = [
         "machine you pick allows, and how much each picture costs.",
         "**Pack for the card** writes the packed atlases into the mode's build folder. Over a budget, nothing is "
         "written and it names the pictures to shrink.",
+    ]),
+]
+
+# PAD-2119: the tab shows on every machine the engine makes video modes for; how the mode gets onto each
+PREVIEW_HELP["modes"]["Video Modes"] += [
+    ("Getting it onto the machine", [
+        "- **Barrels of Fun and The Big Lebowski:** **Make the machine's files…** takes the game's update and makes "
+        "the mode's folder. Pick that folder in the Video mode row of the Multi-boot tab, and the multi-boot "
+        "update carries the mode.\n"
+        "- **American Pinball:** **Make the machine's files…** takes the game's code package and makes the same "
+        "package with the mode in it.\n"
+        "- **Pinball Brothers:** **Make the machine's files…** takes the game's update and makes a small update the "
+        "machine installs from a USB stick. On Predator it makes the next FAST update.\n"
+        "- **CGC and Stern Spike 1:** Write builds the video mode into the card. A card takes one video mode: the "
+        "first in the project, by name. On Spike 1, if the game can't take one, Write says so before it starts.",
     ]),
 ]
 
@@ -4873,6 +4964,111 @@ PB_MODES_HELP = [
 ]
 
 
+def _proc_modes_games(key):
+    """PAD-2155: the American Pinball / Dutch Pinball games and versions custom modes run on, from their port reports."""
+    from ..plugins import proc_modes as P
+    names = [t["name"] for t in P.maker(key).titles() if t["can_run"]]
+    return ("Custom modes run on these games and versions: " + ", ".join(names) + ". The game is the selected "
+            "update's. Select another update to make modes for another game.") if names else ""
+
+
+def _proc_modes_help(key):
+    """PAD-2155: the Modes tab on an American Pinball or Dutch Pinball game (webui/modes_proc.py)."""
+    from ..plugins import proc_modes as P
+    name = P.MAKERS[key]["name"]
+    install = ("**Build** writes the stock game-code file again with your modes in it, under the same name. "
+               "Install it the way a stock game-code update installs: on a USB stick in the machine."
+               if key == "ap" else
+               "**Build** makes a folder of your modes. On the Multi-boot tab, choose it in the Custom modes row and "
+               "write the card: the game plays your modes from its next start.")
+    return [
+        ("What it's for", [
+            "Make modes of your own for a %s game. A mode runs inside the game. The game's own switches start "
+            "it, and its shots score through the game's own scoring. The game's own sounds announce it. A panel "
+            "in the game's fonts shows its title, its total and its time left over the game's screen. The "
+            "game's own modes go on as they were." % name,
+        ]),
+        ("Which games", lambda: _proc_modes_games(key)),
+        ("Making a mode", [
+            "Your modes are on the left. **New mode** starts one. Every switch, sound, lamp and font is picked "
+            "from the game's own list, so nothing can be misspelt.",
+            "**Started by** and **Hits to start** say what starts it. **Scoring shots** and **Points a shot** say "
+            "what it scores. **Seconds** is how long it runs (0: until the ball ends). **Shots to complete** and "
+            "**Completion bonus** end it early with a bonus. A mode also ends when the ball ends or the game "
+            "tilts.",
+            "**Coils** fires the game's own coils, only those a mode can fire safely. Holding a magnet or the "
+            "shaker on is off until **Coil holds on this title** in Every mode of this game is on.",
+            "On games whose screen the game draws itself (Hot Wheels, Galactic Tank Force, Barry-O's BBQ) there "
+            "is no panel: the mode plays and scores without one.",
+            "**Check** runs after every change and lists anything the game would not take.",
+        ]),
+        ("Changing the game's own modes", [
+            "A **.stock** file in the mode folder changes one of the game's own modes. **Open the mode folder** "
+            "to add one. Its `mode =` line names the game's mode, and the other lines say what changes.",
+            "`points_x = 2` doubles everything that mode scores (1.5 and 0.5 work too). `points = 5000` makes "
+            "each of its awards 5,000 points.",
+            "`shots_off = spinner` stops that mode scoring those switches. The game's other modes still score "
+            "them.",
+            "**Check** lists a mode or switch name the game does not have.",
+        ]),
+        ("Difficulty and handicap", [
+            "A `difficulty =` line in the folder's **title.cfg** makes every mode's time longer or shorter. The "
+            "levels are very_easy, easy, medium, hard and extra_hard. Medium keeps the times as written.",
+            "A `handicap = on` line gives each player their own time: -3 is the least and +3 the most.",
+            "With either line, the operator can change them at the machine. Hold both flipper buttons for five "
+            "seconds while the game is in attract. Left moves to the next setting, right changes it, and both "
+            "together save and close. The choice is kept from then on.",
+        ]),
+        ("Trying and installing", [
+            "**Try it** starts the stock update in the Emulate tab with your modes in it, without building "
+            "anything. Start a game there and make a mode's start shots.",
+            install,
+            "To take the modes out, install the stock update again.",
+        ]),
+    ]
+
+
+def _bof_modes_games():
+    """The Barrels of Fun games and versions custom modes run on, read off their port reports now."""
+    from ..plugins.bof import custom_modes as BM
+    names = [t["name"] for t in BM.titles()]
+    return ("Custom modes run on these games and versions: " + ", ".join(names) + ". The game is the selected "
+            ".fun's. Select another .fun to make modes for another game.") if names else ""
+
+
+#: PAD-2156: the Modes tab on a Barrels of Fun game (webui/modes_bof.py) - the Spooky page's form
+BOF_MODES_HELP = [
+    ("What it's for", [
+        "Make modes of your own for a Barrels of Fun game. A mode runs inside the game. The game's own "
+        "switches start it, and its shots score through the game's own scoring. The game's own callouts, lamps "
+        "and coils go with it. A panel over the game's screen shows its title, its total and its time left. "
+        "The game's own modes go on as they were.",
+    ]),
+    ("Which games", lambda: _bof_modes_games()),
+    ("Making a mode", [
+        "Your modes are on the left. **New mode** starts one, made with blocks or with the form. Every switch, "
+        "sound, lamp and coil is picked from the game's own list, so nothing can be misspelt.",
+        "**Started by** and **Hits to start** say what starts it. **Scoring shots** and **Points a shot** say "
+        "what it scores. **Seconds** is how long it runs (0: until the ball ends). **Shots to complete** and "
+        "**Completion bonus** end it early with a bonus. A mode also ends when the ball ends or the game tilts.",
+        "The game rounds its awards to 10 points, and its playfield multiplier counts for a mode's points as "
+        "for its own awards.",
+        "**Starts in place of the game's mode** runs your mode when the game would start one of its own, "
+        "instead of it.",
+        "**Coils** fires the game's own coils: no flippers, trough or plunger. Holding a magnet, post, peg or "
+        "diverter on is off until **Coil holds on this title** in Every mode of this game is on.",
+        "**Check** runs after every change and lists anything the game would not take.",
+    ]),
+    ("Trying and installing", [
+        "**Try it** starts the game in the Emulate BoF tab with your modes in it. Start a game there and make "
+        "a mode's start shots.",
+        "**Build** writes a folder with the mode runtime and your modes. On Labyrinth, pick that folder as "
+        "**Custom modes** on the Multi-boot tab and write the card: the game plays them from its next start. "
+        "Dune's and Winchester's machines can't take them yet, so on those games try them in the emulator.",
+    ]),
+]
+
+
 #: PAD-1417: the Modes tab on a Spooky game (webui/modes_spooky.py) - the JJP editor's form
 SPOOKY_MODES_HELP = [
     ("What it's for", [
@@ -4945,6 +5141,72 @@ SPOOKY_MODES_HELP = [
 ]
 
 
+def _s1_modes_games():
+    """The Spike 1 games and versions custom modes run on, read off their port reports now."""
+    from ..plugins import padrules_modes as RM
+    names = [t["name"] for t in RM.maker("s1m").titles() if t["can_run"]]
+    return ("Custom modes run on these games and versions: " + ", ".join(names) + ". The game is the selected "
+            "card's. Select another card to make modes for another game.") if names else ""
+
+
+#: PAD-2162: the Modes tab on a Stern Spike 1 game (webui/modes_proc.py) - the Spooky page's form
+S1_MODES_HELP = [
+    ("What it's for", [
+        "Make modes of your own for a Stern Spike 1 game. A mode runs inside the game. The game's own "
+        "switches start it, and its shots score through the game's own scoring. It can light the game's own "
+        "lamps and fire its coils. The game's own modes go on as they were.",
+    ]),
+    ("Which games", lambda: _s1_modes_games()),
+    ("Making a mode", [
+        "Your modes are on the left. **New mode** starts one with the form. Every switch, sound, lamp and "
+        "coil is picked from the game's own list, so nothing can be misspelt.",
+        "**Started by** and **Hits to start** say what starts it. **Scoring shots** and **Points a shot** say "
+        "what it scores. **Seconds** is how long it runs (0: until the ball ends). **Shots to complete** and "
+        "**Completion bonus** end it early with a bonus. A mode also ends when the ball ends or the game tilts.",
+        "The form shows only what this game can do. A setting the game's program has no place for is left "
+        "out, and **Check** says why when a mode asks for it.",
+        "**Check** runs after every change and lists anything the game would not take.",
+    ]),
+    ("Trying and installing", [
+        "**Try it** starts the card in the Emulate Spike 1 tab with your modes in it. Start a game there and "
+        "make a mode's start shots.",
+        "**Build** writes a copy of the card with your modes in its game program. Write it to the machine's "
+        "SD card as you write any card. The Write tab also puts your modes on the card it writes. To take "
+        "them out, write the stock card again.",
+    ]),
+]
+
+
+#: PAD-2162: the Modes tab on a Chicago Gaming remake (webui/modes_proc.py)
+CGC_MODES_HELP = [
+    ("What it's for", [
+        "Make modes of your own for a Chicago Gaming remake. A mode runs inside the game program. The game's "
+        "own switches start it, and its shots add points to the game's own score. It can light lamps and fire "
+        "some coils. The game's own modes go on as they were.",
+    ]),
+    ("Which games", [
+        "Medieval Madness, Attack From Mars and Monster Bash. Cactus Canyon and Pulp Fiction can't take "
+        "modes. The game is the one in the selected project.",
+    ]),
+    ("Making a mode", [
+        "Your modes are on the left. **New mode** starts one with the form. Switches and coils are picked from "
+        "the game's own list.",
+        "Lamps are picked by number, from Lamp 11 to Lamp 88, because the game names none. Sounds are the "
+        "game's own, picked by number too, because no names exist for them.",
+        "**Started by** and **Hits to start** say what starts it. **Scoring shots** and **Points a shot** say "
+        "what it scores. **Seconds** is how long it runs (0: until the ball ends).",
+        "Ball save, start-on-ball events and a panel on the display are not on these games. The form leaves "
+        "them out, and **Check** says so if a mode asks for one.",
+        "**Check** runs after every change and lists anything the game would not take.",
+    ]),
+    ("Putting them on the card", [
+        "**Put in the project** adds your modes to the project folder. The Write tab does the same when it "
+        "writes the card, so you can go straight there. There is no Try it for these games.",
+        "To take the modes out, delete them and write the card again.",
+    ]),
+]
+
+
 def sections_for(tab_name, mfr=None):
     """The (title, body) sections the "?" window shows for *tab_name*: the
     tab's own, plus those of every preview feature switched on in this run
@@ -4957,6 +5219,15 @@ def sections_for(tab_name, mfr=None):
         return _render_sections(SPOOKY_MODES_HELP)
     if tab_name == "Modes" and getattr(caps, "pb_modes", False) and not getattr(caps, "modes", False):
         return _render_sections(PB_MODES_HELP)
+    for key in ("ap", "dp"):                            # PAD-2155
+        if tab_name == "Modes" and getattr(caps, key + "_modes", False) and not getattr(caps, "modes", False):
+            return _render_sections(_proc_modes_help(key))
+    if tab_name == "Modes" and getattr(caps, "bof_modes", False) and not getattr(caps, "modes", False):
+        return _render_sections(BOF_MODES_HELP)
+    if tab_name == "Modes" and getattr(caps, "spike1_modes", False) and not getattr(caps, "modes", False):
+        return _render_sections(S1_MODES_HELP)           # PAD-2162
+    if tab_name == "Modes" and getattr(caps, "cgc_modes", False) and not getattr(caps, "modes", False):
+        return _render_sections(CGC_MODES_HELP)          # PAD-2162
     out = list(HELP_CONTENT.get(tab_name) or [])
     try:
         from ..core import preview
@@ -5044,25 +5315,25 @@ GENERAL_CONTENT = [
      "3. Press **Relink**: every slot is re-pointed at once, matched by file name, "
      "so a new drive letter or a re-sorted library still works.\n\n"
      "Nothing is copied, and nothing is written until you press Relink."),
-    ("All your files in one folder",
-     "**Project ▾ > Export replacement files…** copies every video, sound and picture "
-     "the project uses (each slot's file, random clips, music mode files, attract "
-     "photos and clips) into one folder, sorted into **Video**, **Audio** and "
+    ("Back up the whole project",
+     "**Project ▾ > Export replacements / backup modpack…** copies the whole project "
+     "into one folder. Exporting again to the same folder copies only what changed.\n\n"
+     "- Every video, sound and picture of your own, in **Video**, **Audio** and "
      "**Images**. Each copy is named after the game's file it replaces, then its own "
-     "(\"GZ_Intro - my intro.mp4\"), so you can tell what it is for. Two different "
-     "files with one name are both kept (\"GZ_Intro - my intro (2).mp4\"); "
-     "a file several slots use is copied once, and exporting again copies only what "
-     "is new.\n\n"
+     "(\"GZ_Intro - my intro.mp4\").\n"
+     "- **replacements.json**: every slot's file, the random clips, music modes, "
+     "loudness, color profiles, text edits, the Defaults, and every feature you "
+     "turned on (co-op play, handicap, lights shows and the rest).\n"
+     "- **Scenes.zip** holds the Scenes edits and **Modes.zip** the modes you made.\n"
+     "- **Changed files** holds the extract's files you changed, such as font letters.\n"
+     "- **Project files** holds files you added to the project, such as lights "
+     "recordings, co-op pictures and pixel edits.\n\n"
+     "Remote access keys and online connection details are left out.\n\n"
      "With **Use the copies in this project** on, the project builds from that folder "
-     "from then on. Beside the files goes **replacements.json**: every slot's file, "
-     "the random clips, the music modes, loudness and loop settings, color profiles, "
-     "the Text tab's edits and text colors, and the Defaults. The Scenes edits go in "
-     "**Scenes.zip**, the modes you made in **Modes.zip**, and every file of the "
-     "extract changed in place (the Fonts window's letters, a file a mod pack brought) "
-     "under **Changed files**.\n\n"
-     "To rebuild on a fresh extract, open it and pick that file with **Project ▾ > "
-     "Import replacements…**. The files are found wherever the folder is by then, "
-     "so it can move to another drive or PC with them."),
+     "from then on.\n\n"
+     "To rebuild the project, extract the stock card, open the new project and pick "
+     "replacements.json with **Project ▾ > Import replacements / backup modpack…**. "
+     "The folder can move to another drive or PC first."),
     ("The log",
      "The progress dots and log at the bottom follow every job. Right-click the log "
      "to copy text for a bug report."),

@@ -72,7 +72,10 @@ PLUGIN = card_plugins.register(Plugin(
     # is the one Install offers; each one proven here is pinned.  v0.4.4 on 2026-11-27
     # (docs/validation/2026-11-27-pad-1647-bluetooth-v0.4.4/).  v0.5.0 on 2026-11-28 (PAD-1691: its Spike 2 archive
     # keeps adapters/rtl8761bu-init.sh a folder down; docs/validation/2026-11-28-pad-1691-bluetooth-v0.5.0/).
-    tested='v0.5.0',
+    # v0.6.2 on 2026-12-18 (PAD-2205: new menu.so and spikebt, the same files on the card;
+    # docs/validation/2026-12-18-pad-2205-bluetooth-v0.6.2/).  A newer release opens a GitHub issue
+    # (scripts/plugin_watch.py, .github/workflows/plugin-watch.yml).
+    tested='v0.6.2',
     pinned={
         'v0.3.0': {
             'spike-pinball-bluetooth-armv7.tar.gz': '31433015ed0eccdac49b2625e799b0e5d64c51e28c0d0bb033fbd796e6b77f07',
@@ -85,6 +88,10 @@ PLUGIN = card_plugins.register(Plugin(
         'v0.5.0': {
             'spike-pinball-bluetooth-armv7.tar.gz': 'ff66e8d819f7ac5fbc07e142c6b24fa99c9d7db103b8526b2faeba92da4da977',
             'spike-pinball-bluetooth-arm64.tar.gz': 'b60bd3bcebb0513215a43837af334a8e038f068c72da53e82add0f7b17b60f97',
+        },
+        'v0.6.2': {
+            'spike-pinball-bluetooth-armv7.tar.gz': '255b858c66beb0892ac818033975a6356112d36e998039e1a31962e60ee8f37a',
+            'spike-pinball-bluetooth-arm64.tar.gz': 'c2501a0293b5cf52191b47baa4839011074f0eb5d723a0113ea6235aac5ea468',
         },
     },
     # the game programs each release's menu knows, by the hash of the executable (not in the archives)
@@ -129,6 +136,15 @@ S3_HOOK_LINES = [
     '\t\tfi',
     '\t\t(exit "$PADBT")',
 ]
+
+#: PAD-2111: a restart of the game (this app's, and the card's own, is kill -9: 137) or a TERM (143) is not a game
+#: that ended badly either, so the block takes the mark away after those too.  The block before it is still known.
+PRE2111_S3_HOOK_LINES = S3_HOOK_LINES
+S3_HOOK_LINES = [l.replace('case "$PADBT" in 1|3|6)', 'case "$PADBT" in 1|3|6|137|143)')
+                 .replace('# switched off (3) and deep sleep (6) are normal ends here',
+                          '# switched off (3), deep sleep (6) and a restart (137, 143) are normal ends')
+                 for l in PRE2111_S3_HOOK_LINES]
+S3_BLOCKS = (S3_HOOK_LINES, PRE2111_S3_HOOK_LINES)
 
 # ---- Spike 3's /etc/init.d/S40bluetoothd: the boot clean-up that forgets untrusted devices (v0.4.4 on) ----
 S40 = '/etc/init.d/S40bluetoothd'
@@ -236,10 +252,12 @@ def details(platform=SPIKE2):
         ('Files added to the card', DIR + "/ (system partition, owner root): the release's files exactly as its "
          'author published them (menu.so, spikebt, run-live.sh, rollback.sh, %sits licence and checksums), an '
          'empty file named enabled, and pad-release holding the version'
+         # parity: Spike 3 has no radio-start.sh or btusb.ko, its radio is already set up
          % ('' if s3 else 'radio-start.sh, btusb.ko, '), True),
         ('File changed', MONITOR + ': the one line that starts the game runs ' + B.BT_RUN + ' with the game instead',
          True),
     ]
+    # parity: dispatch, each era has its own card format, Spike 3 is encrypted
     if s3:
         rows += [
             ('How the card is changed', 'A Spike 3 system partition is encrypted. It is opened with your own key, '
@@ -247,7 +265,8 @@ def details(platform=SPIKE2):
              'are not touched.', False),
             ('What it needs', "Nothing added: Spike 3 uses the machine's own Bluetooth radio and services.", False),
             ('Normal power-off', "The launcher switches itself off after a game that ended badly. Power off, a "
-             'reboot for an update and deep sleep are not that, so the changed line keeps it on after those.', False),
+             'reboot for an update, deep sleep and a restart of the game are not that, so the changed line keeps it '
+             'on after those.', False),
             ('Second file changed (v0.4.4 on)', S40 + ': one line, so the headphones you paired are still paired '
              'after the machine is switched off and on (some Spike 3 firmware forgets them each start). The change '
              "is the one the release's own " + KEEP_SCRIPT + ' makes; the script as it was is kept in '
@@ -269,8 +288,9 @@ def details(platform=SPIKE2):
         ('Which games', 'The game versions its author lists (the list is on his project page). From v0.4 the '
          'menu finds what it needs in the game each time the game starts, so a game program this app has changed '
          'can have it too. Where it cannot, the game runs as Stern shipped it, with no Bluetooth entry.', False),
-        ('If something fails', "The author's launcher starts the plain game whenever its own parts are missing or "
-         'do not start, and switches itself off after a game that ended badly.', False),
+        ('If something fails', "The plain game starts whenever the plugin's own parts are missing or do not start. "
+         'If the game crashes, Bluetooth switches itself off until it is switched back on. Restarting the game '
+         'does not switch it off.', False),
         ('Kept on the machine', "Paired headphones and settings, in /dump/spikebt on the machine's own data. A "
          'card build does not touch them.', False),
         ('To undo', 'Untick it and write the card, or Take it off the machine: the folder is taken off and the '
@@ -287,6 +307,7 @@ DETAILS = details(SPIKE2)
 
 def platform_of(mfr):
     """The card platform of *mfr*'s current era that the plugin goes on, or None."""
+    # parity: gap, not ported yet: Bluetooth card options beyond Stern
     if mfr is None or getattr(mfr, 'key', '') != 'stern':
         return None
     return {'spike2': SPIKE2, 'spike3': SPIKE3}.get(getattr(mfr, '_era', ''))
@@ -352,9 +373,11 @@ def s3_monitor_text(text, on):
     """A Spike 3 game start-up script for the choice *on*: the block in place of Stern's line, or that line back.
     ExtrasError when the script is not Stern's with exactly one such line."""
     lines = (text.decode('utf-8', 'replace') if isinstance(text, bytes) else text).split('\n')
-    k = _find(lines, S3_HOOK_LINES)
-    if k is not None:
-        lines[k:k + len(S3_HOOK_LINES)] = [S3_RUN_LINE]
+    for block in S3_BLOCKS:
+        k = _find(lines, block)
+        if k is not None:
+            lines[k:k + len(block)] = [S3_RUN_LINE]
+            break
     hits = [i for i, l in enumerate(lines) if l == S3_RUN_LINE]
     if len(hits) != 1 or not any(l.strip() == 'GAME_EXIT_REASON="$?"' for l in lines[hits[0] + 1:hits[0] + 2]):
         raise ExtrasError(NOT_STOCK)
@@ -374,7 +397,8 @@ def inspect_root(reader, platform=SPIKE2):
         if b'Stern Pinball Spike 3' not in (_read(reader, '/etc/issue', 64 << 10) or b''):
             raise ExtrasError('This Spike 3 system partition is not one this app knows.')
         s3_monitor_text(script, False)                      # refuses a script that is not a known form
-        hooked = _find(script.decode('utf-8', 'replace').split('\n'), S3_HOOK_LINES) is not None
+        hooked = any(_find(script.decode('utf-8', 'replace').split('\n'), b) is not None for b in S3_BLOCKS)
+        current = _find(script.decode('utf-8', 'replace').split('\n'), S3_HOOK_LINES) is not None
         wrapper, wrapper_ok = None, True
         keep = keep_bonds_state(reader)
     else:
@@ -383,6 +407,7 @@ def inspect_root(reader, platform=SPIKE2):
         except ExtrasError:
             raise ExtrasError(NOT_STOCK) from None
         hooked = B.has_block(script, B.BT_HOOK_LINES)
+        current = _find(script.decode('utf-8', 'replace').split('\n'), B.BT_HOOK_LINES) is not None
         wrapper = _read(reader, WRAPPER, 64 << 10)
         wrapper_ok = wrapper == WRAPPER_TEXT.encode()
         keep = {'state': '', 'kept': None}
@@ -396,7 +421,9 @@ def inspect_root(reader, platform=SPIKE2):
             sums = {}
         intact = bool(sums) and set(PLUGIN.needs[ARCHES[platform]]) <= set(sums) and all(
             n in names and card_plugins.sha256(_read(reader, DIR + '/' + n) or b'') == h for n, h in sums.items())
-    return {'enabled': bool(intact and wrapper_ok and keep['state'] != 'todo'), 'hooked': hooked,
+    # PAD-2111: a block from before it (the launcher left off after every restart) is not the whole install, so
+    # a build puts the current one on
+    return {'enabled': bool(intact and current and wrapper_ok and keep['state'] != 'todo'), 'hooked': hooked,
             'files': bool(names or folders) or wrapper is not None or keep['state'] == 'done' or keep['kept'] is not None,
             'release': release if card_plugins.TAG.match(release) else ''}
 
@@ -638,6 +665,7 @@ def prepare_rootfs(part, work, on, members=None, tag='', cancel=None, platform=S
     _command(ex, 'e2fsck', '-fn', exec_part)
     commands, staged_n = [], [0]
     want = card_files(members, tag) if on else {}
+    # parity: Realtek adapter files only go on Spike 2, Spike 3 has its own drivers
     rtl = realtek_files() if on and not s3 else {}         # Realtek Wi-Fi + Bluetooth adapters (PAD-1685)
     dirs = ('/usr', '/usr/local', DIR) if s3 else ('/usr', '/usr/local', '/usr/local/bin', '/etc', '/etc/init.d', DIR)
     if rtl:
@@ -670,6 +698,7 @@ def prepare_rootfs(part, work, on, members=None, tag='', cancel=None, platform=S
         state = inspect_root(r, platform)
         script = _read(r, MONITOR, 64 << 10)
         there, there_dirs = _tree(r, DIR)
+        # parity: dispatch, each era has its own monitor script
         if s3:
             want_script = s3_monitor_text(script, on).encode('utf-8')
         else:
@@ -703,6 +732,7 @@ def prepare_rootfs(part, work, on, members=None, tag='', cancel=None, platform=S
             for name, (data, mode) in sorted(want.items()):
                 if name not in there or _read(r, DIR + '/' + name) != data:
                     put(r, DIR + '/' + name, data, mode)
+            # parity: the wrapper script is only used on Spike 2
             if not s3 and _read(r, WRAPPER, 64 << 10) != WRAPPER_TEXT.encode():
                 put(r, WRAPPER, WRAPPER_TEXT.encode(), 0o755)
             for dest, (data, mode) in sorted(rtl.items()):
@@ -716,6 +746,7 @@ def prepare_rootfs(part, work, on, members=None, tag='', cancel=None, platform=S
             commands += ['rmdir %s/%s' % (DIR, sub) for sub in there_dirs]
             if ssh_card._node(r, DIR) is not None:
                 commands.append('rmdir %s' % DIR)
+            # parity: the wrapper script is only used on Spike 2
             if not s3 and plain(r, WRAPPER) is not None:
                 commands.append('rm %s' % WRAPPER)
         if not rtl:                                         # off (or Spike 3): PAD's Realtek files go
@@ -724,6 +755,7 @@ def prepare_rootfs(part, work, on, members=None, tag='', cancel=None, platform=S
         if want_script != script:
             put(r, monitor, want_script, 0o755)
         want_s40 = None                                     # Spike 3's saved pairings: (script, the copy kept)
+        # parity: Spike 3 keeps saved pairings in its own S40 script
         if s3:
             keep = keep_bonds_state(r)
             if on:
@@ -854,18 +886,29 @@ def apply_to_build(original, output, config, log=None, cancel=None, key_source=N
 #: and takes the mark away when it is there.
 GAME_LOG = '/tmp/spikebt-game.log'                # what his menu said when the game last started
 NO_PROFILE = 'no validated profile'              # ... when it does not know the game program (before v0.4)
+#: PAD-2111: the launcher's own note of the exit that switched it off, and the line of the block that keeps it on
+#: through a restart (a start-up script from before it has not got it)
+HELPER_LOG = '/dump/spikebt/live/helper.log'
+KEEPS_ON = '137|143)'
 STATUS = ('[ -f ' + ENABLED + ' ] && echo on-card; [ -e ' + DISABLED + ' ] && echo switched-off; '
           'echo "release $(cat ' + RELEASE + ' 2>/dev/null)"; pidof spikebt >/dev/null 2>&1 && echo helper-running; '
-          'grep -q "' + NO_PROFILE + '" ' + GAME_LOG + ' 2>/dev/null && echo no-profile; true')
+          'grep -q "' + NO_PROFILE + '" ' + GAME_LOG + ' 2>/dev/null && echo no-profile; '
+          'grep -qF "' + KEEPS_ON + '" ' + MONITOR + ' 2>/dev/null && echo keeps-on; '
+          "sed -n 's/^Bluetooth menu disabled after game exit \\([0-9]*\\);.*/last-exit \\1/p' " + HELPER_LOG
+          + ' 2>/dev/null | tail -n 1; true')
 
 
 def parse_status(text):
-    """``dict(on_card, switched_off, release, helper, no_profile)`` from :data:`STATUS`'s answer."""
+    """``dict(on_card, switched_off, release, helper, no_profile, keeps_on, last_exit)`` from :data:`STATUS`'s
+    answer.  *keeps_on*: the start-up script keeps the plugin on through a restart (PAD-2111); *last_exit*: the
+    game's exit code the launcher last switched itself off after, None when it has not said."""
     lines = [l.strip() for l in (text or '').splitlines()]
     release = next((l.split(None, 1)[1] for l in lines if l.startswith('release ') and len(l.split()) == 2), '')
+    code = next((l.split()[1] for l in lines if l.startswith('last-exit ') and len(l.split()) == 2), '')
     return {'on_card': 'on-card' in lines, 'switched_off': 'switched-off' in lines,
             'release': release if card_plugins.TAG.match(release) else '', 'helper': 'helper-running' in lines,
-            'no_profile': 'no-profile' in lines}
+            'no_profile': 'no-profile' in lines, 'keeps_on': 'keeps-on' in lines,
+            'last_exit': int(code) if code.isdigit() and len(code) <= 3 else None}
 
 
 def _tag(tag):
@@ -917,9 +960,12 @@ def machine_report(machine, installed=''):
         answer = machine.sh(script, timeout=20, check=False)
         return answer[1] if isinstance(answer, tuple) else answer
     state = parse_status(sh(STATUS))
+    old_script = state['on_card'] and not state['keeps_on']
     out = {'release': state['release'], 'on_card': state['on_card'],
-           'behind': state['on_card'] and needs_update(state['release'], installed)}
+           'behind': state['on_card'] and (needs_update(state['release'], installed) or old_script)}
     extra = behind(state['release'], installed) if state['on_card'] else ''
+    if old_script:
+        extra = (extra + ' ' if extra else '') + OLD_SCRIPT
     if state['on_card'] and state['no_profile'] and not finds_games(state['release']):
         # what David's machine said: the helper runs, and the menu is not in the game
         extra = ('Its menu did not go into the game the last time the game started: %s knows exact game programs '
@@ -928,6 +974,20 @@ def machine_report(machine, installed=''):
                                                             ' ' + extra if extra else ''))
     out['text'] = _check_text(state, sh) + (' ' + extra if extra else '')
     return out
+
+
+#: PAD-2111: a machine whose start-up script came from an older version of this app
+OLD_SCRIPT = ('This machine has an older start-up script that switches Bluetooth off each time the game is '
+              'restarted. Put it on the machine now replaces it, so Bluetooth stays on.')
+
+
+def _why_off(code):
+    """When the launcher switched itself off, from the game's exit *code* it noted."""
+    if code in (137, 143):
+        return 'when the game was restarted'
+    if code is not None:
+        return 'when the game crashed (exit code %d)' % code
+    return 'after a game that ended badly'
 
 
 def _check_text(state, sh):
@@ -939,9 +999,12 @@ def _check_text(state, sh):
         sh('rm -f ' + DISABLED)
         if parse_status(sh(STATUS))['switched_off']:
             raise ExtrasError('%s and has switched itself off; the mark could not be taken away.' % what)
-        return ('%s. It had switched itself off after a game that ended badly; it is switched back on, from the '
-                'next time the game starts (restart the game on the Network tab, or switch the machine off and on).'
-                % what)
+        if state['keeps_on']:
+            when = 'the next time the game starts: restart the game on the Network tab, or switch the machine off and on'
+        else:                                       # a restart would switch it off again on this script
+            when = 'the next time the machine is switched off and on'
+        return '%s. It had switched itself off %s. It is switched back on from %s.' % (
+            what, _why_off(state['last_exit']), when)
     return '%s and switched on%s.' % (what, ', and its helper is running' if state['helper'] else
                                       '; its helper is not running, which is normal on a game version it does '
                                       'not know or with no Bluetooth adapter')
@@ -1064,6 +1127,7 @@ def plan_machine(machine, on):
     if not script:
         raise ExtrasError(not_stock)
     try:
+        # parity: dispatch, each era has its own monitor script
         if s3:
             want_script = s3_monitor_text(script, on).encode('utf-8')
         else:
@@ -1079,12 +1143,14 @@ def plan_machine(machine, on):
         except PluginError as e:
             raise ExtrasError(str(e)) from None
         want = {DIR + '/' + n: v for n, v in card_files(members, tag).items()}
+        # parity: the wrapper and Realtek files only exist on Spike 2
         if not s3:
             want[WRAPPER] = (WRAPPER_TEXT.encode(), 0o755)
             want.update(realtek_files())                    # Realtek Wi-Fi + Bluetooth adapters (PAD-1685)
     there = [DIR + '/' + n for n in state['names']]
     # Spike 3's saved pairings (v0.4.4 on): the one line of S40bluetoothd, as a card build changes it
     back, rmdir_kept = None, False
+    # parity: Spike 3 keeps saved pairings in its own S40 script
     if s3 and S40 in have:
         script40 = _mread(machine, S40)
         kept40 = _mread(machine, S40_KEPT) if S40_KEPT in have else None
@@ -1107,6 +1173,7 @@ def plan_machine(machine, on):
     if not on and WRAPPER in have:
         removes.append(WRAPPER)
     rmdir_rtl = []
+    # parity: Realtek files only exist on Spike 2
     if not on or s3:
         gone = [p for p in sorted(RTL.FILES) if p in have]
         removes += gone
@@ -1114,6 +1181,7 @@ def plan_machine(machine, on):
             n = state.get('rtl_dirs', {}).get(folder)
             if n is not None and n == sum(1 for p in gone if p.rsplit('/', 1)[0] == folder):
                 rmdir_rtl.append(folder)
+    # parity: Spike 3 keeps saved pairings in its own S40 script
     if not on and s3:
         if back is not None:
             puts[S40] = (back, 0o755)

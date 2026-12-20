@@ -7,16 +7,18 @@ into the unified app's :class:`BasePipeline` contract.
 import hashlib
 import json
 import os
+import shutil
 import threading
 
 from ...core.checksums import generate_checksums
 from ...core.pipeline_base import BasePipeline as _CoreBasePipeline
 from ...core.pipeline_base import PipelineError  # re-exported for callers
 from .crypto import AES_KEYS, decrypt_aes_pkg, encrypt_aes_pkg
-from .formats import (GameFile, create_tar, create_tar_gz, create_zip,
+from .formats import (GENERATED_DIRS, GameFile, create_tar, create_tar_gz, create_zip,
                       detect_game, extract_tar_gz, extract_zip)
 from .games import (GAME_DB, GODOT_GAMES, GPG_PASSPHRASES, P3_GAMES,
-                    PINHECK_INSTALL, UNITY_GAMES, USB_NAMING)
+                    PINHECK_INSTALL, UNITY_GAMES, USB_NAMING,
+                    USB_NAMING_BY_FORMAT)
 from .gpg import (decrypt_gpg_symmetric, encrypt_gpg_symmetric,
                   sign_beetlejuice, strip_gpg_signature)
 
@@ -65,13 +67,24 @@ class _BasePipeline(_CoreBasePipeline):
 class ExtractPipeline(_BasePipeline):
 
     def __init__(self, input_path, output_dir, log_cb, phase_cb, progress_cb,
-                 done_cb, indeterminate_cb=None, convert_vids=False):
+                 done_cb, indeterminate_cb=None, convert_vids=False,
+                 extract_categories=None, videos_only=False):
         super().__init__(log_cb, phase_cb, progress_cb, done_cb,
                          indeterminate_cb)
         self.input_path = input_path
         self.output_dir = output_dir
         self.game_file = None
         self.convert_vids = convert_vids
+        #: PAD-2125: the Extract tab's "Godot project" box (off by default)
+        self.godot_project = bool((extract_categories or {}).get("godot"))
+        # PAD-2127: just the shipped clips, for the Video tab's quality
+        # report and source search -- no Unity / Godot derivatives (never a
+        # slot) and no checksums (the folder is thrown away).
+        self.videos_only = videos_only
+        self._only = None
+        if videos_only:
+            from ...core.image_videos import is_video_name
+            self._only = is_video_name
 
     def _run_phases(self):
         # Phase 0: Detect
@@ -127,6 +140,10 @@ class ExtractPipeline(_BasePipeline):
             self.done(False, "Canceled")
             return
 
+        if self.videos_only:
+            self.done(True, "Read the clips of %s." % self.game_file.game_name)
+            return
+
         # Engine-specific loose-asset extraction
         if self.game_file.game_name in UNITY_GAMES:
             self._extract_unity_assets_from_output()
@@ -166,6 +183,17 @@ class ExtractPipeline(_BasePipeline):
     def _extract_aes_pkg(self):
         fmt = self.game_file.format_type
         key = AES_KEYS[fmt]
+        if self.videos_only:
+            # Same container as American Pinball's: decrypt the ZIP's
+            # directory and its clips in place, not the whole archive.
+            from ..ap.crypto import AesPkgReader
+            self.log("Reading the clips out of the AES-256-CBC package...")
+            with AesPkgReader(self.input_path, key) as raw:
+                files = extract_zip(raw, self.output_dir,
+                                    progress_cb=lambda d, t, n:
+                                    self.progress(d, t, n), only=self._only)
+            self.log(f"Extracted {len(files)} files", "success")
+            return
         self.log("Decrypting AES-256-CBC...")
         temp_zip = os.path.join(self.output_dir, "_temp_decrypted.zip")
         try:
@@ -189,7 +217,8 @@ class ExtractPipeline(_BasePipeline):
         try:
             files = extract_zip(
                 temp_zip, self.output_dir,
-                progress_cb=lambda d, t, n: self.progress(d, t, n))
+                progress_cb=lambda d, t, n: self.progress(d, t, n),
+                only=self._only)
             self.log(f"Extracted {len(files)} files", "success")
         finally:
             os.remove(temp_zip)
@@ -218,7 +247,8 @@ class ExtractPipeline(_BasePipeline):
         try:
             files = extract_tar_gz(
                 temp_tar, self.output_dir,
-                progress_cb=lambda d, t, n: self.progress(d, t, n))
+                progress_cb=lambda d, t, n: self.progress(d, t, n),
+                only=self._only)
             self.log(f"Extracted {len(files)} files", "success")
         finally:
             os.remove(temp_tar)
@@ -230,7 +260,8 @@ class ExtractPipeline(_BasePipeline):
             return
         files = extract_tar_gz(
             self.input_path, self.output_dir,
-            progress_cb=lambda d, t, n: self.progress(d, t, n))
+            progress_cb=lambda d, t, n: self.progress(d, t, n),
+                only=self._only)
         self.log(f"Extracted {len(files)} files", "success")
 
     def _extract_gpg_tar_gz(self):
@@ -255,7 +286,8 @@ class ExtractPipeline(_BasePipeline):
         try:
             files = extract_tar_gz(
                 temp_tar, self.output_dir,
-                progress_cb=lambda d, t, n: self.progress(d, t, n))
+                progress_cb=lambda d, t, n: self.progress(d, t, n),
+                only=self._only)
             self.log(f"Extracted {len(files)} files", "success")
         finally:
             os.remove(temp_tar)
@@ -267,7 +299,8 @@ class ExtractPipeline(_BasePipeline):
             return
         files = extract_zip(
             self.input_path, self.output_dir,
-            progress_cb=lambda d, t, n: self.progress(d, t, n))
+            progress_cb=lambda d, t, n: self.progress(d, t, n),
+                only=self._only)
         self.log(f"Extracted {len(files)} files", "success")
 
     # ------------------------------------------------------------------
@@ -394,6 +427,7 @@ class ExtractPipeline(_BasePipeline):
                      f"(video/audio/textures)", "success")
         except Exception as e:
             self.log(f"Unity extraction error: {e}", "error")
+        self._unity_text(self.output_dir)
 
     def _extract_unity_from_dir(self, output_dir):
         from .unity import check_unitypy, extract_unity_assets
@@ -418,6 +452,16 @@ class ExtractPipeline(_BasePipeline):
             self.log(f"Extracted {len(extracted)} loose assets", "success")
         except Exception as e:
             self.log(f"Unity extraction error: {e}", "error")
+        self._unity_text(output_dir)
+
+    def _unity_text(self, output_dir):
+        """PAD-2159: the Text tab's lines, from the scenes and the game's
+        code (spooky/unity_text)."""
+        from . import unity_text
+        try:
+            unity_text.extract_text(output_dir, self.log)
+        except Exception as e:
+            self.log(f"Could not read the game's text: {e}", "warning")
 
     @staticmethod
     def _find_unity_data_dir(root_dir):
@@ -444,6 +488,7 @@ class ExtractPipeline(_BasePipeline):
             self.log(f"Extracted {len(extracted)} Godot assets", "success")
         except Exception as e:
             self.log(f"Godot PCK extraction error: {e}", "error")
+        self._godot_project(binary_path, self.output_dir)
 
     def _extract_godot_from_dir(self, output_dir):
         from .godot import extract_godot_pck
@@ -460,6 +505,26 @@ class ExtractPipeline(_BasePipeline):
             self.log(f"Extracted {len(extracted)} Godot assets", "success")
         except Exception as e:
             self.log(f"Godot PCK extraction error: {e}", "error")
+        self._godot_project(binary_path, output_dir)
+
+    def _godot_project(self, binary_path, output_dir):
+        """PAD-2125: the game's Godot pack as a project the Godot editor
+        opens, when the Extract tab's box asks for one."""
+        if not self.godot_project or self.cancelled:
+            return
+        from . import godot_project as GPJ
+        self.log("Saving the game's Godot screens as a Godot editor "
+                 "project...")
+        try:
+            GPJ.extract(binary_path, output_dir, self.log,
+                        progress=lambda d, t, n: self.progress(d, t, n),
+                        cancel=lambda: self.cancelled)
+        except Exception as e:                            # noqa: BLE001
+            self.log(f"Godot project left out: {e}", "warning")
+            return
+        # PAD-2159: the scenes' and scripts' screen text, for the Text tab
+        from ..stern import godot_text
+        godot_text.extract_text(output_dir, self.log)
 
     @staticmethod
     def _find_godot_binary(root_dir):
@@ -541,6 +606,8 @@ class ExtractPipeline(_BasePipeline):
 # ---------------------------------------------------------------------------
 
 class WritePipeline(_BasePipeline):
+    #: the files remote access adds to the update (PAD-2157), set by run(); None leaves it out
+    pad_extras = None
 
     def __init__(self, original_path, assets_dir, output_path,
                  log_cb, phase_cb, progress_cb, done_cb,
@@ -557,6 +624,15 @@ class WritePipeline(_BasePipeline):
         self.audio_actions = {}
         #: PAD-1417: the Modes tab's custom modes for this title, packed with the update
         self.pad_modes = None
+        #: PAD-2157: the files remote access adds (plugins/spooky/remote_access.py), and its setting
+        self.pad_extras = None
+        self._remote = None
+        #: PAD-2140: {"settings": {row: value}, "high_scores": {label: {...}}}
+        #: from the Default Settings tab (app._hand_default_settings)
+        self.default_settings = None
+        self._baked = {}
+        #: PAD-2125: {program in the update: rebuilt file} from the Godot project
+        self.programs = {}
 
     def _run_phases(self):
         # Phase 0: Detect
@@ -589,8 +665,66 @@ class WritePipeline(_BasePipeline):
         changed, added, removed = self._scan_changes()
         total_changes = len(changed) + len(added) + len(removed)
         self.pad_modes = self._custom_modes(meta, format_type)
-        if total_changes == 0 and self.pad_modes:
+        game_key = next((k for k, v in GAME_DB.items() if v["display"] == game_name), "")
+        try:
+            from . import remote_access as spooky_remote
+            self._remote = spooky_remote.usable(game_key, spooky_remote.config_for(self.assets_dir), self.log)
+            self.pad_extras = spooky_remote.extras(self.assets_dir, self._remote, game_key, self.log)
+        except spooky_remote.RemoteAccessError as e:
+            self.done(False, str(e))
+            return
+        self._baked = self._baked_defaults(format_type)
+        total_changes += len(self._baked)
+        work = None
+        try:
+            work = self._godot_programs(format_type)
+        except Exception as e:                            # noqa: BLE001
+            self.done(False, f"The Godot project's changes can't go into the "
+                             f"update: {e}")
+            return
+        try:
+            self._write_rest(meta, format_type, game_name, ext, changed,
+                             added, removed, total_changes)
+        finally:
+            if work:
+                shutil.rmtree(work, ignore_errors=True)
+
+    def _godot_programs(self, format_type):
+        """PAD-2125: rebuild main.x86_64 from the Godot project's changed
+        files into :attr:`programs`; the scratch folder to remove after."""
+        from . import godot_project as GPJ
+        if not os.path.isdir(os.path.join(self.assets_dir, GPJ.PROJECT_DIR)):
+            return None
+        from ...core.checksums import read_checksums
+        from ...core import pad_temp
+        work = pad_temp.mkdtemp(prefix="pad_spooky_godot_")
+        try:
+            self.programs = GPJ.build_programs(
+                self.assets_dir, read_checksums(self.assets_dir), work,
+                self.log, cancel=lambda: self.cancelled)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        if self.programs and format_type not in ("tar_gz", "plain_tar"):
+            shutil.rmtree(work, ignore_errors=True)
+            raise RuntimeError("only a tar update can carry a rebuilt "
+                               "main.x86_64")
+        return work
+
+    def _write_rest(self, meta, format_type, game_name, ext, changed, added,
+                    removed, total_changes):
+        if self.programs:
+            self.log("Godot project: main.x86_64 rebuilt with your changes.",
+                     "success")
+        if total_changes == 0 and self.programs:
+            self.log("No other asset changes: the update carries the Godot "
+                     "project's changes.")
+        elif total_changes == len(self._baked) and self._baked:
+            self.log("No asset changes: the update carries your default settings.")
+        elif total_changes == 0 and self.pad_modes:
             self.log("No asset changes: the update carries your custom modes alone.")
+        elif total_changes == 0 and self.pad_extras:
+            self.log("No asset changes: the update carries the remote access setting alone.")
         elif total_changes == 0:
             self.done(False,
                 "No changes detected. Modify some files in the assets "
@@ -616,11 +750,20 @@ class WritePipeline(_BasePipeline):
         if self.cancelled:
             self.done(False, "Canceled")
             return
+        if not self._process_textures(changed):
+            return
+        if self.cancelled:
+            self.done(False, "Canceled")
+            return
 
         # Phase 2: Repack
         self.phase(2)
         if not self._build_output(format_type):
             return
+        if self._remote is not None:
+            from . import remote_access as spooky_remote
+            spooky_remote.write_send_record(self.output_path, self.assets_dir, game_key, changed + added,
+                                            self._remote, self.pad_modes, meta.get("source", ""), self.log)
 
         if self.cancelled:
             self.done(False, "Canceled")
@@ -639,7 +782,8 @@ class WritePipeline(_BasePipeline):
                 f"Unzip it, then copy all of it onto a freshly formatted "
                 f"SD card.")
             return
-        naming = USB_NAMING.get(ext, os.path.basename(self.output_path))
+        naming = USB_NAMING_BY_FORMAT.get(format_type) or USB_NAMING.get(
+            ext, os.path.basename(self.output_path))
         self.log(f"1. Copy to USB drive root")
         self.log(f"2. Naming convention: {naming}")
         self.log("3. Insert USB into machine and follow update prompts")
@@ -665,7 +809,8 @@ class WritePipeline(_BasePipeline):
             self.log("Creating tar.gz archive...")
             create_tar_gz(self.assets_dir, out,
                           progress_cb=lambda d, t, n: self.progress(d, t, n),
-                          pad_modes=self.pad_modes)
+                          pad_modes=self.pad_modes,
+                          swaps=self.programs, extras=self.pad_extras)
             self.log(f"Archive created: "
                      f"{os.path.getsize(out) / (1024**3):.2f} GB", "success")
             return True
@@ -673,7 +818,8 @@ class WritePipeline(_BasePipeline):
             self.log("Creating tar archive...")
             create_tar(self.assets_dir, out,
                        progress_cb=lambda d, t, n: self.progress(d, t, n),
-                       pad_modes=self.pad_modes)
+                       pad_modes=self._modes_beside_defaults(),
+                       replace=self._baked, swaps=self.programs, extras=self.pad_extras)
             self.log(f"Archive created: "
                      f"{os.path.getsize(out) / (1024**3):.2f} GB", "success")
             return True
@@ -681,7 +827,7 @@ class WritePipeline(_BasePipeline):
             self.log("Creating ZIP archive...")
             create_zip(self.assets_dir, out,
                        progress_cb=lambda d, t, n: self.progress(d, t, n),
-                       pad_modes=self.pad_modes)
+                       pad_modes=self.pad_modes, extras=self.pad_extras)
             self.log(f"ZIP created: "
                      f"{os.path.getsize(out) / (1024**3):.2f} GB", "success")
             return True
@@ -691,6 +837,54 @@ class WritePipeline(_BasePipeline):
         self.done(False, f"Cannot re-package format: {format_type}")
         return False
 
+    def _modes_beside_defaults(self):
+        """The custom modes as the tar writer takes them, with their
+        ``override.cfg`` folded into the default settings' one when both
+        carry one (Looney Tunes: one file names every autoload)."""
+        from .settings import OVERRIDE_CFG, merge_override
+        pm = self.pad_modes
+        if not pm or len(pm) < 4 or not self._baked:
+            return pm
+        mine = [k for k in self._baked
+                if k.rsplit("/", 1)[-1] == OVERRIDE_CFG]
+        if not mine:
+            return pm
+        top = []
+        for path, data, mode in pm[3]:
+            if path.rsplit("/", 1)[-1] == OVERRIDE_CFG:
+                text = data.decode("utf-8") if isinstance(data, bytes) \
+                    else open(data, encoding="utf-8").read()
+                k = mine[0]
+                self._baked[k] = merge_override(
+                    text, self._baked[k].decode("utf-8")).encode("utf-8")
+            else:
+                top.append((path, data, mode))
+        return tuple(pm[:3]) + (top,) + tuple(pm[4:])
+
+    def _baked_defaults(self, format_type):
+        """``{relative path: bytes}`` of the settings templates with the
+        Default Settings tab's values written in ({} when none, or for a
+        game whose defaults this can't change)."""
+        from ...core import default_settings as DS
+        want = self.default_settings
+        if DS.is_empty(want):
+            return {}
+        if format_type not in ("rm_pkg", "ac_pkg", "um_pkg", "h78_pkg",
+                               "plain_tar"):
+            self.log("  This game keeps its factory settings inside the game "
+                     "program, so the Default Settings tab's changes are "
+                     "not in this update.", "warning")
+            return {}
+        from . import settings
+        try:
+            _n, files = settings.bake(self.assets_dir, want.get("settings"),
+                                      want.get("high_scores"), log=self.log)
+        except Exception as e:                          # noqa: BLE001
+            self.log("  Couldn't write the default settings (%s); the "
+                     "update keeps the game's own." % e, "warning")
+            return {}
+        return files
+
     def _build_aes_pkg(self, format_type):
         key = AES_KEYS[format_type]
         self.log("Creating ZIP archive...")
@@ -698,7 +892,7 @@ class WritePipeline(_BasePipeline):
         try:
             create_zip(self.assets_dir, temp_zip,
                        progress_cb=lambda d, t, n: self.progress(d, t, n),
-                       pad_modes=self.pad_modes)
+                       pad_modes=self.pad_modes, replace=self._baked, extras=self.pad_extras)
             self.log(f"ZIP created: "
                      f"{os.path.getsize(temp_zip) / (1024**3):.2f} GB",
                      "success")
@@ -723,7 +917,7 @@ class WritePipeline(_BasePipeline):
         try:
             create_tar_gz(self.assets_dir, temp_tar,
                           progress_cb=lambda d, t, n: self.progress(d, t, n),
-                          pad_modes=self.pad_modes)
+                          pad_modes=self.pad_modes, replace=self._baked, extras=self.pad_extras)
             self.log(f"tar.gz created: "
                      f"{os.path.getsize(temp_tar) / (1024**3):.2f} GB",
                      "success")
@@ -747,7 +941,7 @@ class WritePipeline(_BasePipeline):
         try:
             create_tar_gz(self.assets_dir, temp_tar,
                           progress_cb=lambda d, t, n: self.progress(d, t, n),
-                          pad_modes=self.pad_modes)
+                          pad_modes=self.pad_modes, extras=self.pad_extras)
             self.log(f"tar.gz created: "
                      f"{os.path.getsize(temp_tar) / (1024**3):.2f} GB",
                      "success")
@@ -783,6 +977,14 @@ class WritePipeline(_BasePipeline):
             label = SM.label_for_extract(self.assets_dir, meta)
             if not label:
                 return None
+            try:                                            # PAD-2135: the Video tab's random clips, beside the modes
+                SM.sync_clips(label, self.assets_dir, log=lambda m, lv="info": self.log(m, lv))
+            except Exception as e:                          # noqa: BLE001 - the rest still goes
+                self.log("Random clips skipped: %s" % e, "warning")
+            try:                                            # PAD-2134: the Audio tab's music modes and sounds
+                SM.sync_sounds(label, self.assets_dir, log=lambda m, lv="info": self.log(m, lv))
+            except Exception as e:                          # noqa: BLE001 - the rest still goes
+                self.log("Music modes and sounds skipped: %s" % e, "warning")
             pm = SM.write_pad_modes(label, self.assets_dir)
         except ValueError as e:
             self.log("Your custom modes for this game are NOT in this update - the Modes "
@@ -799,14 +1001,152 @@ class WritePipeline(_BasePipeline):
                      % (n, SM.loads_how(label)), "success")
         return pm
 
+    def _process_textures(self, changed_files):
+        """PAD-2158: pictures edited on the Images tab go back into the
+        game's own files before the tree is packed (Unity: .assets;
+        Godot: the PCK inside the game binary)."""
+        prefix = "_extracted_assets/textures/"
+        edited = [f[len(prefix):] for f in changed_files
+                  if f.startswith(prefix) and "/" not in f[len(prefix):]
+                  and f.lower().endswith((".png", ".webp"))]
+        data_dir = self._game_unity_data_dir()
+        if data_dir is None:
+            return self._process_godot_textures(edited)
+        edited = [f for f in edited if f.lower().endswith(".png")]
+        from ...core import staged_originals
+        rel = os.path.relpath(data_dir, self.assets_dir).replace(os.sep, "/")
+        rebuilt = set()
+        if edited or any(
+                r.startswith(rel + "/") and r.endswith(".assets")
+                for r in staged_originals.snapshot_rels(self.assets_dir)):
+            from .unity import apply_texture_edits, check_unitypy
+            if not check_unitypy():
+                self.done(False, "Pictures were changed, but putting them "
+                                 "back needs UnityPy, which is not installed.")
+                return False
+            self.log(f"Putting {len(edited)} picture(s) back into the "
+                     f"game...")
+            try:
+                apply_texture_edits(self.assets_dir, data_dir, edited,
+                                    log_cb=self.log, rebuilt=rebuilt)
+            except Exception as e:
+                self.done(False, f"A picture could not go back into the "
+                                 f"game: {e}")
+                return False
+        if not self._process_unity_videos(changed_files, data_dir, rebuilt):
+            return False
+        return self._process_unity_text(data_dir, rebuilt)
+
+    def _process_unity_videos(self, changed_files, data_dir, rebuilt):
+        """PAD-2203: clips replaced on the Video tab go back into the game
+        (unity.apply_video_edits), after the pictures, before the text."""
+        from .unity import (PAD_VIDEO_RESOURCE, VIDEOS_DIR,
+                            apply_video_edits, check_unitypy)
+        prefix = f"_extracted_assets/{VIDEOS_DIR}/"
+        edited = sorted(f[len(prefix):] for f in changed_files
+                        if f.startswith(prefix))
+        if not edited and not os.path.exists(
+                os.path.join(data_dir, PAD_VIDEO_RESOURCE)):
+            return True
+        if edited and not check_unitypy():
+            self.done(False, "Videos were changed, but putting them back "
+                             "needs UnityPy, which is not installed.")
+            return False
+        if edited:
+            self.log(f"Putting {len(edited)} video(s) back into the game...")
+        try:
+            apply_video_edits(self.assets_dir, data_dir, edited,
+                              log_cb=self.log, rebuilt=rebuilt)
+        except Exception as e:
+            self.done(False, f"A video could not go back into the game: {e}")
+            return False
+        return True
+
+    def _process_unity_text(self, data_dir, rebuilt):
+        """PAD-2159: the Text tab's lines go into the game's scenes and
+        code (spooky/unity_text), on top of the pictures."""
+        from ...core import text_manifest
+        from ...core import staged_originals
+        rel = os.path.relpath(data_dir, self.assets_dir).replace(os.sep, "/")
+        try:
+            edits = text_manifest.changed(self.assets_dir)
+        except (OSError, ValueError):
+            edits = {}
+        if not rebuilt and not any(k.startswith(rel + "/") for k in edits) \
+                and not any(r.startswith(rel + "/") for r in
+                            staged_originals.snapshot_rels(self.assets_dir)):
+            return True
+        from .unity import check_unitypy
+        if not check_unitypy():
+            self.done(False, "Text was changed, but putting it into the game "
+                             "needs UnityPy, which is not installed.")
+            return False
+        from . import unity_text
+        try:
+            n = unity_text.apply_text_edits(self.assets_dir, data_dir,
+                                            rebuilt=rebuilt, log_cb=self.log)
+        except Exception as e:
+            self.done(False, f"The text could not go into the game: {e}")
+            return False
+        if n:
+            self.log(f"Text: {n} line(s) put into the game", "success")
+        return True
+
+    def _process_godot_textures(self, edited):
+        binary = self._game_godot_binary()
+        if binary is None:
+            return True
+        from .godot import apply_pck_texture_edits
+        if edited:
+            self.log(f"Putting {len(edited)} picture(s) back into the "
+                     f"game...")
+        try:
+            apply_pck_texture_edits(self.assets_dir, binary, edited,
+                                    log_cb=self.log)
+        except Exception as e:
+            self.done(False, f"A picture could not go back into the game: "
+                             f"{e}")
+            return False
+        return True
+
+    def _game_godot_binary(self):
+        """The game tree's Godot binary (its PCK holds the pictures), never
+        one inside the app's own folders."""
+        for root, dirs, files in os.walk(self.assets_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(".")
+                       and d not in GENERATED_DIRS]
+            if "main.x86_64" in files:
+                return os.path.join(root, "main.x86_64")
+        return None
+
+    def _game_unity_data_dir(self):
+        """The game tree's ``main_Data`` (Unity titles), never one inside
+        the app's own folders (.orig/ keeps pristine copies)."""
+        for root, dirs, files in os.walk(self.assets_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(".")
+                       and d not in GENERATED_DIRS]
+            if (os.path.basename(root) == "main_Data"
+                    and any(f.endswith(".assets") for f in files)):
+                return root
+        return None
+
     def _scan_changes(self):
-        from ...core.checksums import read_checksums
+        from ...core.checksums import pad_entries_at_root, read_checksums
 
         baseline = read_checksums(self.assets_dir)
+        # the app's own folders and sidecars, so the change list says what
+        # ships (PAD-2124: the .orig/ stock snapshots listed as "Added")
+        skip = pad_entries_at_root(self.assets_dir)
 
         changed = []
         current = set()
-        for root, _dirs, files in os.walk(self.assets_dir):
+        for root, dirs, files in os.walk(self.assets_dir):
+            if os.path.normcase(root) == os.path.normcase(self.assets_dir):
+                # the app's own folders and a repository's (PAD-2108) hold no
+                # asset; nor does the Godot project (PAD-2125), whose changes
+                # go in through main.x86_64
+                dirs[:] = [d for d in dirs if d not in skip
+                           and d != "godot_project"]
             for fname in files:
                 if fname.startswith("."):
                     continue
@@ -821,8 +1161,11 @@ class WritePipeline(_BasePipeline):
                     if h.hexdigest() != baseline[rel]:
                         changed.append(rel)
 
-        added = [f for f in current if f not in baseline]
-        removed = [f for f in baseline if f not in current]
+        # the replaced Unity clips' file is the app's own, rebuilt each Write
+        added = [f for f in current if f not in baseline
+                 and f.rsplit("/", 1)[-1] != "pad_videos.resource"]
+        removed = [f for f in baseline if f not in current
+                   and not f.startswith("godot_project/")]
         return changed, added, removed
 
     def _process_audio(self, changed_files):

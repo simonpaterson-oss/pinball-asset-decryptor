@@ -7,6 +7,7 @@ what a Stern Spike 3 SD card actually holds (PAD-1090).
     s3store.py status [--store DIR] [--json]             # what the store holds
     s3store.py remove CARD-ID [--store DIR]              # take a card out (+ gc)
     s3store.py gc     [--store DIR]                      # drop unreferenced objects
+    s3store.py list   [--store DIR]                      # trees by last use (PAD-2082)
 
 WHY NOT A COPY OF THE CARD. A Spike 3 image is 62 GB (a 64 GB SD card) and every
 data partition on it is LUKS2/AES-XTS. Of those 62 GB a card USES about 4: on
@@ -58,6 +59,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -673,6 +675,129 @@ def _lock(store):
     return fd
 
 
+# ONE READ OFF THE DRIVE AT A TIME (PAD-2207). A build reads most of a 16-64 GB card image, and off D: that is
+# through 9p from one spinning disk: next to a Spike 2 card copy both crawled at 2-3 MB/s (against ~150 alone).
+# So a build of a card on a Windows drive takes the machine's one copy lock first - the lock cardstage.sh,
+# precache.sh and a boot's copier take (tools/spike2_emu/copylock.sh; the same path rules, a test pins both).
+# ORDER: copy lock, THEN the store's build lock. A card copy evicting a Spike 3 card runs `s3store.py remove`
+# (the build lock) while it holds the copy lock, so the other order could deadlock.
+def copy_lock_path():
+    if os.environ.get("PAD_COPY_LOCK"):
+        return os.environ["PAD_COPY_LOCK"]
+    if os.path.isdir("/mnt/wsl") and os.access("/mnt/wsl", os.W_OK):
+        return "/mnt/wsl/pad-cardstage-copy.lock"
+    return "/tmp/pad-cardstage-copy.lock"
+
+
+def reads_through_9p(img):
+    """True when *img* sits on a Windows drive (/mnt/<x>/...), not /mnt/wsl or a Linux disk."""
+    p = os.path.realpath(img) if os.name == "posix" else img    # the store lives in WSL; tests on Windows
+    return p.startswith("/mnt/") and not p.startswith("/mnt/wsl/")
+
+
+def _lock_held(path):
+    """Some open fd of this process is the lock file: a parent holds the lock for us (cardstage's fd 9)."""
+    try:
+        want = os.stat(path)
+        fds = os.listdir("/proc/self/fd")
+    except OSError:
+        return False
+    for fd in fds:
+        try:
+            if os.path.samestat(os.fstat(int(fd)), want):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def _here():
+    return os.environ.get("WSL_DISTRO_NAME") or os.uname().nodename
+
+
+def copy_lock_holder(path=None):
+    """What "<lock>.who/holder" says holds the lock, or "holder unknown"."""
+    note = os.path.join((path or copy_lock_path()) + ".who", "holder")
+    try:
+        with open(note) as f:
+            line = f.readline().strip()
+    except OSError:
+        return "holder unknown"
+    m = re.search(r"\(pid (\d+), distro ([^)]*)\)", line)
+    if not line or (m and m.group(2) == _here() and not os.path.isdir("/proc/" + m.group(1))):
+        return "holder unknown"
+    return line
+
+
+def _copy_lock_note(path, what, clear=False):
+    d = path + ".who"
+    note = os.path.join(d, "holder")
+    mine = "(pid %d, " % os.getpid()
+    try:
+        if clear:
+            with open(note) as f:
+                if mine in f.readline():
+                    os.unlink(note)
+            return
+        old = os.umask(0)
+        try:
+            os.makedirs(d, exist_ok=True)
+        finally:
+            os.umask(old)
+        who = os.environ.get("PAD_LABEL") or os.environ.get("PAD_TICKET") or "a Spike 3 store build"
+        tmp = os.path.join(d, "holder.tmp.%d" % os.getpid())
+        with open(tmp, "w") as f:
+            f.write("%s copying %s since %s %sdistro %s)\n" % (
+                who, what, time.strftime("%H:%M:%S"), mine, _here()))
+        os.replace(tmp, note)
+    except OSError:
+        pass
+
+
+def _copy_lock(img, what):
+    """Take the machine copy lock for reading *img*: an fd to give to _copy_unlock, or None (not needed, held by a
+    parent already, or not to be had)."""
+    if not reads_through_9p(img):
+        return None
+    import fcntl
+    path = copy_lock_path()
+    if not os.path.exists(path):
+        old = os.umask(0)
+        try:
+            open(path, "a").close()
+        except OSError:
+            pass
+        finally:
+            os.umask(old)
+    if _lock_held(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY)         # read-only, as copylock.sh opens it (PAD-484)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        t0 = time.time()
+        print("[s3store] waiting for the machine's copy lock (one read off the drive at a time): %s"
+              % copy_lock_holder(path), flush=True)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        print("[s3store] got the copy lock after %.0f s" % (time.time() - t0), flush=True)
+    _copy_lock_note(path, what)
+    return fd
+
+
+def _copy_unlock(fd):
+    if fd is None:
+        return None
+    _copy_lock_note(copy_lock_path(), None, clear=True)
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    return None
+
+
 def card_dir(store, cid):
     return os.path.join(store, "cards", cid)
 
@@ -721,6 +846,10 @@ def cmd_build(a):
         raise SystemExit("s3store: %s has no LUKS partition - not a Spike 3 card" % img)
     cid = card_id(img, plist)
     store = a.store
+    cfd = None
+    if a.force or not built(store, cid):
+        # PAD-2207: before the build lock (see copy_lock_path); a card already built reads nothing and waits for none
+        cfd = _copy_lock(img, os.path.basename(img))
     lockfd = _lock(store)
     try:
         doc = built(store, cid)
@@ -767,6 +896,8 @@ def cmd_build(a):
                     walk, nb = reader_walk(op.fs)
                 opened.append((idx, role, count, luks, op, used, walk, nb))
             meter = Meter(sum(o[7] for o in opened))
+            # PAD-2186: in a Mac's container the store shares the engine's disk with nothing to evict for it
+            box_make_room(store, cid, meter.total)
             objs = Objects(store, meter)
             print(meter.line(), flush=True)
             for idx, role, count, luks, op, used, walk, _nb in opened:
@@ -795,6 +926,7 @@ def cmd_build(a):
                     cid, role, files, nbytes / 1e9, r["new_bytes"] / 1e9))
             meter.total = meter.done            # the last line says 100
             print(meter.line(), flush=True)
+        cfd = _copy_unlock(cfd)                 # every partition read and closed: the drive is free
         doc = {"format": STORE_FORMAT, "tree_rev": TREE_REV, "card_id": cid,
                "image": img, "image_bytes": os.path.getsize(img),
                "image_mtime": int(os.path.getmtime(img)),
@@ -812,9 +944,73 @@ def cmd_build(a):
               "image %.1f GB, %.0f s" % (cid, tot / 1e9, new / 1e9,
                                          doc["image_bytes"] / 1e9, doc["seconds"]))
         print("tree: %s" % final)
-        return 0
+        touch_used(final)
     finally:
         os.close(lockfd)
+        _copy_unlock(cfd)
+    # PAD-2088: only once the lock is let go - evicting a Spike 3 card runs `s3store.py remove`, which takes the
+    # same lock, so fitting while holding it stalled every such build for fit_store's whole 30 min timeout
+    fit_store(store, cid)
+    box_make_room(store, cid, 0)
+    return 0
+
+
+def fit_store(store, keep):
+    """PAD-2082: a new tree can push the card store past its cap. The store's cap covers the library, the cache and
+    these trees together, and cardmount.sh owns it: ask it to evict the least recently booted (never this tree).
+    Best effort: a failure here leaves the store a little over, and the next boot or fill tries again."""
+    if os.path.realpath(store) != "/mnt/wsl/cards/spike3":
+        return
+    cm = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spike2_emu", "cardmount.sh")
+    if not os.path.exists(cm):
+        return
+    try:
+        import subprocess
+        subprocess.run(["bash", cm, "--cache-fit", "--keep", "s3:" + keep], timeout=1800)
+    except Exception as e:                      # noqa: BLE001 - never fail a finished build over this
+        print("[s3store] could not fit the card store to its cap: %s" % e)
+
+
+#: room kept free on the container engine's disk beyond what a decrypt writes (PAD-2186): the slots' overlays, the
+#: emulator image's own layers and a save state or two live on the same disk
+BOX_SPARE_BYTES = 8 * 10**9
+
+
+def _free_bytes(path):
+    sv = os.statvfs(path)
+    return sv.f_bavail * sv.f_frsize
+
+
+def box_make_room(store, keep, need):
+    """PAD-2186: on a Mac the store lives on the container engine's own disk (Colima's or Docker Desktop's VM),
+    which cardmount.sh does not manage. Before a decrypt writes *need* bytes, and after it, the least recently
+    run cards come out until *need* plus BOX_SPARE_BYTES is free; never *keep* and never a card a game has
+    mounted. Run with the build lock held. Says so plainly when even that is not enough."""
+    if os.environ.get("PAD_S3_BOX") != "1":
+        return
+    want = need + BOX_SPARE_BYTES
+    if _free_bytes(store) >= want:
+        return
+    cd = os.path.join(store, "cards")
+    busy = trees_in_use(store)
+    olds = []
+    for cid in os.listdir(cd) if os.path.isdir(cd) else ():
+        tree = os.path.join(cd, cid)
+        if cid in (keep, keep + ".partial") or cid in busy or not os.path.isdir(tree):
+            continue
+        olds.append((0 if cid.endswith(".partial") else last_used(tree), cid, tree))
+    for _last, cid, tree in sorted(olds):
+        shutil.rmtree(tree, ignore_errors=True)
+        _gc_objects(store)
+        print("[s3store] made room on the emulator's disk: removed %s (decrypted again if it is run again)"
+              % cid, flush=True)
+        if _free_bytes(store) >= want:
+            return
+    if need:
+        raise SystemExit(
+            "s3store: the emulator's disk is too full to decrypt this card: %.1f GB free, %.1f GB needed. "
+            "Free some space in Docker, or give its machine a bigger disk." % (
+                _free_bytes(store) / 1e9, want / 1e9))
 
 
 def cmd_path(a):
@@ -823,12 +1019,14 @@ def cmd_path(a):
         # PAD-1722: a stored card's own folder (<store>/cards/<id>), for a card whose .raw has left the library
         # (Pokemon LE 0.87): it is its own tree when it is complete and current.
         if built(os.path.dirname(os.path.dirname(img)), os.path.basename(img)):
+            touch_used(img)
             print(img)
             return 0
         print("s3store: %s is not a complete stored card" % img, file=sys.stderr)
         return 1
     cid = card_id(img)
     if built(a.store, cid):
+        touch_used(card_dir(a.store, cid))
         print(card_dir(a.store, cid))
         return 0
     print("s3store: %s is not in the store (s3store.py build)" % cid, file=sys.stderr)
@@ -876,8 +1074,15 @@ def cmd_status(a):
 
 
 def cmd_gc(a):
+    removed, freed = _gc_objects(a.store)
+    print("[s3store] gc: %d objects, %.2f GB freed" % (removed, freed / 1e9))
+    return 0
+
+
+def _gc_objects(store):
+    """Unlink the objects no tree links any more: (count, bytes freed)."""
     removed = freed = 0
-    od = os.path.join(a.store, "objects")
+    od = os.path.join(store, "objects")
     for root, dirs, files in os.walk(od):
         for fn in files:
             p = os.path.join(root, fn)
@@ -886,8 +1091,7 @@ def cmd_gc(a):
                 freed += st.st_blocks * 512
                 os.unlink(p)
                 removed += 1
-    print("[s3store] gc: %d objects, %.2f GB freed" % (removed, freed / 1e9))
-    return 0
+    return removed, freed
 
 
 def cmd_remove(a):
@@ -896,11 +1100,159 @@ def cmd_remove(a):
         d = card_dir(a.store, a.card_id)
         if not os.path.isdir(d):
             raise SystemExit("s3store: no card %s in the store" % a.card_id)
+        if a.card_id in trees_in_use(a.store):
+            raise SystemExit("s3store: %s is in use by a running game - not removing" % a.card_id)
         shutil.rmtree(d)
         print("[s3store] removed %s" % a.card_id)
         return cmd_gc(a)
     finally:
         os.close(lockfd)
+
+
+# --------------------------------------------------------------------------
+# THE STORE'S CAP (PAD-2082). David's card store holds the Spike 2 library, the Spike 2 cache and these trees under
+# ONE size cap (cardmount.sh cache_limit_gb), least recently used out first. cardmount.sh does the evicting; this
+# says, for each tree, when it was last used, what it costs, whether its card image can build it again, and whether
+# a run has it mounted now.
+# --------------------------------------------------------------------------
+USED_STAMP = ".last_used"
+
+
+def touch_used(tree):
+    """Stamp a tree as used now: `path` is what every launch asks first."""
+    try:
+        with open(os.path.join(tree, USED_STAMP), "a"):
+            pass
+        os.utime(os.path.join(tree, USED_STAMP))
+    except OSError:
+        pass
+
+
+def last_used(tree, doc=None):
+    """The tree's last use: its stamp, else when it was built (a tree never
+    launched since this existed goes before one that was)."""
+    try:
+        return int(os.stat(os.path.join(tree, USED_STAMP)).st_mtime)
+    except OSError:
+        pass
+    try:
+        return int(os.stat(os.path.join(tree, "manifest.json")).st_mtime)
+    except OSError:
+        return 0
+
+
+#: a folder a path says is scratch (cardmount.sh src_is_scratch: the same list)
+_SCRATCH = ("/tmp/", "/var/tmp/", "/Temp/", "/temp/", "/pytest-of-", "/pad_cardstage")
+
+
+def is_scratch(path):
+    p = "/" + path.replace("\\", "/").lstrip("/")
+    return any(s in p for s in _SCRATCH) or bool(re.search(r"/PAD-\d+/|/pad\d+/", p))
+
+
+def _drive_present(path):
+    if path.startswith("/mnt/wsl/"):
+        return False
+    if re.match(r"^/mnt/[a-zA-Z]/", path):
+        root = path[:6]
+        try:
+            return bool(os.listdir(root))
+        except OSError:
+            return False
+    return not path.startswith("/mnt/")
+
+
+def source_state(doc):
+    """cardmount.sh cache_source_state for a tree: ok (its image is there as it
+    was built from: it can be built again), changed (the image was rebuilt
+    since), gone (deleted from a scratch folder), lost (deleted from a folder
+    of somebody's own: the tree may be the last copy, never evicted),
+    unreachable (its drive is not attached)."""
+    img = doc.get("image") or ""
+    try:
+        st = os.stat(img)
+    except OSError:
+        st = None
+    if st is not None:
+        same = st.st_size == doc.get("image_bytes") and int(st.st_mtime) == doc.get("image_mtime")
+        return "ok" if same else "changed"
+    if os.path.isdir(os.path.dirname(img)) or _drive_present(img):
+        return "gone" if is_scratch(img) else "lost"
+    return "unreachable"
+
+
+def trees_in_use(store):
+    """Card ids a run has mounted now: s3run.sh lays its overlays on the tree,
+    so the tree's path is in some process's mountinfo (every slot's mount
+    namespace has a process in /proc)."""
+    want = os.path.join(os.path.realpath(store), "cards") + "/"
+    seen, out = set(), set()
+    for pid in (os.listdir("/proc") if os.path.isdir("/proc") else ()):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/mountinfo" % pid, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        h = hash(data)
+        if h in seen:
+            continue
+        seen.add(h)
+        text = data.decode("utf-8", "replace")
+        i = text.find(want)
+        while i >= 0:
+            j = i + len(want)
+            k = j
+            while k < len(text) and text[k] not in "/,: \n":
+                k += 1
+            if k > j:
+                out.add(text[j:k])
+            i = text.find(want, k)
+    return out
+
+
+def tree_kb(tree):
+    """What removing the tree frees at most: its files' blocks whose object is
+    linked by nothing else (a file two trees share costs neither alone)."""
+    kb = 0
+    for root, dirs, files in os.walk(tree):
+        for fn in files:
+            try:
+                st = os.lstat(os.path.join(root, fn))
+            except OSError:
+                continue
+            # a tree file is an object's hardlink: 2 links = this tree's alone
+            if stat.S_ISREG(st.st_mode) and st.st_nlink <= 2:
+                kb += getattr(st, "st_blocks", (st.st_size + 511) // 512) // 2
+    return kb
+
+
+def cmd_list(a):
+    """One line a tree, tab-separated, least recently used first:
+        tree <TAB> card_id <TAB> last_used_epoch <TAB> kb <TAB> state <TAB> use <TAB> image
+    use: mounted | building | - .  A tree half built (.partial) is `building`."""
+    cd = os.path.join(a.store, "cards")
+    rows = []
+    busy = trees_in_use(a.store)
+    for cid in sorted(os.listdir(cd)) if os.path.isdir(cd) else []:
+        tree = os.path.join(cd, cid)
+        if cid.endswith(".partial") or not os.path.isdir(tree):
+            continue
+        doc = built(a.store, cid)
+        if doc is None:
+            try:
+                with open(os.path.join(tree, "manifest.json")) as f:
+                    doc = json.load(f)
+            except (OSError, ValueError):
+                doc = {}
+        st = source_state(doc) if doc.get("image") else "changed"
+        use = "mounted" if cid in busy else (
+            "building" if os.path.isdir(tree + ".partial") else "-")
+        rows.append((last_used(tree, doc), cid, tree_kb(tree), st, use, doc.get("image", "")))
+    for last, cid, kb, st, use, img in sorted(rows):
+        print("tree\t%s\t%d\t%d\t%s\t%s\t%s" % (cid, last, kb, st, use, img))
+    return 0
 
 
 def main(argv=None):
@@ -920,13 +1272,14 @@ def main(argv=None):
     r = sub.add_parser("remove")
     r.add_argument("card_id")
     sub.add_parser("where")                  # the store's directory
+    sub.add_parser("list")                   # trees by last use (PAD-2082)
     a = ap.parse_args(argv)
     a.store = a.store or default_store()
     if a.cmd == "where":
         print(a.store)
         return 0
     return {"build": cmd_build, "path": cmd_path, "status": cmd_status,
-            "gc": cmd_gc, "remove": cmd_remove}[a.cmd](a)
+            "gc": cmd_gc, "remove": cmd_remove, "list": cmd_list}[a.cmd](a)
 
 
 if __name__ == "__main__":

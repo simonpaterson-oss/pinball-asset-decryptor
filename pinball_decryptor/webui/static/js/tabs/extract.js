@@ -26,6 +26,12 @@ const AUTONAME_TIP = "Run the ticked Auto-name options on the sounds already in 
 const DURATION_TIP = "Lead each extracted sound's filename with its play length — e.g. "
   + "“01m22s235 - idx0001.wav” — so sorting by name lines the same sounds up across firmware "
   + "versions (slot numbers shift between releases; play lengths rarely do).";
+const VCS_TIP = "Gets the project folder ready for a team to keep in source control. "
+  + "Every pick but None writes an ignore file that leaves out the build output, logs and caches. "
+  + "Git: .gitignore only is the default and makes no repository. "
+  + "Git: .gitignore + git init also makes the Git repository, with videos, sounds and pictures "
+  + "in Git LFS when it is installed. Nothing is committed for you. "
+  + "A new pick applies at once to a project already extracted.";
 const READ_CARD_TIP = "Copy the whole card into a .raw image file — a backup you can flash back later, "
   + "open on the Partitions tab, or compare against another image. Nothing on the card changes.";
 
@@ -273,7 +279,7 @@ function Options({ s, shell }) {
         <span class="lbl">Naming</span>
         <div class="row wrap x-checks">
           ${s.opt_transcribe ? html`<${Check} ns="extract" k="transcribe" checked=${s.transcribe} disabled=${off} label="Auto-name call-outs" title=${TRANSCRIBE_TIP} />` : null}
-          ${s.opt_music ? html`<${Check} ns="extract" k="music_id" checked=${s.music_id} disabled=${off} label="Auto-name music" title=${MUSIC_TIP} />` : null}
+          ${s.opt_music ? html`<${Check} ns="extract" k="music_id" checked=${s.music_id} disabled=${off} label="Auto-name music" title=${s.music_tip || MUSIC_TIP} />` : null}
           ${s.opt_duration ? html`<${Check} ns="extract" k="duration_names" checked=${s.duration_names} disabled=${off} label="Length-prefix names" title=${DURATION_TIP} />` : null}
         </div>
         ${s.opt_transcribe ? html`<div class="row wrap x-voice">
@@ -286,7 +292,14 @@ function Options({ s, shell }) {
               onClick=${() => call("extract.autoname_now")}>Auto-name now<//>
             <span class="small dim grow">${s.autoname_reason || "Names the sounds already in this project folder, no new extract."}</span>
           </div>` : null}
-      </div>` : null}`;
+      </div>` : null}
+    <div class="stack x-sec">
+      <span class="lbl">Source control</span>
+      <div class="row wrap">
+        <${Select} id="x-vcs" sm ns="extract" k="vcs" value=${s.vcs} options=${s.vcs_choices || []}
+          title=${VCS_TIP} width=${250} disabled=${running} />
+      </div>
+    </div>`;
 }
 
 function RunButton({ s, shell }) {

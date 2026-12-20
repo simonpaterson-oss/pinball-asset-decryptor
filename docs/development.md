@@ -50,6 +50,7 @@ pinball_decryptor/
 │   ├── dp/                       # Dutch Pinball (TBL zip deltas + AAIW Clonezilla)
 │   ├── jjp/                      # Jersey Jack Pinball (+ private Docker)
 │   ├── pb/                       # Pinball Brothers
+│   ├── pedretti/                 # Pedretti Gaming (Funhouse 2.0 kit, PinSound packs; TOTAN Remake)
 │   ├── spooky/                   # Spooky Pinball (+ private Docker)
 │   ├── stern/                    # Stern Spike 2 (ext4 card; image.bin codec via unicorn)
 │   └── williams/                 # WPC-era (static ROM scrape + PinMAME capture)
@@ -144,6 +145,7 @@ are shipped or required. Coverage:
 | Chicago Gaming Company | Detection (filename + MBR signature) + contract + JPS .bnk extract/repack round-trip on synthetic banks | Full Extract walks 3 nested layers of ext4 disk images and needs WSL + a real installer .img (7-15 GB), not testable in CI; the JPS sound-bank extractor/repacker is unit-tested against synthetic in-memory bnks |
 | Jersey Jack | Detection + write-output-rename wrapper | Full Extract needs WSL + real ISO (gigabytes), not testable in CI |
 | Pinball Brothers | Extract + Write round-trip, all 4 games | Synthetic `.upd` (gzip+tar) |
+| Pedretti Gaming | Detection + Extract + sound swap + Write patch; `.pspack` byte-for-byte round trip | Synthetic `.code` and `.pspack`; the real 1.0 update (536 MB) was proven locally. TOTAN Remake: synthetic update zip (`make_totan_zip`); the real 0.9.82 and 0.9.92 updates were proven locally |
 | Spooky Pinball | Extract + Write round-trip for `.ed`, `.scooby`, `.looney`, P3 `.zip`, `.pkg` (RM, AC) | Synthetic format-correct files; AES rounds use the known plugin keys |
 | Williams (WPC) | Static extract end-to-end on Fish Tales + Attack From Mars; per-game switch-profile + game-script contract validation across all 41 titles | Synthetic ROM zips with valid WPC font/animation tables; PinMAME capture path needs libpinmame + a real ROM so it's `@pytest.mark.requires_libpinmame` and skipped in CI |
 
@@ -157,6 +159,10 @@ Back navigation), and `detect()` against synthetic filenames.
 |---|---|
 | `ubuntu-latest` | apt |
 | `macos-latest` | brew |
+
+The macOS leg runs as two jobs, each with half the test files
+(`PAD_TEST_SHARD=1/2` and `2/2`, split in `tests/conftest.py`): its runner
+has 3 cores and the whole suite no longer fits its 90-minute cap.
 
 There is no Windows runner: the release flow's ship gate is the full suite
 green on the developer's own Windows machine, and a Windows CI job only

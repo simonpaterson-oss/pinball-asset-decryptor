@@ -73,25 +73,55 @@ def extract_zip(zip_path, output_dir, progress_cb=None):
     return extracted
 
 
-def create_zip(source_dir, out_path, progress_cb=None):
+def create_zip(source_dir, out_path, progress_cb=None, replace=None, extras=None):
     """Create a deflate ZIP from *source_dir*, preserving relative paths.
 
     Skips the ``.checksums.md5`` baseline so it doesn't end up inside the
-    rebuilt package.
+    rebuilt package, and everything else the app keeps in the project folder
+    (``core.checksums.pad_entries_at_root``: the build output, the log, the
+    ``.orig/`` stock snapshots and the caches; PAD-2124).  *replace*
+    (``{relative path: bytes}``, PAD-2140) puts those bytes in the package in
+    place of the folder's own file, so the default settings ride in without
+    the project folder being changed.
+    PAD-2157: *extras* (``[(arcname, bytes, mode)]``, remote access's files,
+    core/ssh_ap.py) are added, each in the place of the tree's file of that
+    name (and of a *replace* of it).
     """
+    from ...core.checksums import pad_entries_at_root
+    skip = pad_entries_at_root(source_dir)
+    extra = {name: (data, mode) for name, data, mode in (extras or ())}
+    replace = {k.replace("\\", "/"): v for k, v in (replace or {}).items()
+               if k.replace("\\", "/") not in extra}
     files = []
-    for root, _dirs, names in os.walk(source_dir):
+    for root, dirs, names in os.walk(source_dir):
+        if os.path.normcase(os.path.abspath(root)) == \
+                os.path.normcase(os.path.abspath(source_dir)):
+            dirs[:] = [d for d in dirs if d not in skip]
+            names = [n for n in names if n not in skip]
         for name in names:
             if name == CHECKSUMS_FILE:
                 continue
             full = os.path.join(root, name)
             rel = os.path.relpath(full, source_dir).replace("\\", "/")
-            files.append((full, rel))
+            if rel not in extra:
+                files.append((full, rel))
+    files += [(None, rel) for rel in extra]
     files.sort(key=lambda x: x[1])
 
     total = len(files)
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for i, (full, rel) in enumerate(files):
-            zf.write(full, rel)
+            if full is None:
+                data, mode = extra[rel]
+                info = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = ((0o100000 | mode) & 0xFFFF) << 16
+                zf.writestr(info, data)
+            elif rel in replace:
+                info = zipfile.ZipInfo.from_file(full, rel)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info, replace[rel])
+            else:
+                zf.write(full, rel)
             if progress_cb and (i % 50 == 0 or i == total - 1):
                 progress_cb(i + 1, total, rel)

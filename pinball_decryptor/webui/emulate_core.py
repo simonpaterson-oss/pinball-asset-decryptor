@@ -470,6 +470,29 @@ def parse_cache_meta(text):
     return None
 
 
+def parse_cache_stored(text):
+    """The ``stored`` lines of ``--cache-list`` (PAD-2082): what else sits on
+    the developer's card store under its cap besides the cache, least
+    recently booted first.  Dicts of ``kind`` (``lib``: a library card,
+    ``s3``: a Spike 3 tree), ``id``, ``real_kb``, ``last`` (epoch of its last
+    boot), ``state`` (``ok`` / ``changed`` / ``gone`` / ``lost`` /
+    ``unreachable``: ``lost`` is the only copy left) and ``use``
+    (``mounted`` / ``building`` / "").  ``[]`` from an older rig or a
+    machine without the store."""
+    out = []
+    for line in (text or "").splitlines():
+        parts = line.rstrip("\r").split("\t")
+        if parts[0] == "stored" and len(parts) >= 7:
+            try:
+                out.append({"kind": parts[1], "id": parts[2],
+                            "real_kb": int(parts[3] or 0),
+                            "last": int(parts[4] or 0), "state": parts[5],
+                            "use": "" if parts[6] == "-" else parts[6]})
+            except ValueError:
+                continue
+    return out
+
+
 #: Days without a boot after which the Cache window's "Select unused" offers a
 #: card - the automatic clean-up's own 30 (core/space_keeper.UNUSED_SECS).
 CACHE_UNUSED_DAYS = 30
@@ -537,6 +560,12 @@ def overrides_dir():
     is still current does not have to be built again.
     """
     return os.path.join(tempfile.gettempdir(), "spike2_overrides")
+
+
+def spike3_overrides_dir():
+    """PAD-2115: where the Spike 3 override set is staged (:func:`overrides_dir`'s
+    reasons, its own name: a Spike 2 set and a Spike 3 one are different shapes)."""
+    return os.path.join(tempfile.gettempdir(), "spike2_overrides_s3")
 
 
 def assets_fingerprint(assets_dir):
@@ -1498,9 +1527,10 @@ def spike3_cmd(path):
     Same shape as :func:`multiboot_cmd`: ``parts.py --spike3`` is the one place
     the question is answered (its docstring has the how), and the tab shells it
     rather than re-reading the MBR itself, so the Emulate tab and the rig's own
-    cardmount.sh / watch.sh can never disagree about a card.  macOS answers None
-    for the same reason - the card's host path is not one the probe, inside a
-    container, could open - so there the rig's own refusal speaks for itself.
+    cardmount.sh / watch.sh can never disagree about a card.  macOS answers
+    None: the card's host path is not one the probe, inside a container, could
+    open, so the tab asks the same parts.py in its own process there
+    (:func:`spike3_here`, PAD-2186).
     """
     if sys.platform == "darwin":
         return None
@@ -1542,10 +1572,39 @@ def spike3_rig_present():
     return os.path.isfile(os.path.join(rig_dir(), S3_LAUNCH))
 
 
+def spike3_here(path):
+    """``(True|False|None, why)`` for *path*, answered in THIS process by the
+    rig's own ``parts.spike3`` - for macOS, where :func:`spike3_cmd` is None
+    because the rig lives in a container that cannot see the card's host path.
+
+    Before PAD-2186 macOS simply never asked, and left it to the rig; but the
+    container's first run builds its guest filesystem from the card BEFORE the
+    rig's refusal, so a Spike 3 card died in debugfs with "Could not open
+    card.raw?offset=...: No such file or directory". parts.py is plain stdlib
+    and reads only the MBR and a few sectors, so the app reads it the same way
+    the rig would. None when the rig's parts.py is missing or unreadable."""
+    src = os.path.join(rig_dir(), "parts.py")
+    if not os.path.isfile(src):
+        return None, ""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_pad_rig_parts", src)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        is3, why = mod.spike3(path)
+    except Exception:                                    # noqa: BLE001
+        return None, ""
+    return bool(is3), why or ""
+
+
 def _s3_argv(*args):
     """``s3launch.sh ARGS`` as ROOT (the store's dm-crypt and s3run.sh's
-    overlay mounts need it) - Windows only, through ``wsl -u root``; None
-    where there is no password-free root (see rig_cmd_root)."""
+    overlay mounts need it): through ``wsl -u root`` on Windows; on macOS in a
+    privileged box of its own, which ``docker/padbox.sh`` starts and runs as
+    root (PAD-2186: its host paths it mounts and rewrites itself); None on a
+    Linux with no password-free root (see rig_cmd_root)."""
+    if sys.platform == "darwin":
+        return rig_cmd("s3launch.sh", *args)
     if sys.platform == "win32":
         return _wsl_head(root=True) + [
             "bash", "%s/%s" % (_wsl_path(rig_dir()), S3_LAUNCH.replace(os.sep, "/"))] + \
@@ -1579,13 +1638,16 @@ def spike3_keyfile(card, project=None):
 
 def spike3_launch_cmd(card, slot, minutes, audio=False, keyfile=None,
                       audio_ctl=None, restore=None, mode_so=None,
-                      mode_files=None):
+                      mode_files=None, screen_glsl=None):
     """The run: the card into the Spike 3 store if needed (decrypted with
     *keyfile*, the user's padkeys.json), then the game in a window on rig
     slot *slot* for *minutes* - started from save state *restore*
     (``game/slot``, PAD-1147) instead of booted when one is given.
     PAD-1272: *mode_so* / *mode_files* (host paths) - Try it's mode build,
-    preloaded into the game with its files in /dump."""
+    preloaded into the game with its files in /dump.  PAD-2115: *mode_files*
+    alone is an override set with no modes (its games.patch only).  PAD-2149: *screen_glsl*
+    (a path the rig reads, already converted) - the Machine screen the window is drawn
+    through (PAD_SCREEN_GLSL, PAD-408)."""
     conv = _wsl_path if sys.platform == "win32" else (lambda p: p)
     args = [conv(card), int(slot), int(minutes)] + (["--audio"] if audio else [])
     if keyfile:
@@ -1598,8 +1660,10 @@ def spike3_launch_cmd(card, slot, minutes, audio=False, keyfile=None,
         args += ["--restore", restore]
     if mode_so:
         args += ["--mode-so", conv(mode_so)]
-        if mode_files:
-            args += ["--mode-files", conv(mode_files)]
+    if mode_files:
+        args += ["--mode-files", conv(mode_files)]
+    if screen_glsl:
+        args += ["--screen-glsl", screen_glsl]
     return _s3_argv(*args)
 
 

@@ -140,6 +140,23 @@ else
 fi
 export S1_ERA
 
+# 3a2. Try it from the Modes tab (PAD-2162): S1_PAD_OVERLAY is a folder with the card's game program grown with the
+#     person's modes (game + padvm/).  It is played for this start only: the extraction keeps its stock program as
+#     game.stock, and any start without the overlay puts it back.
+if [ -e "$S1_WORK/game/game" ]; then
+    if [ -n "${S1_PAD_OVERLAY:-}" ] && [ -f "$S1_PAD_OVERLAY/game" ]; then
+        [ -f "$S1_WORK/game/game.stock" ] || cp "$S1_WORK/game/game" "$S1_WORK/game/game.stock"
+        cp "$S1_PAD_OVERLAY/game" "$S1_WORK/game/game"; chmod 755 "$S1_WORK/game/game"
+        rm -rf "$S1_WORK/game/padvm"
+        [ -d "$S1_PAD_OVERLAY/padvm" ] && cp -r "$S1_PAD_OVERLAY/padvm" "$S1_WORK/game/padvm" \
+            && chmod -R a+rwX "$S1_WORK/game/padvm"
+        log "Playing the game program with your custom modes."
+    elif [ -f "$S1_WORK/game/game.stock" ]; then
+        cp "$S1_WORK/game/game.stock" "$S1_WORK/game/game"; chmod 755 "$S1_WORK/game/game"
+        rm -rf "$S1_WORK/game/padvm" "$S1_WORK/game/game.stock"
+    fi
+fi
+
 # 3b. mains line-frequency self-test: the emulator has no real AC line, so the
 #     game's factory check sits on "CHECK POWER DISTRIBUTION BOARD" forever.
 #     Patch the extracted game to report a valid 60 Hz (idempotent; see s1patch.py).
@@ -246,6 +263,24 @@ for i in $(seq 1 25); do [ -s "$S1_WORK/ttyS4.slave" ] && break; sleep 0.2; done
 SLAVE=$(cat "$S1_WORK/ttyS4.slave" 2>/dev/null)
 [ -n "$SLAVE" ] || fail "node-bus responder did not come up" 6
 log "Node-bus responder up."
+
+# NO SECOND CLOCK-SETTER IN THIS DISTRO (PAD-1307, PAD-2123). WSL keeps the
+# guest clock on Windows time; systemd-timesyncd setting it from NTP as well
+# fights that, and the clock has been seen running up to 2.5% fast. The game
+# and its sound (S1_PCM_PACE) run on that clock while the Windows speaker plays
+# at real speed, so the sound drifts and breaks up. WSL only, only where systemd
+# runs it; PAD_KEEP_TIMESYNC=1 keeps it. The app's Spike 1 tab does the same for
+# every running distro (core/timesync.py); this covers a run from a shell.
+if grep -qi microsoft /proc/version 2>/dev/null && [ "${PAD_KEEP_TIMESYNC:-}" != 1 ] \
+        && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 \
+        && { systemctl is-active --quiet systemd-timesyncd \
+             || systemctl is-enabled --quiet systemd-timesyncd 2>/dev/null; }; then
+    if systemctl disable --now systemd-timesyncd >/dev/null 2>&1; then
+        log "Turned off systemd-timesyncd: it fights WSL's own clock and the sound drifts (PAD_KEEP_TIMESYNC=1 keeps it)."
+    else
+        log "systemd-timesyncd is running and fights WSL's clock (sound can drift); could not turn it off."
+    fi
+fi
 
 # 6. run the game (MUTED; drops the fatal SIGFPE; binds the responder pty; captures
 #    the DMD).  emu_root.sh owns the namespace/chroot/CUSE/binfmt loop.

@@ -55,7 +55,7 @@ your own.
 | Platform | Plays a video mode? |
 |---|---|
 | Stern Spike 2 | Yes, on the newest version of every title (all 53 newest builds played one inside a real game in the emulator, frame for frame with the app's player). It starts as your mode says (a blocks mode's Play video mode step, a shot, Start mode now) and pays into the pinball game: points, add-a-balls, an extra ball, a lit jackpot, a multiplier. The operator's VIDEO MODES row in the service menu sets it Off, Short, Normal or Long. Older versions: no, update the game. |
-| Stern Spike 3 | Yes, on Star Wars ELG 1.10 (played inside a real game in the emulator, frame for frame with the app's player), Star Wars 2025 LE 0.96 and Pro 0.84, The Walking Dead Remastered LE 0.92, Pokémon LE 0.82 and 0.87, Pokémon Pro 0.87 and Fallout LE 0.82 (the ball held and the buttons handed over, proven in the emulator). Not yet on Transformers LE 0.96. |
+| Stern Spike 3 | Yes, on Star Wars ELG 1.10 (played inside a real game in the emulator, frame for frame with the app's player), Star Wars 2025 LE 0.96 and 0.98 and Pro 0.84 and 0.98, The Walking Dead Remastered LE 0.92, Pokémon LE 0.82 and 0.87, Pokémon Pro 0.87 and Fallout LE 0.82 and 0.83 (the ball held and the buttons handed over, proven in the emulator). Not yet on Transformers LE 0.96. |
 | Stern Spike 1 (dot-matrix) | Yes, on all seven titles (Game of Thrones LE, KISS LE, WWE LE, Ghostbusters LE, Whoa Nellie, can crusher, Primus), as dots on the DMD. Both flipper buttons held as the ball comes to the shooter lane start it (the auto-plunger is held back while it plays; on the one-ball titles the ball simply waits in the lane), the flippers are off, and a play the engine ends itself pays into the player's score. Played in a real game in the emulator, every title. |
 | Jersey Jack | Yes, on Guns N' Roses (and LE), The Wizard of Oz, Willy Wonka, The Godfather, Dialed In, Elton John, The Hobbit, Pirates of the Caribbean and Toy Story 4, from the JJP Modes page: the ball held at a VUK, scoop or saucer while it plays. Proven in the emulator on Willy Wonka; the others are read from their game programs. Not on Harry Potter, Avatar or Sonic. |
 | Spooky | Yes, on Scooby-Doo, Beetlejuice, Evil Dead, The Texas Chainsaw Massacre, Halloween, Ultraman, Rick and Morty and Looney Tunes, from the Spooky Modes page, each proven in the emulator. Not on Alice Cooper's Nightmare Castle (its screen is a separate program) or the pinHeck titles (Jetsons, Domino's, Rob Zombie: a dot-matrix display of their own). |
@@ -128,7 +128,7 @@ The catches:
 | Start | a shot made N times, several shots in one ball (any order or in order), after another mode, a game event, a battle picked on Godzilla's selection screen, a challenge game (Bond, Stranger Things), a block |
 | Score | any shot, with variables, conditions and timers for hurry-ups, combos, boss health or phases |
 | End | its clock, chosen shots, a block, a drain if ticked; always at game over or the next player |
-| Show | its own screen (a panel or your picture), full-screen clips, a countdown. On Godzilla, a HUD and clips behind the score; on James Bond LE, a clip that loops in the TV and comes back after the others, its name and clock in the game's own bar under the TV, and its words alone over the video. |
+| Show | its own screen (a panel or your picture), full-screen clips, a countdown. On Godzilla, a HUD and clips behind the score; on James Bond LE, a clip that loops in the TV and comes back after the others, its name and clock in the game's own bar under the TV, and its words alone over the video. On Spike 3, the app places the screen itself and draws it over the game's display, with its meters, fades and menus. |
 | Sound | its own sounds and callouts, and its own music in place of the game's |
 | Light | its scoring shots' inserts (solid, blink, pulse, chase, a blink that speeds up) and light shows |
 | Multiball | 2 to 6 balls, with a ball save |
@@ -200,6 +200,7 @@ Every build below has played modes in the emulator, and Godzilla Premium/LE 1.16
 
 | Game | Screen, clip, sounds | Countdown | Ball save | Lights | Also |
 |---|---|---|---|---|---|
+| AC/DC Remastered 0.87 (Spike 3) | no | no | no | no | never waits |
 | Aerosmith 1.16 | ✓ | no | ✓ | shots | buttons, scoop, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Aerosmith LE 1.15 | ✓ | no | ✓ | all | buttons, light shows, challenges, game mode places, starts on game modes completed |
 | Aerosmith LE 1.16 | ✓ | no | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
@@ -220,13 +221,16 @@ Every build below has played modes in the emulator, and Godzilla Premium/LE 1.16
 | Dungeons & Dragons Pro 1.11 | ✓ | ✓ | ✓ | all | buttons, magnet, scoop, mechanisms, shaker, light shows, mini-wizards, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Elvira 1.13 | ✓ | no | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Fallout LE 0.82 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
+| Fallout LE 0.83 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
 | Foo Fighters LE 1.04 | ✓ | ✓ | ✓ | shots | buttons, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes |
 | Foo Fighters LE 1.05 | ✓ | ✓ | ✓ | shots | buttons, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Foo Fighters Pro 1.04 | ✓ | ✓ | ✓ | shots | buttons, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes |
 | Foo Fighters Pro 1.05 | ✓ | ✓ | ✓ | shots | buttons, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Godzilla Premium/LE 1.16 | ✓ | ✓ | ✓ | shots | HUD, buttons, magnet, scoop, mechanisms, shield, building, shaker, light shows, mini-wizards, battle slot, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
+| Godzilla Premium/LE 1.17 | ✓ | ✓ | ✓ | shots | HUD, buttons, magnet, scoop, mechanisms, shield, building, shaker, light shows, mini-wizards, battle slot, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Godzilla Pro 1.15 | ✓ | ✓ | ✓ | shots | HUD, buttons, magnet, scoop, light shows, battle slot, challenges, game mode places, starts on game modes completed |
 | Godzilla Pro 1.16 | ✓ | ✓ | ✓ | shots | HUD, buttons, magnet, scoop, shaker, light shows, mini-wizards, battle slot, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
+| Godzilla Pro 1.17 | ✓ | ✓ | ✓ | shots | HUD, buttons, magnet, scoop, shaker, light shows, mini-wizards, battle slot, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Guardians of the Galaxy 1.15 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Guardians of the Galaxy LE 1.14 | ✓ | ✓ | ✓ | all | buttons, light shows, challenges, game mode places, starts on game modes completed |
 | Guardians of the Galaxy LE 1.15 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
@@ -256,14 +260,16 @@ Every build below has played modes in the emulator, and Godzilla Premium/LE 1.16
 | Metallica Remastered 1.05 | ✓ | ✓ | ✓ | all | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Pokemon LE 0.82 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
 | Pokemon LE 0.87 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
-| Pokemon LE 0.88 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
+| Pokemon LE 0.88 (Spike 3) | no | no | ✓ | no | buttons, mechanisms, shaker, challenges, video modes, never waits |
 | Pokemon Pro 0.87 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
-| Pokemon Pro 0.88 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
+| Pokemon Pro 0.88 (Spike 3) | no | no | ✓ | no | buttons, mechanisms, shaker, challenges, video modes, never waits |
 | Rush LE 1.18 | ✓ | ✓ | ✓ | all | buttons, light shows, challenges, game mode places, starts on game modes completed |
 | Rush LE 1.19 | ✓ | ✓ | ✓ | shots | buttons, magnet, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Rush Pro 1.19 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Star Wars 2025 LE 0.96 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
+| Star Wars 2025 LE 0.98 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
 | Star Wars 2025 Pro 0.84 (Spike 3) | no | no | ✓ | no | challenges, video modes, waits for multiballs only |
+| Star Wars 2025 Pro 0.98 (Spike 3) | no | no | ✓ | no | challenges, video modes, waits for multiballs only |
 | Star Wars ELG 1.10 | ✓ | ✓ | ✓ | shots | buttons, mechanisms, light shows, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Star Wars ELG 1.10 (Spike 3) | ✓ | ✓ | ✓ | shots | mechanisms, light shows, challenges, game mode places, starts on game modes completed, video modes |
 | Star Wars LE 1.30 | ✓ | ✓ | ✓ | all | buttons, light shows, challenges, game mode places, starts on game modes completed |
@@ -285,11 +291,13 @@ Every build below has played modes in the emulator, and Godzilla Premium/LE 1.16
 | The Munsters LE 1.28 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | The Munsters Pro 1.28 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Transformers LE 0.96 (Spike 3) | no | no | ✓ | no | challenges, never waits |
+| Transformers LE 1.00 (Spike 3) | no | no | no | no | challenges, never waits |
 | Uncanny X-Men LE 0.98 | ✓ | ✓ | ✓ | shots | buttons, magnet, mechanisms, shaker, light shows, mini-wizards, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Uncanny X-Men Pro 0.98 | ✓ | ✓ | ✓ | shots | buttons, magnet, mechanisms, shaker, light shows, mini-wizards, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Venom LE 1.07 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Venom Pro 1.07 | ✓ | ✓ | ✓ | shots | buttons, scoop, mechanisms, shaker, light shows, mini-wizards, challenges, game mode places, starts on game modes completed, intros and outros for game modes, video modes |
 | Walking Dead Remastered LE 0.92 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
+| Walking Dead Remastered LE 0.95 (Spike 3) | no | no | ✓ | no | challenges, video modes, never waits |
 
 - **Countdown no:** the game's voice never says a number on its own.
 - **When time is up:** the voice of The Beatles, Deadpool, Elvira, John Wick, Jurassic Park Pin, Led Zeppelin, Star Wars (LE, Pro and ELG), TMNT and Uncanny X-Men has no line saying the time is up, so the game's own call cannot end a mode there; a sound of your own can. The Beatles and Deadpool play every piece of their music themselves, so a mode cannot have music of its own there.
@@ -326,7 +334,7 @@ Every build below has played modes in the emulator, and Godzilla Premium/LE 1.16
 | Multiball | 2 to 6 balls, ball save up to 60 seconds |
 | Clips | form mode: one at the start, one at the end. Blocks or C: 32. Up to 30 seconds each, any common video format, silent. |
 | Pictures | up to 1360 x 768 (bigger is scaled down) |
-| Sounds | form mode: start, scoring shot, end and music. Blocks or C: 16. WAV only. |
+| Sounds | form mode: start, scoring shot, end and music. Blocks or C: 96. WAV only. |
 | Form end sound | one per card, from the first mode that has one |
 | Music | loops after 150 seconds |
 

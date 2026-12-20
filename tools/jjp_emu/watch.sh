@@ -39,6 +39,18 @@ jjp_rig_use "run" || exit 75
 ISO=$JJP_ISO
 step() { echo "== $* =="; }
 
+# KEY CHECK ONLY (PAD-2216, JJP_PROBE=1): start this image's game just long
+# enough to see whether the plugged-in key opens it, then stop everything.
+# run_game.sh prints the answer as one "PROBE: ..." line.  Hidden, silent, no
+# boot menu (both images of a multi-boot install are one game, so image 0
+# answers for the card), no switch matrix, and no retry: a refusal is the
+# answer here, not a fault.  Display and boards stay: without them the game
+# does not stay up long enough to tell a good key from a crash.
+PROBE=${JJP_PROBE:-0}
+if [ "$PROBE" = "1" ]; then
+    export JJP_PROBE=1 PAD_HIDDEN=1 PAD_AUDIO=0 JJP_SELECT=0 JJP_NO_MATRIX=1
+fi
+
 # The rig's own tools, installed into this Linux when missing (PAD-1590): once
 # the installer put the JJP packages into the app's own Linux, a new PC's
 # default distro - where this rig runs - had none of them.  Not fatal here:
@@ -54,7 +66,16 @@ else
         echo "watch.sh: no image mounted and no ISO given" >&2; exit 3; }
 fi
 
+# One Sentinel key opens one title (PAD-2071): two rig slots may run two
+# different titles, never the same one.  Refused, naming who has it, when this
+# title runs on another slot; otherwise recorded in this rig's lock.
+bash "$HERE/jjplock.sh" title "$(jjp_own_label)" "$(jjp_title)" || exit 75
+
 step "jail"
+# A probe gets a fresh jail: the licence daemon keeps its state inside the
+# jail's overlay, and a reused one can refuse the right key (see the heal
+# below), which here would name the wrong game.
+[ "$PROBE" = "1" ] && bash "$HERE/unjail.sh" >/dev/null 2>&1
 bash "$HERE/jail.sh" || exit 4
 
 # Rebuild the shim + CUSE daemon when their sources changed (or are missing).
@@ -74,6 +95,8 @@ if [ ! -x "$CUSE_BIN" ] || [ ! -f "$SHIM_SO" ] \
 fi
 
 step "dongle"
+# A slot picks its key afresh each run: forget the keys the last run tried.
+[ "$JJP_SLOT" != "0" ] && rm -f "$JJP_SLOT_DIR/lm.tried"
 if ! bash "$HERE/dongle.sh"; then
     echo "watch.sh: FATAL - no Sentinel key." >&2
     echo "  The game binary is Sentinel LDK Envelope-protected: the purple USB" >&2
@@ -83,8 +106,10 @@ if ! bash "$HERE/dongle.sh"; then
     exit 5
 fi
 
-step "audio"
-bash "$HERE/audio.sh" || echo "watch.sh: audio setup failed - the game will run silent"
+if [ "$PROBE" != "1" ]; then
+    step "audio"
+    bash "$HERE/audio.sh" || echo "watch.sh: audio setup failed - the game will run silent"
+fi
 
 step "boards"
 bash "$HERE/jjpcuse.sh" start || echo "watch.sh: CUSE boards unavailable - no switches or LEDs"
@@ -151,6 +176,12 @@ step "game ($(jjp_title))"
 JJP_DISPLAY=$RUN_DISPLAY bash "$HERE/run_game.sh" --detach
 rc=$?
 
+if [ "$PROBE" = "1" ]; then
+    step "stop (key check done)"
+    bash "$HERE/stop.sh" >/dev/null 2>&1 || echo "watch.sh: the key check's game did not stop cleanly"
+    exit "$rc"
+fi
+
 # A KEY FAILURE ON A REUSED JAIL HEALS ITSELF, ONCE.
 #
 # H0007 with the key sitting right there in WSL is usually not the key at all -
@@ -166,7 +197,23 @@ rc=$?
 # and find a different dongle.  Bounded to one retry, and only when the key IS
 # visible - if it is genuinely absent, retrying cannot help and the message
 # run_game.sh already printed is the right one.
-if [ "$rc" = "7" ] && [ "${JJP_JAIL_HEAL:-1}" = "1" ] && key_visible; then
+# A rig slot holds one key on its own licence daemons (dongle.sh).  When the
+# game refuses it, that key is likely another title's: move on to the next
+# free key, until one opens the title or none is left.
+if [ "$JJP_SLOT" != "0" ] && [ "$rc" = "7" ] && [ "${JJP_JAIL_HEAL:-1}" = "1" ] && key_visible; then
+    for _ in 1 2 3 4 5 6 7 8; do
+        [ "$rc" = "7" ] || break
+        k=$(cat "$JJP_SLOT_DIR/lm.key" 2>/dev/null)
+        [ -n "$k" ] && echo "$k" >> "$JJP_SLOT_DIR/lm.tried"
+        echo "watch.sh: the game refused key ${k:-?} - trying the next free key"
+        bash "$HERE/unjail.sh" >/dev/null 2>&1
+        bash "$HERE/jail.sh" >/dev/null 2>&1 || { echo "watch.sh: re-jail failed"; break; }
+        bash "$HERE/dongle.sh" || break
+        bash "$HERE/jjpcuse.sh" start >/dev/null 2>&1
+        JJP_JAIL_HEAL=0 JJP_DISPLAY=$RUN_DISPLAY bash "$HERE/run_game.sh" --detach
+        rc=$?
+    done
+elif [ "$rc" = "7" ] && [ "${JJP_JAIL_HEAL:-1}" = "1" ] && key_visible; then
     echo "watch.sh: the key is present but the game could not open it -"
     echo "  rebuilding the jail (stale licence-daemon state survives a stop)"
     bash "$HERE/unjail.sh" >/dev/null 2>&1

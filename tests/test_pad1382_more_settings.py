@@ -3,6 +3,7 @@
 
 Godzilla 1.16 has three spare rows; CO-OP PLAY, HANDICAP and the three picture settings are five. Before this, two of
 them were refused (co-op left off the card, handicaps forced on). Emulator proof: artifacts/PAD-1382/emulator."""
+from tests import stern_cards
 import os
 import re
 
@@ -20,8 +21,8 @@ def _more_settings_only(monkeypatch):
     monkeypatch.setattr(_MS_sub, "SUB_PAGES", False)
 
 CARDS = os.environ.get("PAD494_CARDS", r"D:\Pinball\images\Stern\spike2")
-PRO116 = os.path.join(CARDS, "godzilla_pro-1_16_0_spike2.Release.8G.sdcard.raw")
-LE116 = os.path.join(CARDS, "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw")
+PRO116 = stern_cards.in_library(CARDS, "godzilla_pro-1_16_0_spike2.Release.8G.sdcard.raw")
+LE116 = stern_cards.in_library(CARDS, "godzilla_le-1_16_0_spike2.Release.8G.sdcard.raw")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME = os.path.join(ROOT, "tools", "spike2_emu", "modes", "sdk", "pad_mode_runtime.c")
 
@@ -153,11 +154,13 @@ def test_the_runtime_reads_shared_values_where_the_app_puts_them():
     assert int(re.search(r"#define MSET_BASE\s+(0x[0-9a-f]+)u", src).group(1), 16) == MS.SHARED_BASE
     # Simon (2026-12-02): the runtime keeps up to 16 - MORE SETTINGS still shares at most MAX_VALUES, sub-pages more
     assert re.search(r"#define MSET_N\s+(\d+)", src).group(1) == str(MS.MSET_MAX) and MS.MAX_VALUES <= MS.MSET_MAX
-    assert '"/usr/local/padmode/%s", "/dump/%s"' % (MS.SHARED_CFG, MS.SHARED_CFG) in src
+    files = re.search(r"MSET_FILES\[\] = \{([^}]*)\}", src).group(1)
+    for folder in ("/usr/local/padmode/", "/games/pad/padmode/", "/dump/"):   # PAD-2141: Spike 3's folder too
+        assert '"%s%s"' % (folder, MS.SHARED_CFG) in files
     # every setting's reader takes its address through setting_addr (a row's, or a shared word)
     for reader in ("coop.setting = setting_addr(", "hand.setting = setting_addr(", "sndm_live = setting_addr(",
                    "pic_set[w].live = (unsigned)setting_addr(", "return only && v && !sw ? setting_addr(v)",
-                   "scnv_live = (unsigned)setting_addr(scnv_live)"):   # PAD-1390: IMAGE SET
+                   "scnv_live = setting_addr(scnv_live)"):   # PAD-1390: IMAGE SET
         assert reader in src, reader
     # the rows are watched before the card's "only" gate, so a card of settings alone has them too
     assert src.index("mset_arm();") < src.index("clipv_arm();")

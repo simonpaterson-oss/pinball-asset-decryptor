@@ -571,6 +571,40 @@ lists the game's own live modes. See `docs/plans/jjp_custom_modes.md`.
 The rig's scripts only count and kill `game` processes rooted in the JJP jail
 (`jjp_rig_pids`): a Spike 2 rig slot's process has the same name.
 
+## Which game is this key for? (PAD-2216)
+
+A JJP key says nothing about its title over USB (every one is `0529:0001`),
+so the only test is the machine's own: start the game and see if it gets past
+`H0007`. `JJP_PROBE=1 watch.sh <iso>` does just that. It runs hidden and
+muted, skips the multi-boot menu (both games on such an image are the same
+title, so either answers), takes a fresh jail so a licence daemon left from
+the last run cannot fake a refusal, holds the game up `JJP_PROBE_HOLD`
+seconds (4), stops it and exits. It prints one line for a caller to read:
+
+    PROBE: accepted <title>    the key opens it        (exit 0)
+    PROBE: refused <title>     KEY NOT ACCEPTED, H0007 (exit 7)
+    PROBE: nokey               no key visible in WSL   (exit 7, or 5 at the dongle step)
+    PROBE: failed <title> <why>  could not tell        (exit 8)
+
+The Emulate tab's **Find the key's game** runs it on each JJP image the app
+knows and picks the one that says `accepted`.
+
+Each key does have an ID of its own, but only the licence daemon can read
+it, so it is known only after the daemons are up. `dongle.sh` prints it once
+hasplmd answers (`jjp_say_key_ids` in `padpath.sh`, from the daemon's admin
+page `http://127.0.0.1:1947/_int_/tab_dev.html`, skipping its "placeholder"
+entry):
+
+    KEYID: 1807950113
+
+The tab remembers which game each ID opened (setting `jjp_key_ids`), from a
+search or from any start that got past the key check. A search tries that
+game next, after the first image tells it the ID; a `KEY NOT ACCEPTED` names
+it. On rig 0 with several keys in WSL the daemon lists them all, and nothing
+is noted because which one opened the game cannot be told. A search on a
+network key also tells that key server the game (`name_key` request); the
+server takes it only from the PC that has the key borrowed.
+
 ## One rig, one holder: the rig lock (PAD-1814)
 
 There is one JJP rig: one jail (`/var/tmp/jjp_run`), one key, one display
@@ -599,6 +633,54 @@ lock first. If another ticket holds the rig, they stop with exit code 75
 before they touch anything. They also stop when another ticket's game is up
 with no lock held. Runs that name nobody (David's own from main, an
 installed app) take no lock, as before.
+
+## Two titles at once: rig slots (PAD-2071)
+
+Rig 0 is the rig above, unchanged: with no `PAD_SLOT` every command acts on
+it as it always has. Rigs 1 and 2 are slots. Each has its own jail
+(`/var/tmp/jjp_slotN/run`), X server, boards, switch block, logs, lock and run
+record (`jjp-N.lock`, `jjp-N.run`), so two titles run side by side, hidden and
+muted, without touching each other.
+
+```
+S=$(bash tools/jjp_emu/jjplock.sh take --any PAD-n "godfather proof")   # prints slot=N
+export PAD_SLOT=${S#slot=} PAD_LABEL=PAD-n PAD_HIDDEN=1
+bash tools/jjp_emu/watch.sh /mnt/d/Pinball/images/JJP/Godfather-v02.03.iso
+python3 tools/jjp_emu/jjpdrive.py steps.txt      # presses go to this slot's game
+PAD_SLOT=N bash tools/jjp_emu/killgame.sh        # stops this slot only
+```
+
+`take --slot N` asks for one slot by number. `JJP_SLOTS` (default 3) sets how
+many rigs there are, rig 0 included.
+
+**One security key per title.** A Sentinel key opens one title, and a running
+game keeps it busy. Two rigs can run Godfather and Wonka side by side, each
+with its own key attached, but never two Godfathers. When a title is already
+running on another rig, `watch.sh` stops before it boots (exit 75) with a
+message naming the rig and the ticket that has it. `take --title T` checks the
+same thing up front.
+
+What makes a slot work:
+
+- **Display.** The game shows H0027 on any display but :0 or :1, so every
+  slot's game still sees `DISPLAY=:1`. The slot's Xvfb runs on :111 (rig 1) or
+  :121 (rig 2), and `pad_xslot.so`, preloaded only in the slot's jail, sends
+  the game's connection to display 1 there.
+- **Boards.** A slot's CUSE boards are `/dev/pad1jjpio100` and so on. Its game
+  runs with a private `/dev` (`jjpslotdev.sh`) where they have the usual names
+  and no other rig's boards exist.
+- **Licence daemons.** Each slot has its own aksusbd and hasplmd, which see
+  one key only: with two keys on one daemon, the game opens only the first.
+  They run in the slot's own network namespace, and so does the game. A slot
+  takes the first key no other slot holds, and moves on to the next when the
+  game refuses it. Rig 0 and the slots don't run at once, since rig 0's
+  daemons see every key.
+- **Images.** Slots share the restored images in `/var/tmp/jjp_<title>`.
+  `mount.sh` never unmounts or restores an image another rig's jail stands on.
+
+Every rig user has to be on these scripts: an older checkout's `dongle.sh`
+restarts the licence daemons on each run and would cut a slot's game off from
+its key. Plan and proof notes: `docs/plans/jjp_rig_slots.md`.
 
 ## See also
 

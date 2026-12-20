@@ -79,7 +79,8 @@ if [ -n "${JJP_MODS_SO:-}" ]; then
     cp -f "$JJP_MODS_SO" "$JJP_JAIL/tmp/padmodes/jjpmodes.so"
     if [ -n "${JJP_MODS_DIR:-}" ]; then
         [ -d "$JJP_MODS_DIR" ] || { echo "run_game.sh: JJP_MODS_DIR=$JJP_MODS_DIR is not a folder" >&2; exit 5; }
-        cp -f "$JJP_MODS_DIR"/* "$JJP_JAIL/tmp/padmodes/modes/" 2>/dev/null
+        # its folders too (sounds/, clips/), as the install disc carries them (mkjjpmodes.py, PAD-2134)
+        cp -rf "$JJP_MODS_DIR"/. "$JJP_JAIL/tmp/padmodes/modes/" 2>/dev/null
     fi
     MODS_ENV='export PADMODES_RIG=1; export JJP_MODS_DIR=/tmp/padmodes/modes; export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD }/tmp/padmodes/jjpmodes.so"'
     # PAD-1817: no mode card here, so no build.json beside the modes for the
@@ -146,8 +147,8 @@ fi
 # The graphics card (PAD-1955, jjpgpu.sh): the image's own Mesa draws on it when a check
 # inside the jail, on this run's display, says it can.  Otherwise nothing is set and the
 # game draws in software, as it always did.  PAD_JJP_GPU=0 turns it off.
-GPU_NOTE=$(JJP_DISPLAY="$JJP_DISPLAY" bash "$HERE/jjpgpu.sh" 2>&1 >/var/tmp/jjp_gpu.env)
-GPU_ENV=$(cat /var/tmp/jjp_gpu.env 2>/dev/null); rm -f /var/tmp/jjp_gpu.env
+GPU_NOTE=$(JJP_DISPLAY="$JJP_DISPLAY" bash "$HERE/jjpgpu.sh" 2>&1 >"$JJP_LOG_DIR/jjp_gpu.env")
+GPU_ENV=$(cat "$JJP_LOG_DIR/jjp_gpu.env" 2>/dev/null); rm -f "$JJP_LOG_DIR/jjp_gpu.env"
 GPU_NOTE=$(printf '%s' "$GPU_NOTE" | tail -1 | tr -cd 'A-Za-z0-9 :,.()/_=-')      # it is echoed inside the run's own shell
 echo "${GPU_NOTE:-drawing: software}"
 SELECT_ENV="export JJP_SELECT='${JJP_SELECT:-}'"
@@ -210,6 +211,59 @@ jjp_noreboot() {
 }
 jjp_noreboot
 
+# A RIG SLOT'S DISPLAY (PAD-2071).  The game must see DISPLAY=:1 (H0027 on any
+# other number), and rig 0 has :1: so a slot's X server runs on its own number
+# (JJP_NESTED, :1N1) and pad_xslot.so, preloaded for everything in the slot's
+# jail, turns the game's connect to display 1 into one to that server.  The
+# game's boards are its own too: jjpslotdev.sh gives the run a private /dev.
+GAME_DISPLAY=$JJP_DISPLAY
+LAUNCH="unshare -m --propagation private"
+SHM_ENV=
+if [ "$JJP_SLOT" -gt 0 ]; then
+    jjp_xslot() {
+        local src="$HERE/pad_xslot.c" so="${JJP_XSLOT_SO:-/var/tmp/pad_xslot_x86_64.so}" n
+        if [ ! -f "$so" ] || [ "$src" -nt "$so" ]; then
+            gcc -std=gnu17 -fno-stack-protector -fPIC -shared -O2 -nostdlib \
+                -Wl,-soname,pad_xslot.so -o "$so.tmp.$$" "$src" -lc && mv -f "$so.tmp.$$" "$so" || {
+                echo "run_game.sh: could not build $so - a slot's game has no display of its own" >&2
+                return 1; }
+        fi
+        install -m 0755 "$so" "$JJP_JAIL/lib/pad_xslot.so" || return 1
+        n=${JJP_DISPLAY##*:}; n=${n%%.*}
+        echo "$n" > "$JJP_JAIL/etc/pad_xslot"
+        # The slot's own licence daemons live in a network namespace of their
+        # own (dongle.sh), and the game must sit beside them: through a relay
+        # it stopped with exit 255.  Abstract X sockets do not cross network
+        # namespaces, so the game's X goes to a socket FILE in the jail's /tmp
+        # ("net" in /etc/pad_xslot), and socat carries it to the slot's X.
+        if [ -e "/run/netns/$(jjp_lm_ns)" ]; then
+            jjp_xbridge_stop
+            mkdir -p "$JJP_JAIL/tmp/.padx" && chmod 1777 "$JJP_JAIL/tmp/.padx" || return 1
+            local d
+            for d in 0 1; do
+                rm -f "$JJP_JAIL/tmp/.padx/X$d"
+                setsid socat "UNIX-LISTEN:$JJP_JAIL/tmp/.padx/X$d,fork,mode=0777" \
+                    "ABSTRACT-CONNECT:/tmp/.X11-unix/X$((n - 1 + d))" </dev/null >/dev/null 2>&1 &
+                echo $! >> "$JJP_SLOT_DIR/x.bridge"
+            done
+            for d in 1 2 3 4 5 6 7 8 9 10; do
+                [ -S "$JJP_JAIL/tmp/.padx/X1" ] && break; sleep 0.2
+            done
+            [ -S "$JJP_JAIL/tmp/.padx/X1" ] || { echo "run_game.sh: the slot's X bridge did not start (socat)" >&2; return 1; }
+            echo "$n net" > "$JJP_JAIL/etc/pad_xslot"
+            LAUNCH="nsenter --net=/run/netns/$(jjp_lm_ns) $LAUNCH"
+        fi
+        touch "$JJP_JAIL/etc/ld.so.preload"
+        grep -qx /lib/pad_xslot.so "$JJP_JAIL/etc/ld.so.preload" \
+            || echo /lib/pad_xslot.so >> "$JJP_JAIL/etc/ld.so.preload"
+        echo "[rig] slot $JJP_SLOT: the game's display :1 is the slot's X server :$n"
+    }
+    jjp_xslot || exit 5
+    GAME_DISPLAY=:1
+    LAUNCH="$LAUNCH bash $HERE/jjpslotdev.sh $JJP_JAIL ${JJP_DEV_PREFIX:-pad$JJP_SLOT} --"
+    SHM_ENV="export JJP_SHM_NAME='$JJP_SHM_NAME'"
+fi
+
 # MUTED UNLESS ASKED (PAD-1340).  audio.sh's PAD_AUDIO=0 null asound.conf was
 # not enough: Allegro's autodetect tries PulseAudio BEFORE ALSA, and with
 # PULSE_SERVER pointing at WSLg and the desktop cookie in the jail it reached
@@ -231,7 +285,9 @@ RUN='
   . $JJPEDIR/setenv.sh
   export GAMENAME
   export GAMEDIR=$JJPEDIR/$GAMENAME
-  export DISPLAY='"$JJP_DISPLAY"'
+  export PAD_JJP_EMU=1
+  export DISPLAY='"$GAME_DISPLAY"'
+  '"$SHM_ENV"'
   export PULSE_SERVER='"$RUN_PULSE"'
   export HOME=/root
   '"$SHIM_ENV"'
@@ -340,6 +396,19 @@ report_wrong_key() {
     return 0
 }
 
+# KEY CHECK ONLY (PAD-2216, JJP_PROBE=1): "which game does this key open?".
+# watch.sh runs the game just long enough to see the key verdict, and each
+# answer is one machine line the Emulate tab's "Find the key's game" reads:
+#   PROBE: accepted <title>   the game ran past its key check
+#   PROBE: refused <title>    KEY NOT ACCEPTED: another title's key
+#   PROBE: nokey              no key in WSL at all, so no title can answer
+#   PROBE: failed <title> <why>
+probe_on() { [ "${JJP_PROBE:-0}" = "1" ]; }
+probe_say() { probe_on && echo "PROBE: $*"; return 0; }
+probe_refused() {
+    if key_visible; then probe_say "refused $(jjp_title)"; else probe_say "nokey"; fi
+}
+
 # The run gets a mount namespace of its OWN (unshare -m, private propagation):
 # the multi-boot hook bind-mounts the chosen game tree over root A's and masks
 # JJP's updater, and those mounts must vanish with the run instead of piling up
@@ -347,7 +416,7 @@ report_wrong_key() {
 # rig does from outside changes: the jail's own mounts were made in the host
 # namespace and are inherited; only what the run adds is private.  status.sh
 # asks about the bind from INSIDE the namespace (nsenter on the leader's pid).
-NS="unshare -m --propagation private"
+NS=$LAUNCH
 
 : > "$JJP_GAME_LOG"
 if [ "$DETACH" = "1" ]; then
@@ -374,6 +443,7 @@ if [ "$DETACH" = "1" ]; then
     for _ in $(seq 1 "${JJP_LAUNCH_WAIT:-12}"); do
         sleep 1
         if report_wrong_key; then
+            probe_refused
             exit 7
         fi
         # A live MENU counts as up: on a multi-boot image the run sits in
@@ -391,12 +461,34 @@ if [ "$DETACH" = "1" ]; then
         # rather than claiming a launch that did not happen.
         echo "run_game.sh: the game did not stay up and did not report a key error."
         tail -n 6 "$JJP_GAME_LOG" 2>/dev/null | sed 's/^/  game: /'
+        # A game that asked to be restarted (the first-boot hostname exit 68,
+        # a settings restore) got past the envelope: its code ran, so the key
+        # opened it.  Only the probe reads it that way.
+        if probe_on && grep -q '^\[rig\] game exit \(43\|44\|68\) - restarting' "$JJP_GAME_LOG" 2>/dev/null; then
+            probe_say "accepted $(jjp_title)"
+            exit 0
+        fi
+        probe_say "failed $(jjp_title) the game did not stay up"
         exit 8
+    fi
+    if probe_on; then
+        # Up, and no H0007 yet.  The verdict comes at the first envelope
+        # call, about a second in; hold a few seconds more so a slow one is
+        # still read as the refusal it is.
+        for _ in $(seq 1 "${JJP_PROBE_HOLD:-4}"); do
+            sleep 1
+            if report_wrong_key; then
+                probe_refused
+                exit 7
+            fi
+        done
+        probe_say "accepted $(jjp_title)"
+        exit 0
     fi
     echo "launched detached; pid=$(cat "$JJP_PID_FILE") procs=$(jjp_game_count) selector=$(jjp_select_count)"
     # JJP's game is always on a window (Xephyr, or WSLg's :0); audio.sh set
     # the sound from PAD_AUDIO.
-    rigboard_post jjp 0 "$(cat "$JJP_PID_FILE")" "$(jjp_title)" "${PAD_TITLE:-}" 1 "${PAD_AUDIO:-0}"
+    rigboard_post jjp "$JJP_SLOT" "$(cat "$JJP_PID_FILE")" "$(jjp_title)" "${PAD_TITLE:-}" 1 "${PAD_AUDIO:-0}"
     echo "log: $JJP_GAME_LOG"
 else
     if [ -n "$CAP" ]; then

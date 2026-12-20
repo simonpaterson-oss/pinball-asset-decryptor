@@ -329,8 +329,9 @@ def same_picture(a, b):
     except OSError:
         return False
     from PIL import Image
+    from ...core.image import open_picture
     try:
-        with Image.open(a) as ia, Image.open(b) as ib:
+        with open_picture(a) as ia, open_picture(b) as ib:
             if ia.size != ib.size:
                 return False
             ia, ib = ia.convert("RGBA"), ib.convert("RGBA")
@@ -812,6 +813,7 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
             self._mark_change_scan(False)
             return
         self._mark_change_scan(True)
+        mfr = getattr(self, "mfr", None)
 
         def _work():
             from ...core import folder_match
@@ -821,11 +823,21 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
                 rel_set = set(rels)
                 snaps = {r for r in staged_originals.snapshot_rels(assets_path)
                          if r in rel_set}
-                to_hash = [r for r in rels if r not in snaps]
+                # Pictures decoded from a packed file have no baseline entry:
+                # only their .orig/ snapshot says they changed (PAD-2158).
+                try:
+                    decoded = set(mfr.decoded_image_dirs(assets_path)
+                                  if mfr else ())
+                except Exception:                        # noqa: BLE001
+                    decoded = set()
+                hashable = [r for r in rels
+                            if r.split("/", 1)[0] not in decoded]
+                to_hash = [r for r in hashable if r not in snaps]
                 changed = snaps | checksums.changed_rels(
                     assets_path, to_hash, baseline=baseline)
                 if baseline:
-                    foreign, twins = folder_match.foreign_twins(rels, baseline)
+                    foreign, twins = folder_match.foreign_twins(hashable,
+                                                                baseline)
             except Exception:                            # noqa: BLE001
                 changed = set()
 
@@ -2154,7 +2166,8 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         if key not in cache:
             try:
                 from PIL import Image
-                with Image.open(path) as im:
+                from ...core.image import open_picture
+                with open_picture(path) as im:
                     cache[key] = tuple(im.size)
             except Exception:                            # noqa: BLE001
                 cache[key] = None
@@ -2521,6 +2534,7 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
             "rep": shown_rep or "",
             "rep_name": os.path.basename(shown_rep) if shown_rep else "",
             "empty": empty, "keep": self._keep_row(rel),
+            "anim": self._anim_row(rel) if slot else None,
             "color": self._color_row(rel),
             "has_pick": bool(rep),
             "pixel": self._pixel_offered(rel) if slot else False,
@@ -2573,6 +2587,26 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         more = " and %d more" % (len(named) - 4) if len(named) > 4 else ""
         return "In %d scenes: %s%s" % (len(named), shown, more)
 
+    def _frame_of(self, rel):
+        """PAD-2211: the animation frame (:class:`flipbooks.Frame`) picture *rel* is, or None."""
+        if not rel or not self._scan_dir:
+            return None
+        try:
+            from ...plugins.stern import flipbooks
+            return flipbooks.frames_of(self._scan_dir).get(rel)
+        except Exception:                                # noqa: BLE001
+            log.exception("animation frames of %s", rel)
+            return None
+
+    def _anim_row(self, rel):
+        """``{text, count}`` for a picture that is one frame of an animation (Franken Pinball, PAD-2211: one
+        frame of the owlbear's hit, on screen for 1/15 of a second, "still never shows"), or None."""
+        fr = self._frame_of(rel)
+        if fr is None:
+            return None
+        from ...plugins.stern import flipbooks
+        return {"text": flipbooks.frame_words(fr), "count": fr.count}
+
     def _keep_row(self, rel):
         """Tk _image_refresh_keep_row: ``{on, text}`` or None (hidden). With theme 2 or later picked: that theme's own
         picture and tick (none for a picture it has not picked)."""
@@ -2587,9 +2621,10 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
                      or slot.abs_path)
         try:
             from PIL import Image
-            with Image.open(orig_path) as im:
+            from ...core.image import open_picture
+            with open_picture(orig_path) as im:
                 orig = im.size
-            with Image.open(rep) as im:
+            with open_picture(rep) as im:
                 new = im.size
         except Exception:                                # noqa: BLE001
             return None
@@ -2619,6 +2654,16 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
             return (mine + "PAD can't work out how big the game shows it%s (its scene can't be read), so it will be "
                     "written at no more than twice the original." % where)
         shown, written = tuple(cell["c"]), tuple(cell["w"] or new)
+        # PAD-2211: a kept 2400x1350 pick for a 356x384 frame drawn at 1.25 from the screen's middle is mostly
+        # off the glass, and nothing said so
+        off = ""
+        try:
+            from ...plugins.stern import flipbooks
+            off = flipbooks.off_screen_words(flipbooks.drawn_box(self._scan_dir, rel, written))
+        except Exception:                                # noqa: BLE001
+            off = ""
+        if off:
+            return mine + off
         if shown[0] > new[0] + 1 or shown[1] > new[1] + 1:
             return (mine + "With your layout as it is now, the game shows it up to %d×%d%s, so the game enlarges it "
                     "and it may look soft. A picture of at least %d×%d will look its sharpest." % (shown + (where,) + shown))
@@ -2719,6 +2764,7 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         Battle Select's grid picked again went back to 444x740)."""
         from ...core import staged_originals
         from PIL import Image
+        from ...core.image import open_picture
         kept = []
         for rel in rels:
             if self._can_keep_size(rel) and self._assignments.get(rel):
@@ -2731,9 +2777,9 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
             if not snap:
                 continue
             try:
-                with Image.open(snap) as im:
+                with open_picture(snap) as im:
                     orig = im.size
-                with Image.open(self._by_rel[rel].abs_path) as im:
+                with open_picture(self._by_rel[rel].abs_path) as im:
                     now = im.size
             except Exception:                            # noqa: BLE001
                 continue
@@ -3042,6 +3088,89 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         self.set(can_clear=live)
 
     # ------------------------------------------------------------------
+    # Replace animation… (PAD-2211)
+    # ------------------------------------------------------------------
+    @rpc
+    def from_animation(self, rel):
+        """Put a folder of numbered pictures into every frame of the animation picture *rel* is in, in play order
+        (names sorted so frame2 comes before frame10), each fitted into its frame keeping its shape."""
+        from ...core.image import REPLACEMENT_EXTS, open_picture
+        from ...plugins.stern import flipbooks
+        if self._is_running():
+            return 0
+        fr = self._frame_of(rel)
+        if fr is None:
+            return 0
+        title = "Replace animation"
+        folder = self._pick(self.window.ask_folder, "image_replacement",
+                            "Choose a folder with the %d pictures of %s" % (fr.count, fr.name))
+        if not folder:
+            return 0
+        folder = os.path.normpath(folder)
+        exts = tuple(e.lower() for e in REPLACEMENT_EXTS)
+        try:
+            names = [n for n in os.listdir(folder) if not n.startswith(".")
+                     and os.path.splitext(n)[1].lower() in exts
+                     and os.path.isfile(os.path.join(folder, n))]
+        except OSError:
+            names = []
+        names.sort(key=flipbooks.natural_key)
+        if not names:
+            compat.messagebox.showinfo(
+                title, "There are no pictures in that folder. Put the animation's frames in a folder of their own, "
+                       "numbered in play order (like hit01.png, hit02.png).")
+            return 0
+        rels = [r for r in fr.rels if r in self._by_rel]
+        use = names[:len(rels)]
+        lines = ["Put the %d pictures from\n%s\ninto the animation %s, in name order: %s first, %s last?"
+                 % (len(use), folder, fr.name, use[0], use[-1]),
+                 "Each one is fitted into its frame keeping its shape, with see-through edges where it does not "
+                 "fill it."]
+        if len(names) > len(rels):
+            lines.append("The animation has %d pictures, so the last %d file(s) are not used. The log names them."
+                         % (len(rels), len(names) - len(rels)))
+        elif len(names) < len(rels):
+            lines.append("The animation has %d pictures, so the last %d keep the game's own picture."
+                         % (len(rels), len(rels) - len(names)))
+        already = [r for r in rels[:len(use)] if self._assignments.get(r)]
+        if already:
+            lines.append("%d of those frames already have a replacement picked. It is swapped for the new one."
+                         % len(already))
+        if not compat.messagebox.askyesno(title, "\n\n".join(lines)):
+            return 0
+        sizes = {}
+        for r in rels[:len(use)]:
+            with open_picture(self._by_rel[r].abs_path) as im:
+                sizes[r] = im.size
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", fr.name) or "animation"
+        out_dir = os.path.join(self._scan_dir, ".animation_picks", safe)
+        try:
+            fitted = flipbooks.fit_frames([os.path.join(folder, n) for n in use],
+                                          fr._replace(rels=tuple(rels)), sizes, out_dir)
+        except Exception as exc:                         # noqa: BLE001
+            log.exception("Replace animation %s", fr.name)
+            compat.messagebox.showerror(title, "PAD could not fit those pictures into the animation: %s" % exc)
+            return 0
+        for r, path in fitted.items():
+            self._assignments[r] = path
+            self._keep_size.discard(r)
+            self._place_own.discard(r)
+        self._save_staged_changes()
+        self.log("Replace Images: animation %s: %d of its %d pictures replaced from %s (%s to %s), each fitted "
+                 "into its frame." % (fr.name, len(fitted), len(rels), folder, use[0], use[-1]), "info")
+        if len(names) > len(rels):
+            self.log("Replace Images: animation %s has %d pictures, so these files were not used: %s"
+                     % (fr.name, len(rels), self._folder_match_list(names[len(rels):])), "warning")
+        elif len(names) < len(rels):
+            self.log("Replace Images: animation %s: only %d files, so its last %d pictures stay the game's own."
+                     % (fr.name, len(names), len(rels) - len(names)), "warning")
+        self._refresh_image_list()
+        if self._current_rel in fitted:
+            self._render_preview(self._current_rel)
+        self._focus(list(fitted), rel if rel in fitted else next(iter(fitted)))
+        return len(fitted)
+
+    # ------------------------------------------------------------------
     # Replace from folder… (Tk _replace_from_folder, kind "image")
     # ------------------------------------------------------------------
     @staticmethod
@@ -3324,6 +3453,9 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         if iid not in self._by_rel:
             return []
         items.append({"label": "Choose replacement…", "act": "choose"})
+        fr = self._frame_of(iid)
+        if fr is not None:
+            items.append({"label": "Replace animation (%d pictures)…" % fr.count, "act": "animation"})
         if self._pixel_offered(iid):
             items.append({"label": "Edit pixels…", "act": "pixel_edit"})
         if self._replacement_targets([iid]):
@@ -3363,6 +3495,8 @@ class ImagesTab(TestTagMixin, ColourSaveMixin, FindOriginalsMixin, PixelEditMixi
         """Run a menu entry from :meth:`menu`."""
         if action == "choose":
             return self.choose(iid)
+        if action == "animation":
+            return self.from_animation(iid)
         if action == "pixel_edit":
             # PAD-1547: the page opens the Edit pixels window on it
             return {"pixel": iid} if self._pixel_offered(iid) else None

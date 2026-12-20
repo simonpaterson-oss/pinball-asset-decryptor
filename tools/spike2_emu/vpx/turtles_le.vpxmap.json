@@ -186,9 +186,7 @@
     "_": "edges the Data East script never sent, added by the patcher in the named sub",
     "LeftSlingShot_Slingshot": 71,
     "RightSlingShot_Slingshot": 70,
-    "portalentre_hit": 88,
-    "Trigger001_hit": 84,
-    "sw40a_Hit": 83
+    "portalentre_hit": 88
   },
   "switch_fakes": {
     "_": "mechs the table has no object for: none on this title (no motor end stops in its switch table)"
@@ -1130,14 +1128,15 @@
       ],
       "switch": 67,
       "why": "SKILL SHOT, high in the shooter lane below the wire (Ramp019): the game keeps the turtle select open, turtles cycling, until the launched ball crosses it (PAD-897)"
-    }
+    },
+    "PadRightRampExit": {"clone": "sw40a", "surface": "Ramp012", "at": [650, 70], "switch": 83, "why": "RAMP RIGHT EXIT, on the right ramp's run across the top, past the top of its climb: only a ball that made the whole ramp crosses it. It was a pulse 400 ms after RIGHT RAMP ENTER, so a ball that fell back down still counted as a ramp (PAD-2094)"}
   },
   "raw_coil_rewrite": {
     "_": "GLIDER DIVERTER SERVO 9/0 is a position, not on/off: its drive level reads as lamp 990 (PAD-2023)",
     "990": [9, 0]
   },
   "glider": {
-    "_": "PAD-2027: this table has no glider, but in attract the TMNT LE parks the van's ball on it (GLIDER LOCK OPTO 91), which ends its van cycle. The ball waits out of sight with 91 closed until the servo turns fully to a side (rig, turtles_le 1.59: 190 centred and 213 at Start both hold; 150 left, 230 right), then leaves by the van kicker",
+    "_": "PAD-2027: this table has no glider, but in attract the TMNT LE parks the van's ball on it (GLIDER LOCK OPTO 91), which ends its van cycle. The ball waits out of sight with 91 closed for good (PAD-2075, rig, turtles_le 1.59: letting it out when the servo turned gave an extra ball, and once 91 opened the game centred the glider and ignored the Action button for the rest of the ball)",
     "servo": 990,
     "opto": 91,
     "left_at_most": 158,
@@ -1187,11 +1186,13 @@
     ]
   },
   "van_door": {
-    "_": "PAD-2027: on the machine the game fires VAN DOOR before each attract set of three auto plunges, and each plunged ball goes into the van (rig, turtles_le 1.59). For open_ms after VAN DOOR, a ball going up past `trigger` goes into the van's upper section, as a shot ball does. Without it the attract balls ran round the playfield, the van never fed the glider and the attract van cycle never ended, so Start rarely took (the game takes Start only while all its balls are home) PAD-2066: the game fires VAN DOOR only once its attract balls reach the van (rig: none in 330 s with them kept out), so in attract (flippers dead) every ball going up the lane goes into the van; the door window applies in a game.",
+    "_": "PAD-2027: on the machine the game fires VAN DOOR before each attract set of three auto plunges, and each plunged ball goes into the van (rig, turtles_le 1.59). For open_ms after VAN DOOR, a ball going up past `trigger` goes into the van's upper section, as a shot ball does. Without it the attract balls ran round the playfield, the van never fed the glider and the attract van cycle never ended, so Start rarely took (the game takes Start only while all its balls are home) PAD-2066: the game fires VAN DOOR only once its attract balls reach the van (rig: none in 330 s with them kept out), so in attract (flippers dead) every ball going up the lane goes into the van; the door window applies in a game. PAD-2094: the game fires VAN DOOR only in attract, 0.7 s before each auto plunge; never in play, van multiball, ball search or Training (rig, turtles_le 1.59). So a door opened in a game takes one ball, within open_ms.",
     "trigger": "PadUpperShooter",
-    "open_ms": 14000
+    "open_ms": 3000
   },
   "repatch": [
+    {"absent": "' PAD: a Pizza Parlor shot lands on the lock without crossing VAN ENTER", "why": "a Pizza Parlor shot in Training sends out an extra ball and the van lets the shot ball back out, so two balls are in play", "since": "PAD-2079: a Pizza Parlor shot in Training no longer adds a ball"},
+    {"absent": "' PAD: the glider keeps the van's attract ball for good; the Action button only turns the glider", "why": "the glider lets an extra ball onto the playfield the first time the Action button turns it, then stops following the Action button", "since": "PAD-2075: the glider keeps the van's attract ball, so the Action button steers it all game"},
     {"absent": "' PAD: in attract every auto plunge goes into the van; in a game only while VAN DOOR is open", "why": "the van never catches a ball, so attract keeps shooting balls round the playfield and Start rarely takes", "since": "PAD-2066: attract balls go into the van without waiting for VAN DOOR"},
     {"absent": "' PAD: VAN DOOR opens the van to the plunger, as the machine's attract cycle needs", "why": "the game rarely starts: balls keep shooting out in attract and Start is ignored", "since": "PAD-2027: attract balls go into the van, so the game starts"},
     {"absent": "' PAD: the van lets its ball out onto the glider, where the game parks one before it takes a Start", "why": "the game never starts: balls keep shooting out and Start does nothing", "since": "PAD-2027: the van lets its ball out onto the glider, so the game takes a Start"},
@@ -1205,7 +1206,9 @@
     {"absent": "' PAD: the plunger key is the table's own plunger, the lockbar key the Action button (launch)", "why": "pulling its plunger fires the auto plunger at once instead of launching the ball", "since": "PAD-1281: the plunger key is the table's own plunger, the lockbar key the Action button"},
     {"absent": "Sub PadLairDisarm", "why": "its LAIR shot rolls past the post instead of stopping on it, so the game never counts it", "since": "PAD-1268: the LAIR ball rolls down its lane onto the LOWER LOCK post"},
     {"absent": "Sub PadVanRollIn(place)", "why": "its lock can stop lighting and call UPPER LOCK and LOWER LOCK a device malfunction", "since": "PAD-1116: the lock empties when the game holds its post"},
-    {"absent": "Sub PadUpperShooter_Hit", "why": "the turtle select keeps cycling after the ball is launched", "since": "PAD-897: the shooter lane's upper switch ends the turtle select"}
+    {"absent": "Sub PadUpperShooter_Hit", "why": "the turtle select keeps cycling after the ball is launched", "since": "PAD-897: the shooter lane's upper switch ends the turtle select"},
+    {"absent": "' PAD: the lock's lower section: a ball rolls over LOWER LOCK 2 onto LOWER LOCK 1, as on the machine", "why": "a ball let into the lock's lower section can leave without ever closing LOWER LOCK 1", "since": "PAD-2094: LOWER LOCK 2, then LOWER LOCK 1, in the machine's order"},
+    {"absent": "Sub PadRightRampExit_Hit", "why": "a right ramp shot that falls back down still counts as a ramp", "since": "PAD-2094: RAMP RIGHT EXIT only for a ball that made the whole ramp"}
   ],
   "preferred": false,
   "patcher_takes_map": true

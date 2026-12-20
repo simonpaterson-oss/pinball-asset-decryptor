@@ -1,0 +1,524 @@
+// PAD-2078 (DoomWalrus666): the Split Flipper Battle page under Play options. Two players at one machine, player 1 on
+// the left flipper and player 2 on the right, each picks a fighter and they fight three timed rounds. Everything here
+// is the owner's to change: fighters (names, colours, abilities, bios, portraits), places, rounds, the combo phase,
+// which shots are whose, and the music. The state is playopts.battle (plugins/stern/split_battle.py page_state).
+import { html, useState, useEffect, Card, Button, Check, Note, Select, Field, Modal, call, cx } from "../core/ui.js";
+
+const set = (path, v) => call("playopts.battle_set", path, v);
+const num = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; };
+
+function NumField({ value, path, width = 64, title, min, max }) {
+  return html`<${Field} sm type="number" width=${width} value=${String(value)} min=${min} max=${max} title=${title}
+    onCommit=${(v) => { if (num(v) !== value) set(path, num(v)); }} />`;
+}
+
+function FileBtn({ path, kind, file, label, tip }) {
+  const name = file ? file.split("/").pop() : "";
+  return html`<span class="row bt-file">
+    <${Button} size="xs" kind="ghost" icon=${kind === "music" || kind === "sound" ? "wave" : kind === "font" ? "text" : "image"}
+      title=${file ? "Choose another file." : tip || (kind === "picture" ? "Pick a picture of your own. With none, the card shows a plain panel in the fighter's color." : "Pick a WAV music file of your own. With none, the game's own music plays.")}
+      onClick=${() => call("playopts.battle_file", path, kind)}>${name || label}<//>
+    ${file ? html`<${Button} size="xs" kind="ghost" icon="x" title="Take this file off." onClick=${() => call("playopts.battle_file", path, kind, true)} />` : null}
+  </span>`;
+}
+
+function RoundsCard({ b }) {
+  const c = b.cfg;
+  return html`<${Card} cls="po-opt" title="Rounds">
+    <p class="po-does">A lit shot hurts the rival and fills your power bar. When a round's time is up the flippers stop
+      and the balls drain. Ball save is on all round.</p>
+    <table class="bt-rounds"><thead><tr><th></th><th>Seconds</th><th>Lit shots</th><th>How many</th><th>Move every</th>
+      <th>Balls</th><th>Add balls</th><th>At second</th></tr></thead>
+    <tbody>${c.rounds.map((r, i) => html`<tr key=${i}>
+      <td><b>Round ${i + 1}</b></td>
+      <td><${NumField} value=${r.seconds} path=${`rounds.${i}.seconds`} min=10 max=300 title="How long the round lasts." /></td>
+      <td><${Select} sm width=${150} value=${r.lit} options=${b.lit_kinds} onChange=${(v) => set(`rounds.${i}.lit`, v)}
+        title="All lit: every one of a player's shots is lit. A few, moving on: a few lit at a time, moving to others every few seconds. A few at random: a few lit at random, each hit lights others." /></td>
+      <td>${r.lit === "all" ? "-" : html`<${NumField} value=${r.count} path=${`rounds.${i}.count`} min=1 max=6 title="How many of each player's shots are lit at once." />`}</td>
+      <td>${r.lit === "rotate" ? html`<${NumField} value=${r.every} path=${`rounds.${i}.every`} min=3 max=60 title="Seconds before the lit shots move on." />` : "-"}</td>
+      <td><${NumField} value=${r.balls} path=${`rounds.${i}.balls`} min=1 max=4 title="Balls in play from the start of the round." /></td>
+      <td><${NumField} value=${r.add_balls} path=${`rounds.${i}.add_balls`} min=0 max=3 title="Balls added during the round." /></td>
+      <td>${r.add_balls ? html`<${NumField} value=${r.add_at} path=${`rounds.${i}.add_at`} min=0 max=${r.seconds} title="Seconds into the round when the balls are added." />` : "-"}</td>
+    </tr>`)}</tbody></table>
+    <h4 class="bt-h">Bonus shots</h4>
+    <p class="po-does">Some of each player's lit shots can be bonus shots. A hit on one does 2x or 3x the harm and
+      fills more of the power bar. A round can have 2x, 3x and 4x shots lit at the same time, each with its own look and
+      movement.</p>
+    <table class="bt-rounds"><thead><tr><th></th><th>Worth</th><th>How many</th><th>Look</th><th>Moves</th>
+      <th>Move every</th></tr></thead>
+    <tbody>${c.rounds.flatMap((r, i) => [["bonus", 2], ["bonus3", 3], ["bonus4", 4]].map(([g, x]) => html`<tr key=${`${i}-${g}`}>
+      <td>${x === 2 ? html`<b>Round ${i + 1}</b>` : ""}</td>
+      <td>${x}x</td>
+      <td><${NumField} value=${r[g]} path=${`rounds.${i}.${g}`} min=0 max=${b.bonus_max || 4}
+        title=${`How many of each player's lit shots are ${x}x bonus shots. 0 gives this round none.`} /></td>
+      ${r[g] ? html`
+      <td><${Select} sm width=${100} value=${r[`${g}_look`]} options=${b.bonus_looks || []}
+        title="How the shot's insert shows. Blinking flashes it fast. Fading glows it up and down. Strobe gives three quick flashes, then a rest. Heartbeat beats twice, then rests. Color and white swaps between the player's color and white. Chasing lights the bonus shots one at a time in turn."
+        onChange=${(v) => set(`rounds.${i}.${g}_look`, v)} /></td>
+      <td><${Select} sm width=${130} value=${r[`${g}_move`]} options=${b.bonus_moves || []}
+        title="Stay put: the shots stay where they are. Move when hit: a shot moves to another lit shot once it is hit. Move in time: they move every few seconds. Both: they do both."
+        onChange=${(v) => set(`rounds.${i}.${g}_move`, v)} /></td>
+      <td>${r[`${g}_move`] === "time" || r[`${g}_move`] === "both" ? html`<${NumField} value=${r[`${g}_every`]}
+        path=${`rounds.${i}.${g}_every`} min=2 max=60 title="Seconds before these shots move to other lit shots." />` : "-"}</td>`
+      : html`<td>-</td><td>-</td><td>-</td>`}
+    </tr>`))}</tbody></table>
+    ${c.rounds.map((r, i) => r.lit !== "all" && (r.bonus || 0) + (r.bonus3 || 0) + (r.bonus4 || 0) > r.count ? html`<p class="po-does" key=${`over-${i}`}>
+      Round ${i + 1} lights only ${r.count} shot${r.count === 1 ? "" : "s"} at a time, so it can't show
+      all ${(r.bonus || 0) + (r.bonus3 || 0) + (r.bonus4 || 0)} bonus shots. The 4x shots get the lit shots first, then the 3x.</p>` : null)}
+    <${SwapRows} b=${b} />
+  <//>`;
+}
+
+// PAD-2078 round 9 (DoomWalrus666): shots that belong to player 1 for a while, then player 2, back and forth
+function SwapRows({ b }) {
+  const c = b.cfg;
+  const first = [{ value: "1", label: "Player 1" }, { value: "2", label: "Player 2" }];
+  const toggle = (i, r, n, on) => set(`rounds.${i}.swap`, on ? [...r.swap, n] : r.swap.filter((x) => x !== n));
+  return html`<h4 class="bt-h">Shots that change hands</h4>
+    <p class="po-does">Tick shots to pass them back and forth between the players during a round. A ticked shot
+      belongs to one player for the seconds you set, then to the other. It stays lit in its holder's color and
+      blinks for 2 seconds before it changes hands.</p>
+    <table class="bt-rounds"><thead><tr><th></th><th>Shots</th><th>Seconds each</th><th>First</th></tr></thead>
+    <tbody>${c.rounds.map((r, i) => html`<tr key=${`swap-${i}`}>
+      <td><b>Round ${i + 1}</b></td>
+      <td><div class="bt-swap">${(b.shots || []).map((n) => html`<${Check} key=${n} label=${n}
+        checked=${(r.swap || []).includes(n)} title="Tick to pass this shot between the players in this round."
+        onChange=${(v) => toggle(i, r, n, v)} />`)}</div></td>
+      <td>${r.swap && r.swap.length ? html`<${NumField} value=${r.swap_every} path=${`rounds.${i}.swap_every`}
+        min=${b.swap_min || 2} max=${b.swap_max || 120} title="How many seconds a player holds these shots before they go to the other player." />` : "-"}</td>
+      <td>${r.swap && r.swap.length ? html`<${Select} sm width=${100} value=${String(r.swap_first)} options=${first}
+        title="Who holds these shots when the round starts." onChange=${(v) => set(`rounds.${i}.swap_first`, parseInt(v, 10))} />` : "-"}</td>
+    </tr>`)}</tbody></table>`;
+}
+
+function FightCard({ b }) {
+  const c = b.cfg;
+  const k = c.combo;
+  return html`<${Card} cls="po-opt" title="The fight">
+    <div class="po-kvs bt-kvs">
+      <span class="k">Health</span><span><${NumField} value=${c.health} path="health" min=20 max=1000 title="Each fighter's health at the start. Health carries from round to round." /></span>
+      <span class="k">Lit shot harm</span><span><${NumField} value=${c.damage} path="damage" min=1 max=50 title="Health the rival loses for each lit shot you hit." /></span>
+      <span class="k">Power per shot</span><span><${NumField} value=${c.power} path="power" min=5 max=100 title="How much of the power bar a lit shot fills, in percent. A full bar fires the ability by itself." /></span>
+      <span class="k">Auto quit</span><span><${NumField} value=${c.idle} path="idle" min=0 max=${b.idle_max || 120}
+        title="Ends the battle and the game when no flipper is pressed for this many seconds. 0 never ends it. The card gets a Battle Auto Quit row in the operator menu, starting at this value, so the operator can change it." />
+        <span class="small muted"> seconds</span></span>
+      <span class="k">Fighter size</span><span><${NumField} value=${c.size} path="size" min=${b.size_min || 100} max=${b.size_max || 200}
+        title="How tall the fighters stand during the battle. 200 makes them nearly as tall as the screen, 100 about half as tall. 200 by default." />
+        <span class="small muted"> %</span></span>
+      <span class="k">Round card</span><span><${NumField} value=${c.card} path="card" min=${b.card_min || 2} max=${b.card_max || 15}
+        title="How long each round's objectives stay on screen before the round starts: its time, its bonus shots and its balls. 5 seconds by default." />
+        <span class="small muted"> seconds</span></span>
+      <span class="k">Victory screen</span><span><${NumField} value=${c.victory} path="victory" min=${b.victory_min || 3} max=${b.victory_max || 30}
+        title="How long the victory screen stays up before the game ends and goes to the match. The players can still skip it with Action or both flippers. 8 seconds by default." />
+        <span class="small muted"> seconds</span></span>
+    </div>
+    <h4 class="bt-h">Combo phase, between rounds 2 and 3</h4>
+    <${Check} checked=${k.on} wrap label="Play the combo phase" title="The players take turns to copy a button combination, like L R L A. It shows for a moment, then hides, and the player enters it from memory. Each player gets a different one."
+      onChange=${(v) => set("combo.on", v)} />
+    ${k.on ? html`<div class="po-kvs bt-kvs">
+      <span class="k">Combos</span><span><${NumField} value=${k.count} path="combo.count" min=1 max=8 title="How many combinations each player gets." /></span>
+      <span class="k">First length</span><span><${NumField} value=${k.first} path="combo.first" min=2 max=8 title="Buttons in the first combination." /></span>
+      <span class="k">Longer by</span><span><${NumField} value=${k.grow} path="combo.grow" min=0 max=3 title="Buttons added each time both players have had a turn." /></span>
+      <span class="k">Seconds shown</span><span><${NumField} value=${k.show} path="combo.show" min=1 max=10 title="How long the combination shows before it hides." /></span>
+      <span class="k">Seconds to enter</span><span><${NumField} value=${k.seconds} path="combo.seconds" min=2 max=30 title="How long a player has to enter it once it hides." /></span>
+      <span class="k">Intro seconds</span><span><${NumField} value=${k.intro} path="combo.intro" min=0 max=15 title="Shows both players' portraits before the combos start, so they are ready. 0 skips it." /></span>
+      <span class="k">Pause between turns</span><span><${NumField} value=${k.pause} path="combo.pause" min=0 max=15 title="Seconds between turns to change places. The next player's portrait shows. 0 skips it." /></span>
+      <span class="k">Health back</span><span><${NumField} value=${k.heal} path="combo.heal" min=0 max=100 title="The player who makes more combinations gets back this much health, in percent of full health. A tie gives none." /></span>
+    </div>` : null}
+  <//>`;
+}
+
+// PAD-2078 round 15 (DoomWalrus666: "different font options for the authors for different parts of the mode");
+// round 16: the text's outline, and "a preview of the fonts" under them
+function FontsCard({ b }) {
+  const fonts = b.cfg.fonts || {};
+  const [png, setPng] = useState(null);
+  const key = JSON.stringify([fonts, b.cfg.outline, (b.cfg.fighters[0][0] || {}).color]);
+  useEffect(() => {
+    let live = true;
+    call("playopts.battle_font_preview").then((r) => { if (live) setPng(r || {}); });
+    return () => { live = false; };
+  }, [key]);
+  const tips = {
+    title: "The font of the big words: VS, the round titles, COMBO BATTLE and the winner's name.",
+    name: "The font of the fighters' names on every screen.",
+    text: "The font of everything else: bios, abilities, the round's objectives and the hints.",
+  };
+  return html`<${Card} cls="po-opt" title="Fonts">
+    <div class="po-kvs bt-kvs">${(b.font_parts || []).map((part) => {
+      const v = fonts[part.key] || "";
+      const own = v.startsWith("battle/");
+      const opts = own ? [{ value: v, label: "Your file: " + v.split("/").pop() }, ...(b.font_faces || [])] : (b.font_faces || []);
+      return html`<span class="k" key=${part.key + "k"}>${part.label}</span><span class="row bt-file" key=${part.key}>
+        <${Select} sm width=${220} value=${v} options=${opts} title=${tips[part.key] || ""}
+          onChange=${(x) => set(`fonts.${part.key}`, x)} />
+        <${FileBtn} path=${`fonts.${part.key}`} kind="font" file=${own ? v : ""} label="Font file…"
+          tip="Pick a font file of your own (TTF or OTF) for this part. It is kept in the project." />
+      </span>`;
+    })}
+      <span class="k">Outline</span><span><${Select} sm width=${220} value=${b.cfg.outline || "black"} options=${b.outlines || []}
+        title="The color of the thin edge drawn round the words on the screen, so they stand out from the pictures behind them. Black by default."
+        onChange=${(x) => set("outline", x)} /></span>
+    </div>
+    <p class="hint">Fonts listed are the ones on this computer. Impact is the default for titles and names.</p>
+    ${png && png.png ? html`<img class="bt-fontprev" src=${png.png} alt="The fonts as the battle shows them"
+      style="max-width:100%;margin-top:6px;border-radius:6px" />` : png && png.error ? html`<p class="hint">${png.error}</p>` : null}
+  <//>`;
+}
+
+function ShotsCard({ b }) {
+  const sides = b.cfg.sides;
+  const whose = (n) => (sides[0].shots.includes(n) ? 0 : sides[1].shots.includes(n) ? 1 : -1);
+  const opts = [{ value: "0", label: "Player 1" }, { value: "1", label: "Player 2" }, { value: "-1", label: "No one" }];
+  return html`<${Card} cls="po-opt" title="Whose shots">
+    <p class="po-does">Player 1 has the left flipper, so the shots on the right side are theirs. Player 2 has the shots
+      on the left. Their inserts light in the player's color.</p>
+    <div class="po-kvs bt-shots">${(b.shots || []).map((n) => html`
+      <span class="k" key=${n + "k"}>${n}${(b.one_colour || []).includes(n) ? html` <span class="small muted"
+        title="This shot's inserts have one color of their own. Lit, they glow in that color, not in the player's color.">(one color)</span>` : null}</span>
+      <span key=${n + "v"}><${Select} sm width=${110} value=${String(whose(n))} options=${opts}
+        onChange=${(v) => call("playopts.battle_shot", n, parseInt(v, 10))} /></span>`)}</div>
+  <//>`;
+}
+
+function PlacesCard({ b }) {
+  const locs = b.cfg.locations;
+  return html`<${Card} cls="po-opt" title="Places" extra=${locs.length < b.max_places ? html`<${Button} size="xs" icon="plus"
+      onClick=${() => set(`locations.${locs.length}`, { name: "NEW PLACE" })}>Add<//>` : null}>
+    <p class="po-does">After both fighters are picked, the players choose where they fight. The two fighters face each
+      other in front of it.</p>
+    ${locs.map((l, i) => html`<div class="row bt-place" key=${i}>
+      <${Field} sm width=${170} value=${l.name} maxLength=${20} onCommit=${(v) => { if (v !== l.name) set(`locations.${i}.name`, v); }} />
+      <${FileBtn} path=${`locations.${i}.picture`} kind="picture" file=${l.picture} label="Picture…"
+        tip="Pick a picture of the place. It fills the screen behind the fighters. With none, the card shows a city skyline." />
+      ${locs.length > 1 ? html`<${Button} size="xs" kind="ghost" icon="x" title="Remove this place." onClick=${() => set(`locations.${i}`, null)} />` : null}
+    </div>`)}
+  <//>`;
+}
+
+function MusicCard({ b }) {
+  const [mode, setMode] = useState("1");
+  const key = (k) => (mode === "1" ? k : `${k}@${mode}`);
+  return html`<${Card} cls="po-opt" title="Music">
+    <p class="po-does">Your own music for each part of the battle. A part with none plays the game's own music.</p>
+    <div class="row" style="gap:8px;margin:4px 0">
+      <span class="small muted">For</span>
+      <${Select} sm width=${180} value=${mode} options=${b.music_modes || []} onChange=${setMode}
+        title="Pick a music mode to give it music of its own. The operator's Music Mode setting picks which plays. A part with no file for that mode plays music mode 1's." />
+    </div>
+    <div class="po-kvs">${(b.music_slots || []).map((m) => html`
+      <span class="k" key=${m.key + "k"}>${m.label}</span>
+      <span key=${m.key + "v"}><${FileBtn} path=${`music.${key(m.key)}`} kind="music"
+        file=${(m.files || {})[mode] || (mode === "1" ? m.file : "")} label="Music…"
+        tip=${mode === "1" ? (m.tip || "") : "Pick a WAV music file for this music mode. With none, this part plays music mode 1's."} /></span>`)}</div>
+  <//>`;
+}
+
+// round 10 (DoomWalrus666: "a PREVIEW button next to each fighter"): the fight screen with this fighter and a rival.
+// Round 11 ("I need to be able to preview the portrait"): or the select screen with this fighter chosen, the portrait's
+// zoom and place beside it, drawn again on each change.
+function PreviewDialog({ b, side, index, start = "fight", onClose }) {
+  const other = b.cfg.fighters[1 - side] || [];
+  const mine = b.cfg.fighters[side] || [];
+  const [screen, setScreen] = useState(start);
+  const [rival, setRival] = useState(0);
+  const [place, setPlace] = useState(0);
+  const [got, setGot] = useState(null);
+  const f = mine[index] || {};
+  const at = (rest) => `fighters.${side}.${index}.${rest}`;
+  const key = JSON.stringify(screen === "select" ? [mine, b.cfg.sides[side], b.cfg.outline, b.cfg.fonts] : [f, other[rival], b.cfg.size, b.cfg.locations[place]]);
+  useEffect(() => {
+    let live = true;
+    setGot(null);
+    call("playopts.battle_preview", side, index, rival, place, screen).then((r) => { if (live) setGot(r || {}); });
+    return () => { live = false; };
+  }, [side, index, rival, place, screen, key]);
+  return html`<${Modal} xwide title=${"Preview: " + (f.name || "")} icon="image" onClose=${onClose}
+      footer=${html`<${Button} onClick=${onClose}>Close<//>`}>
+    <div class="row" style="gap:8px;margin-bottom:6px">
+      <span class="small muted">Show</span>
+      <${Select} sm width=${160} value=${screen} options=${[{ value: "fight", label: "Fight screen" }, { value: "select", label: "Select screen" }]}
+        onChange=${setScreen} title="Fight screen: this fighter against a rival, at their sizes. Select screen: the fighter cards with this fighter chosen, to frame its portrait." />
+    </div>
+    ${screen === "select" ? html`<div class="row" style="gap:8px;margin-bottom:6px">
+      ${f.picture && f.frame ? html`
+      <span class="small muted">Portrait zoom</span>
+      <${NumField} value=${f.frame.zoom} path=${at("frame.zoom")} width=${64} min=${b.zoom_min || 100} max=${b.zoom_max || 300}
+        title="Zooms into the portrait. 100 fills the card with the whole picture's middle. 100 by default." />
+      <span class="small muted">%  Across</span>
+      <${NumField} value=${f.frame.x} path=${at("frame.x")} width=${56} min=${0} max=${100}
+        title="Which part of the picture is in the middle of the card, from 0 (its left edge) to 100 (its right edge). 50 by default." />
+      <span class="small muted">Down</span>
+      <${NumField} value=${f.frame.y} path=${at("frame.y")} width=${56} min=${0} max=${100}
+        title="Which part of the picture is in the middle of the card, from 0 (its top) to 100 (its bottom). Lower it to show more of the head. 50 by default." />`
+      : html`<span class="small muted">This fighter has no portrait picture, so its card is a plain panel in its color.</span>`}
+    </div>` : html`<div class="row" style="gap:8px;margin-bottom:6px">
+      <span class="small muted">Against</span>
+      <${Select} sm width=${180} value=${String(rival)} options=${other.map((o, i) => ({ value: String(i), label: o.name }))}
+        onChange=${(v) => setRival(parseInt(v, 10))} title="The rival shown on the other side." />
+      <span class="small muted">In front of</span>
+      <${Select} sm width=${180} value=${String(place)} options=${b.cfg.locations.map((l, i) => ({ value: String(i), label: l.name }))}
+        onChange=${(v) => setPlace(parseInt(v, 10))} title="The place shown behind the fighters." />
+      <span class="small muted">Size</span>
+      <${NumField} value=${f.size} path=${`fighters.${side}.${index}.size`} width=${64} min=${b.fsize_min || 50} max=${b.fsize_max || 150}
+        title="Makes this fighter bigger or smaller than the others. 100 by default." />
+      <span class="small muted">%</span>
+    </div>`}
+    ${got && got.error ? html`<${Note} kind="warn">${got.error}<//>`
+      : got && got.png ? html`<img src=${got.png} alt="" style="width:100%;display:block;border-radius:4px" />`
+      : html`<p class="hint">Drawing the ${screen === "select" ? "select" : "fight"} screen…</p>`}
+    <p class="hint">${screen === "select"
+      ? "The cards are cut from the portrait as they are on the machine. The big card on the right is the chosen fighter."
+      : "The fighters stand as they do in the battle, at their first standing frame. A fighter with no standing animation shows its portrait."}</p>
+  <//>`;
+}
+
+export function FightersDialog({ b, onClose }) {
+  const [side, setSide] = useState(0);
+  const [preview, setPreview] = useState(-1);
+  const [previewOn, setPreviewOn] = useState("fight");
+  const open = (i, screen) => { setPreviewOn(screen); setPreview(i); };
+  const list = b.cfg.fighters[side] || [];
+  const ab = b.abilities || [];
+  const kindOpts = ab.map((a) => ({ value: a.key, label: a.label }));
+  const at = (i, rest) => `fighters.${side}.${i}.${rest}`;
+  return html`<${Modal} xwide title="Fighters" icon="star" onClose=${onClose}
+      footer=${html`<${Button} onClick=${onClose}>Close<//>`}>
+    <div class="row bt-sides" role="tablist">
+      ${[0, 1].map((k) => html`<${Button} key=${k} size="sm" kind=${side === k ? "primary" : ""} onClick=${() => setSide(k)}>
+        Player ${k + 1}: ${b.cfg.sides[k].title}<//>`)}
+      <span class="grow"></span>
+      ${list.length < b.max_fighters ? html`<${Button} size="sm" icon="plus"
+        onClick=${() => set(`fighters.${side}.${list.length}`, { name: "NEW FIGHTER", color: side ? "#ff4040" : "#40a0ff" })}>Add fighter<//>` : null}
+    </div>
+    <div class="row" style="gap:8px;margin:6px 0">
+      <span class="small muted">Title on the select screen</span>
+      <${Field} sm width=${260} value=${b.cfg.sides[side].title} maxLength=${28}
+        onCommit=${(v) => { if (v !== b.cfg.sides[side].title) set(`sides.${side}.title`, v); }} />
+    </div>
+    <div class="bt-fighters">${list.map((f, i) => {
+      const a = ab.find((x) => x.key === f.ability.kind) || {};
+      return html`<div class="bt-fighter" key=${side + "-" + i} style=${`border-left:6px solid ${f.color}`}>
+        <div class="row" style="gap:6px">
+          <input type="color" class="bt-color" value=${f.color} title="The fighter's color: its frame, its health and power bars, and its player's inserts."
+            onChange=${(e) => set(at(i, "color"), e.target.value)} />
+          <${Field} sm width=${150} value=${f.name} maxLength=${14} title="The fighter's name, as the screen shows it."
+            onCommit=${(v) => { if (v !== f.name) set(at(i, "name"), v); }} />
+          <${Field} sm width=${220} value=${f.sub} maxLength=${60} placeholder="Film and year" title="The line under the name."
+            onCommit=${(v) => { if (v !== f.sub) set(at(i, "sub"), v); }} />
+          <${FileBtn} path=${at(i, "picture")} kind="picture" file=${f.picture} label="Portrait…" />
+          <span class="grow"></span>
+          <${Button} size="xs" kind="ghost" icon="eye" title="Shows the fight screen with this fighter and a rival at their sizes in the battle."
+            onClick=${() => open(i, "fight")}>Preview<//>
+          ${list.length > 1 ? html`<${Button} size="xs" kind="ghost" icon="x" title="Remove this fighter." onClick=${() => set(`fighters.${side}.${i}`, null)} />` : null}
+        </div>
+        <div class="row bt-swatches">
+          <span class="small muted">Quick colors</span>
+          ${(b.colour_presets || []).map((c) => html`<button type="button" key=${c.value}
+            class=${cx("bt-swatch", (f.color || "").toLowerCase() === c.value && "on")} style=${`background:${c.value}`}
+            title=${`${c.label}. These 12 colors stay easy to tell apart on the playfield inserts, even side by side.`}
+            onClick=${() => set(at(i, "color"), c.value)}></button>`)}
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <${Field} sm width=${150} value=${f.ability.name} maxLength=${16} title="The ability's name, as the screen shows it."
+            onCommit=${(v) => { if (v !== f.ability.name) set(at(i, "ability.name"), v); }} />
+          <${Select} sm width=${160} value=${f.ability.kind} options=${kindOpts} title=${a.does ? a.does.replace("{v}", f.ability.value) : ""}
+            onChange=${(v) => set(at(i, "ability.kind"), v)} />
+          ${a.hi ? html`<${NumField} value=${f.ability.value} path=${at(i, "ability.value")} min=${a.lo} max=${a.hi} title=${"How strong: " + a.unit + "."} />
+            <span class="small muted">${a.unit}</span>` : null}
+          <span class="small muted bt-does">${a.does ? a.does.replace("{v}", f.ability.value) : ""}</span>
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <span class="small muted">Size</span>
+          <${NumField} value=${f.size} path=${at(i, "size")} width=${64} min=${b.fsize_min || 50} max=${b.fsize_max || 150}
+            title="Makes this fighter bigger or smaller than the others during the battle, so Ghidorah can stand taller than Godzilla. 100 is the battle's Fighter size. The biggest fighter is kept to the screen's height and the others shrink with it. 100 by default." />
+          <span class="small muted">%</span>
+          ${f.picture && f.frame ? html`
+          <span class="small muted" style="margin-left:12px">Portrait zoom</span>
+          <${NumField} value=${f.frame.zoom} path=${at(i, "frame.zoom")} width=${64} min=${b.zoom_min || 100} max=${b.zoom_max || 300}
+            title="Zooms into the portrait. 100 fills the card with the whole picture's middle. 100 by default." />
+          <span class="small muted">%  Across</span>
+          <${NumField} value=${f.frame.x} path=${at(i, "frame.x")} width=${56} min=${0} max=${100}
+            title="Which part of the picture is in the middle of the card, from 0 (its left edge) to 100 (its right edge). 50 by default." />
+          <span class="small muted">Down</span>
+          <${NumField} value=${f.frame.y} path=${at(i, "frame.y")} width=${56} min=${0} max=${100}
+            title="Which part of the picture is in the middle of the card, from 0 (its top) to 100 (its bottom). Lower it to show more of the head. 50 by default." />
+          <${Button} size="xs" kind="ghost" icon="eye" title="Shows the fighter select screen with this portrait as the machine cuts it. You can change the zoom and place there and see each change."
+            onClick=${() => open(i, "select")}>Preview<//>` : null}
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <span class="small muted" title="How the fighter looks on the fight screen. With no file, its portrait stands there and moves.">On screen</span>
+          <${FileBtn} path=${at(i, "sprite.idle")} kind="sprite" file=${f.sprite.idle} label="Standing…"
+            tip="Pick how the fighter looks while it waits: a picture, an animated GIF or a short video clip. It plays over and over." />
+          <${FileBtn} path=${at(i, "sprite.hit")} kind="sprite" file=${f.sprite.hit} label="Hit…"
+            tip="Pick what the fighter does when it hits a lit shot: a picture, an animated GIF or a short video clip. It plays once." />
+          <${FileBtn} path=${at(i, "sprite.special")} kind="sprite" file=${f.sprite.special} label="Special…"
+            tip="Pick what the fighter does when it uses its ability: a picture, an animated GIF or a short video clip. It plays once." />
+          <span class="small muted">Hold</span>
+          <${NumField} value=${f.sprite.hold} path=${at(i, "sprite.hold")} width=${52} min=${b.hold_min || 1} max=${b.hold_max || 6}
+            title="How many seconds the special move stays on screen. A longer animation still plays to its end. 2 by default." />
+          <span class="small muted">s</span>
+          <${Check} checked=${f.sprite.shake} label="Shake" title="Makes the fighter shake while its special move is on screen. On by default."
+            onChange=${(v) => set(at(i, "sprite.shake"), v)} />
+          <${FileBtn} path=${at(i, "sprite.hurt")} kind="sprite" file=${f.sprite.hurt} label="Hurt…"
+            tip="Pick how the fighter looks when the rival hits it: a picture, an animated GIF or a short video clip. It shows for about a second. With none, the fighter flashes red." />
+          <${NumField} value=${f.sprite.fps} path=${at(i, "sprite.fps")} width=${56} min=${0} max=${30}
+            title="Frames a second for the fighter's animations. 0 plays each file at its own speed." />
+          <span class="small muted">fps</span>
+          <${Check} checked=${f.sprite.flip} label="Mirror" title="Flips the fighter's animations left to right, so it faces its rival."
+            onChange=${(v) => set(at(i, "sprite.flip"), v)} />
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <${FileBtn} path=${at(i, "intro")} kind="video" file=${f.intro} label="Intro video…"
+            tip="Pick a video that plays full screen, with its sound, when this fighter is picked. Player 1's plays first, then player 2's. Up to 30 seconds. Pressing both flippers together skips it." />
+          <${FileBtn} path=${at(i, "sound_special")} kind="sound" file=${f.sound_special} label="Special move sound…"
+            tip="Pick a WAV sound that plays when this fighter uses its special move." />
+          <${FileBtn} path=${at(i, "sound_win")} kind="sound" file=${f.sound_win} label="Victory sound…"
+            tip="Pick a WAV sound that plays when this fighter wins the battle." />
+          <${FileBtn} path=${at(i, "sound_pick")} kind="sound" file=${f.sound_pick} label="Pick sound…"
+            tip="Pick a WAV sound that plays when a player picks this fighter on the select screen." />
+        </div>
+        <div class="row" style="margin-top:4px">
+          <${Field} sm width="100%" value=${f.bio} maxLength=${180} placeholder="A short bio for the select screen"
+            onCommit=${(v) => { if (v !== f.bio) set(at(i, "bio"), v); }} />
+        </div>
+      </div>`;
+    })}</div>
+    ${preview >= 0 && preview < list.length ? html`<${PreviewDialog} b=${b} side=${side} index=${preview} start=${previewOn} onClose=${() => setPreview(-1)} />` : null}
+  <//>`;
+}
+
+// round 18 (DoomWalrus666: "Allies - 3 per side to choose from, each player picks 1"; "a tournament, 1 character per
+// round"): the allies each player picks from, and the tournament entry on the start menu
+function ExtrasCard({ b, onAllies }) {
+  const c = b.cfg;
+  return html`<${Card} cls="po-opt" title="Allies and tournament">
+    <${Check} checked=${c.allies_on} wrap label="Allies"
+      title="After picking a fighter, each player picks an ally. The ally comes in by itself to help, when its trigger happens. The card gets a Battle Allies row in the operator menu (On by default)."
+      onChange=${(v) => set("allies_on", v)} />
+    ${c.allies_on ? html`<div class="row po-coop-btns">
+      <${Button} size="sm" icon="list" onClick=${onAllies}
+        title="The allies each player picks from: names, colors, what they do and when they come in.">Allies…<//>
+      <span class="small muted">${c.allies[0].length} for player 1, ${c.allies[1].length} for player 2</span>
+    </div>` : null}
+    <${Check} checked=${c.tournament} wrap label="Tournament"
+      title="Adds a Battle Tournament entry next to the battle on the start menu. Each player picks 3 fighters in order and uses one per round. Health is full again each round, and the player who wins more rounds wins. The card gets a Battle Tournament row in the operator menu (On by default)."
+      onChange=${(v) => set("tournament", v)} />
+  <//>`;
+}
+
+export function AlliesDialog({ b, onClose }) {
+  const [side, setSide] = useState(0);
+  const list = b.cfg.allies[side] || [];
+  const kinds = b.ally_kinds || [];
+  const trigs = b.triggers || [];
+  const kindOpts = kinds.map((a) => ({ value: a.key, label: a.label }));
+  const trigOpts = trigs.map((t) => ({ value: t.key, label: t.label }));
+  const at = (i, rest) => `allies.${side}.${i}.${rest}`;
+  return html`<${Modal} wide title="Allies" icon="star" onClose=${onClose}
+      footer=${html`<${Button} onClick=${onClose}>Close<//>`}>
+    <div class="row bt-sides" role="tablist">
+      ${[0, 1].map((k) => html`<${Button} key=${k} size="sm" kind=${side === k ? "primary" : ""} onClick=${() => setSide(k)}>
+        Player ${k + 1}: ${b.cfg.sides[k].title}<//>`)}
+      <span class="grow"></span>
+      ${list.length < (b.max_allies || 3) ? html`<${Button} size="sm" icon="plus"
+        onClick=${() => set(`allies.${side}.${list.length}`, { name: "NEW ALLY", color: side ? "#ff8040" : "#40ffc0" })}>Add ally<//>` : null}
+    </div>
+    <p class="hint">With one ally, it joins without a pick. With none, that player fights alone.</p>
+    <div class="bt-fighters">${list.map((a, i) => {
+      const k = kinds.find((x) => x.key === a.kind) || {};
+      const t = trigs.find((x) => x.key === a.trigger) || {};
+      return html`<div class="bt-fighter" key=${side + "-" + i} style=${`border-left:6px solid ${a.color}`}>
+        <div class="row" style="gap:6px">
+          <input type="color" class="bt-color" value=${a.color} title="The ally's color on its card and when it comes in."
+            onChange=${(e) => set(at(i, "color"), e.target.value)} />
+          <${Field} sm width=${150} value=${a.name} maxLength=${14} title="The ally's name, as the screen shows it."
+            onCommit=${(v) => { if (v !== a.name) set(at(i, "name"), v); }} />
+          <${FileBtn} path=${at(i, "picture")} kind="picture" file=${a.picture} label="Picture…"
+            tip="Pick a picture of the ally. With none, its card shows its color and name." />
+          <${FileBtn} path=${at(i, "sound")} kind="sound" file=${a.sound} label="Sound…"
+            tip="Pick a WAV sound that plays when the ally comes in." />
+          <span class="grow"></span>
+          <${Button} size="xs" kind="ghost" icon="x" title="Remove this ally." onClick=${() => set(`allies.${side}.${i}`, null)} />
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <span class="small muted">Does</span>
+          <${Select} sm width=${160} value=${a.kind} options=${kindOpts} onChange=${(v) => set(at(i, "kind"), v)} />
+          ${k.hi ? html`<${NumField} value=${a.value} path=${at(i, "value")} min=${k.lo} max=${k.hi} title=${"How strong: " + k.unit + "."} />
+            <span class="small muted">${k.unit}</span>` : null}
+          <span class="small muted bt-does">${k.does ? k.does.replace("{v}", a.value) : ""}</span>
+        </div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <span class="small muted">Comes in</span>
+          <${Select} sm width=${160} value=${a.trigger} options=${trigOpts} onChange=${(v) => set(at(i, "trigger"), v)} />
+          ${t.hi ? html`<${NumField} value=${a.tvalue} path=${at(i, "tvalue")} min=${t.lo} max=${t.hi} title=${t.unit} />
+            <span class="small muted">${t.unit}</span>` : null}
+          <span class="small muted">Times</span>
+          <${NumField} value=${a.uses} path=${at(i, "uses")} width=${52} min=${b.uses_min || 1} max=${b.uses_max || 3}
+            title="How many times the ally comes in during one battle." />
+          <span class="small muted bt-does">${t.when ? t.when.replace("{v}", a.tvalue) : ""}</span>
+        </div>
+      </div>`;
+    })}</div>
+  <//>`;
+}
+
+export function BattlePage({ p }) {
+  const b = p.battle || {};
+  const [fighters, setFighters] = useState(false);
+  const [allies, setAllies] = useState(false);
+  if (!b.offered) return html`<${Note}>The split flipper battle is not offered for this card's game.<//>`;
+  if (b.error) return html`<${Note} kind="warn">${b.error}<//>`;
+  const c = b.cfg;
+  return html`<div class="po-sub-grid">
+    <div class="po-col">
+      <${Card} cls="po-opt goto-battle" title="Split Flipper Battle">
+        <p class="po-does">Two players share one game, one flipper each, and fight as kaiju over three rounds. It is a
+          new entry on the start menu's Challenge list.</p>
+        <${Check} checked=${b.on} wrap label="Split Flipper Battle on the card" onChange=${(v) => call("playopts.battle_set_on", v)} />
+        ${b.on && (b.problems || []).length ? html`<${Note} kind="warn">${b.problems[0]}<//>` : null}
+        <div class="row" style="gap:8px;margin-top:6px">
+          <span class="small muted">Name on the Challenge list</span>
+          <${Field} sm width=${220} value=${c.title} maxLength=${28} onCommit=${(v) => { if (v !== c.title) set("title", v); }} />
+        </div>
+        <div class="row" style="gap:8px;margin-top:6px">
+          <span class="small muted">Loading picture</span>
+          <${FileBtn} path="loading" kind="picture" file=${c.loading} label="Choose a picture…"
+            tip="Shows your picture full screen from the moment the battle is picked until it is ready to play. With none, the fighter select comes up as soon as it can." />
+          ${c.loading ? html`<span class="row" style="gap:4px"><${NumField} value=${c.loading_secs} path="loading_secs" min=${b.loading_min || 0} max=${b.loading_max || 10}
+            title="The least time the loading picture stays up. It stays longer while the battle is still getting ready. 2 seconds by default." />
+            <span class="small muted"> seconds</span></span>` : null}
+        </div>
+        <div class="row" style="gap:8px;margin-top:6px">
+          <span class="small muted">Victory building</span>
+          <${FileBtn} path="building" kind="picture" file=${c.building} label="Choose a picture…"
+            tip="Shows your picture as the building the loser is knocked through on the victory screen. It breaks apart and burns. With none, a built-in city building is used. A tall picture works best." />
+        </div>
+        <div class="row po-coop-btns">
+          <${Button} size="sm" icon="list" onClick=${() => setFighters(true)}
+            title="The fighters each player picks from: names, colors, abilities, bios and portraits.">Fighters…<//>
+          <${Button} size="sm" kind="ghost" icon="undo" onClick=${() => call("playopts.battle_reset")}
+            title="Put back the game's own fighters, places and rounds. Your picture and music files stay in the project.">Back to the preset<//>
+        </div>
+        <div class="row po-coop-btns">
+          <${Button} size="sm" kind="ghost" icon="save" onClick=${() => call("playopts.battle_export")}
+            title="Saves every battle setting to one file, with the pictures, videos and music they use. Load it in another project to get the same battle there.">Save to a file…<//>
+          <${Button} size="sm" kind="ghost" icon="folder" onClick=${() => call("playopts.battle_import")}
+            title="Replaces these battle settings with ones saved to a file, pictures, videos and music included. Shots this game doesn't have are left out.">Load from a file…<//>
+        </div>
+        <p class="hint">An ability fires by itself the moment its power bar is full. ${c.fighters[0].length} fighters for player 1, ${c.fighters[1].length} for player 2.</p>
+      <//>
+      <${RoundsCard} b=${b} />
+      <${FightCard} b=${b} />
+      <${ExtrasCard} b=${b} onAllies=${() => setAllies(true)} />
+      <${FontsCard} b=${b} />
+    </div>
+    <div class="po-col">
+      <${ShotsCard} b=${b} />
+      <${PlacesCard} b=${b} />
+      <${MusicCard} b=${b} />
+    </div>
+    ${fighters ? html`<${FightersDialog} b=${b} onClose=${() => setFighters(false)} />` : null}
+    ${allies ? html`<${AlliesDialog} b=${b} onClose=${() => setAllies(false)} />` : null}
+  </div>`;
+}

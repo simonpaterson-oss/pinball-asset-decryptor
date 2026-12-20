@@ -236,6 +236,44 @@ _CONVERT_EXPLAIN = (
     "you have changed since. The time left is measured as it goes.")
 
 
+def runtime_arm_lines(facts):
+    """The log lines for what PAD-Runtime's setup check just put right
+    (PAD-2227): setupcheck.sh's ``armreg`` and ``armboot`` keys."""
+    facts = facts or {}
+    lines = []
+    if facts.get("armreg") == "1":
+        lines.append("[emulate] PAD-Runtime had no handler for 32-bit ARM "
+                     "programs (WSL had restarted), so it registered its own.")
+    if facts.get("armboot") == "1":
+        lines.append("[emulate] PAD-Runtime now registers that handler itself "
+                     "every time WSL starts.")
+    return lines
+
+
+def start_failure_text(guest, rc):
+    """PAD-2227: the tab's words for a watch.sh that exited *rc* before the
+    game came up.  *guest* is what followed its ``[guest]`` tags: the first
+    sentences of that (the detail lines it indents stay in the log), else a
+    plain "it stopped"."""
+    words = " ".join(g.strip() for g in guest
+                     if g.strip() and not g.startswith("  "))
+    words = re.sub(r"\s+", " ", words).strip()
+    if not words:
+        return ("The emulator stopped before the game started (exit %d). "
+                "The log has the details." % rc)
+    out = ""
+    for part in re.split(r"(?<=[.:])\s+", words):
+        if out and len(out) + len(part) > 240:
+            break
+        part = part[0].upper() + part[1:]
+        if part.endswith(":"):
+            part = part[:-1] + "."
+        out = (out + " " + part).strip()
+    if not out.endswith("."):
+        out += "."
+    return "The emulator did not start. %s The log has the rest." % out
+
+
 def _state_kind(text):
     """The chip colour for a State word (the Tk cell had one colour)."""
     if text in ("Game running",):
@@ -247,6 +285,17 @@ def _state_kind(text):
     if text == "At Tech Alerts":
         return "info"
     return "acc"
+
+
+#: The Stern box's screen on a Mac (padbox.sh, Spike 2 and Spike 3 alike).
+#: Port 5902, never 5900: that is macOS's own Screen Sharing port, so Screen
+#: Sharing refuses vnc://localhost:5900 as "your own screen" (PAD-2189).
+STERN_BOX_VNC_URL = "vnc://:pinball@localhost:5902"
+
+
+def _on_mac():
+    """macOS: the emulator runs in a container there (PAD-2186)."""
+    return sys.platform == "darwin"
 
 
 class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, TabService):
@@ -352,6 +401,9 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         self._clip_merger = None          # PAD-827: the run's clip sightings, folded in
         self._elog_init()                 # PAD-1071: the Sound and video log
         self._last_up = False
+        self._up_seen = False           # PAD-2227: up since the last Start
+        self._stop_asked = False        # PAD-2227: Stop pressed since then
+        self._start_error = ""          # PAD-2227: a start that died, and why
         self._last_info = None
         self._starting = False
         self._runtime_noted = False
@@ -468,7 +520,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             slots_sum=("The slots appear with the next status poll."
                        if _slots_here() else _SLOTS_NEED_ROOT),
             game=None, which=None, mains_note="", not_card="",
-            assets="", ovr_hint=rig.OVR_OFF, ovr_refused=False,
+            assets="", ovr_hint=rig.OVR_OFF, ovr_refused=False, left_off_notes=[],
             cache=None, rename=None, gdisp=None, gms=None)
         self._run_label(False, False)
         # The panel wrote the control file at build so it exists before a
@@ -754,6 +806,14 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             if not visible and self._rig_asleep():
                 self._spike3_probed = None
                 return
+            if _on_mac():
+                # PAD-2186: the container cannot be asked, so the app reads
+                # the card itself - the box would otherwise try to build its
+                # guest from it and fail in debugfs
+                is3, why = rig.spike3_here(path)
+                if is3 is not None:
+                    self._post(self._spike3_apply, path, is3, why)
+                return
             try:
                 cmd = rig.spike3_cmd(path)
             except Exception:                            # noqa: BLE001
@@ -883,7 +943,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             # its 60 GB into the Spike 2 card cache helps nothing (PAD-1090)
             try:
                 from ...plugins.stern import spike3 as _s3
-                if _s3.is_spike3_card(path):
+                if _s3.is_spike3_card(path):  # parity: Spike 3 cards are not cached like Spike 2 ones
                     return
             except Exception:                            # noqa: BLE001
                 pass
@@ -1126,8 +1186,20 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         # hover (must survive #4).
         self.set(assets=assets, ovr_hint=text, ovr_refused=False,
                  scene_edits_offer=bool(assets) and self._project_has_scene_edits(assets),
-                 leave_out_offer=self._leave_out_offer(assets))
+                 leave_out_offer=self._leave_out_offer(assets),
+                 left_off_notes=self._left_off_notes(assets))
         self._refresh_colour_note()
+
+    def _left_off_notes(self, assets):
+        """PAD-2206: with the project's edits run on top, the files a run leaves out because their Service menu
+        row is not ticked (music modes, audio profiles), said before Start rather than only in the run's log."""
+        if not assets or not self.emulate_overrides_var.get() or not os.path.isdir(assets):
+            return []
+        from ...plugins.stern import sound_modes
+        try:
+            return sound_modes.left_off_notes(assets)
+        except Exception:                                # noqa: BLE001 - the note just isn't shown
+            return []
 
     def _refresh_colour_note(self):
         """PAD-305: offer "stock colours" only while the project has a color
@@ -1198,7 +1270,9 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                 modes_on = bool(fn())
             except Exception:                            # noqa: BLE001
                 modes_on = False
-        return rig.ovr_carries(n, scenes, modes_on, scenes_on=self._scene_edits_on())
+        # PAD-2115: a Spike 3 set always carries the Scenes tab's edits (no tick for them there)
+        return rig.ovr_carries(n, scenes, modes_on,
+                               scenes_on=self._scene_edits_on() or self._spike3_era())
 
     def _overrides_wanted(self):
         if not self.emulate_overrides_var.get() or self._assets_var is None:
@@ -1470,6 +1544,8 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                     self._setup_deferred = True
                     return
                 facts = rig.setup_state()
+                for line in runtime_arm_lines(facts):
+                    self._post(lambda line=line: self.log(line))
                 if sys.platform == "win32":
                     # warm the launch's account answer here, off the UI
                     # loop: launch_as_root() is asked from the loop (the
@@ -3088,6 +3164,8 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         return {
             "up": bool(self._last_up),
             "busy": bool(self._starting or self._stopping),
+            # PAD-2227: why the last Start ended before the game came up
+            "error": self._start_error,
             "overrides": self._overrides_wanted() is not None,
             "card": self._card(),
             "rig": rig.rig_available(),
@@ -3296,6 +3374,11 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         if self._starting or self._stopping:
             self._refuse_start("the emulator is already starting or stopping")
             return
+        # PAD-2166: an earlier Start's refusal ("the preparation was canceled")
+        # is old news once this one begins; one of this Start's own shows again
+        if getattr(self, "_last_refusal", ""):
+            self._last_refusal = ""
+            self._post(self._overrides_paint)
         try:            # PAD-1198: a Stop the last run's window left behind
             os.remove(stop_req_file())
         except OSError:
@@ -3357,6 +3440,11 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         self.set(screen_live="")
         self._run_label(False, True)
         self._set("state", "Starting…")
+        self._up_seen = self._stop_asked = False
+        if self._start_error:
+            if self.get("hint") == self._start_error:
+                self._hint("")
+            self._start_error = ""
         src = self._source_env()
         if src is None:
             self._starting = False
@@ -3482,10 +3570,13 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             self._post(lambda: (self._run_label(False, True),
                                 self._poll_soon()))
             box = {}
+            guest = []          # PAD-2227: what a start that died says
             try:
                 for raw in self._proc.stdout:
                     line = raw.decode("utf-8", "replace").rstrip()
                     self._log("[emulate] " + line)
+                    if line.startswith("[guest]"):
+                        guest.append(line[len("[guest]"):])
                     prog = rig.card_copy_progress(line)
                     building = rig.box_build_line(line, box)
                     if building is not None and prog is None:
@@ -3512,8 +3603,22 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             except Exception:                            # noqa: BLE001
                 pass
             finally:
+                proc, rc = self._proc, None
+                try:
+                    rc = proc.wait(timeout=10) if proc is not None else None
+                except Exception:                        # noqa: BLE001
+                    rc = None
                 self._proc = None
                 self._copying = None
+                # PAD-2227: watch.sh gave up before the game came up (the guest
+                # could not start a program, a refusal of its own). Say why on
+                # the tab instead of going quietly back to "Not running".
+                if rc and not self._up_seen and not self._last_up and \
+                        not (self._stopping or self._stop_asked or self._stopped):
+                    why = start_failure_text(guest, rc)
+                    self._start_error = why
+                    self._refuse_start(why)
+                    self._post(lambda: self._hint(why))
                 # a launch that ended before the rig ever said "up" started
                 # nothing: a later run on this rig is somebody else's, and
                 # quitting must leave it alone (shutdown_sync)
@@ -3564,6 +3669,137 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             return None
         return list(more)
 
+    # -- PAD-2115: a Spike 3 run with the project's edits, no card built ------
+    @staticmethod
+    def _s3_title_index(path):
+        """``("<title>-<version>.sidx",)`` of a Spike 3 card (what ``override_base_card``
+        compares two cards by), or ``()`` when it can't be read."""
+        try:
+            from ...plugins.stern import spike3_card
+            title, version = spike3_card.card_title(path)
+        except Exception:                                # noqa: BLE001 - no key, unreadable
+            return ()
+        if not title or not version:
+            return ()
+        return ("%s-%s.sidx" % (title, version.replace(".", "_")),)
+
+    @staticmethod
+    def _s3_card_rec(path):
+        st = os.stat(path)
+        return {"path": os.path.abspath(path), "size": st.st_size, "mtime": int(st.st_mtime)}
+
+    def _s3_prepare_overrides(self, picked, assets):
+        """PAD-2149: :meth:`_s3_prepare_overrides_inner` with "Stock colors: leave out my color
+        profile" held, as :meth:`_prepare_overrides` holds it on Spike 2: the set's game program
+        then keeps its stock shaders, and the set's record says so (a flip rebuilds it)."""
+        from ...core import colour_profile
+        stock = False
+        try:
+            stock = bool(self.emulate_colour_stock_var.get())
+        except Exception:                                # noqa: BLE001
+            pass
+        if stock and colour_profile.for_project(assets) is not None:
+            self._log("[emulate] stock colors: your color profile is left out of this run")
+        with colour_profile.forced(False if stock else None):
+            return self._s3_prepare_overrides_inner(picked, assets)
+
+    def _s3_prepare_overrides_inner(self, picked, assets):
+        """The Spike 3 override set for a Start with "apply my edits" ticked
+        (plugins/stern/spike3_write.write_overrides): ``(mode_so, files)`` for the
+        launcher's ``--mode-so`` / ``--mode-files`` (``(None, None)``: nothing to apply,
+        a plain run), or None when it was refused or canceled (said, as on Spike 2).
+        A set still current for this card, project and edits is reused where it is."""
+        import json
+        from ...core.checksums import read_checksums
+        from ...plugins.stern import engine as stern_engine, spike3_write
+        if not os.path.isdir(assets):
+            self._overrides_refuse("There is no assets folder to apply: %s" % (assets or "(none)"))
+            return None
+        if not read_checksums(assets):
+            self._overrides_refuse(
+                "%s has no .checksums.md5 baseline, so nothing there can be told apart from the "
+                "card's own assets. Re-extract the card and the edits you make in the new folder "
+                "can be run here." % assets)
+            return None
+        if self._stage_fn() is not None and not self._stage_pending(assets):
+            return None
+        base, note = rig.override_base_card(picked, assets, self._s3_title_index)
+        if note:
+            self._log("[emulate] " + note)
+        out = rig.spike3_overrides_dir()
+        mpath = os.path.join(out, spike3_write.SET_MANIFEST)
+        try:
+            with open(mpath, encoding="utf-8") as f:
+                manifest = json.load(f)
+        except (OSError, ValueError):
+            manifest = None
+        why = rig.overrides_reason(manifest, base, assets, rig.assets_fingerprint(assets),
+                                   run_card=picked)
+        if not why:
+            why = rig.preview_modes_reason(manifest, assets)
+        if not why:
+            res = manifest.get("result") or {}
+            self._log("[emulate] your edits are unchanged since the set in %s was prepared: "
+                      "reusing it" % out)
+            return res.get("mode_so"), res.get("files")
+        self._log("[emulate] preparing your edits (%s)" % why)
+        head = "Preparing your edits"
+        self._preparing = head + "…"
+        self._preparing_kind = "edits"
+        self._post(self._repaint_preparing)
+
+        def progress(done, total, words=""):
+            words = str(words or "").strip().rstrip(".…")
+            self._show_preparing("%s: %s%s" % (head, words[:1].lower(), words[1:])
+                                 if words else head + "…",
+                                 int(done * 100 / total) if total else None)
+
+        try:
+            # another card than the one the edits were measured on (one PAD built, whose
+            # files may have grown): each changed file goes on whole, not as byte ranges
+            other = (os.path.normcase(os.path.abspath(base))
+                     != os.path.normcase(os.path.abspath(picked)))
+            res = spike3_write.write_overrides(
+                base, assets, out, progress=progress, whole_files=other,
+                log=lambda msg, level="info": self._log("[emulate] " + msg),
+                cancel=lambda: self._stopping or self._stopped or self._cancel_prepare)
+        except stern_engine.NothingToWrite:
+            self._log("[emulate] nothing to apply: no edit in your assets folder differs from "
+                      "the card, so it runs as it is")
+            return None, None
+        except Exception as exc:                         # noqa: BLE001
+            self._overrides_refuse("Your edits could not be prepared: %s" % exc)
+            return None
+        finally:
+            self._preparing = None
+            self._preparing_pct = None
+            self._preparing_kind = None
+            self._post(self._paint_run_btn)
+        if res is None:
+            self._overrides_refuse("the preparation was canceled; nothing was started")
+            return None
+        from ...core import colour_profile
+        from ...plugins.stern import mode_write
+        from ...plugins.stern.image_compact import IMAGE_REV
+        rec = {"spike3": True, "card": self._s3_card_rec(base), "run_card": self._s3_card_rec(picked),
+               "assets": os.path.abspath(assets),
+               "assets_fingerprint": rig.assets_fingerprint(assets),
+               "colour_profile": colour_profile.signature(assets), "image_rev": IMAGE_REV,
+               "result": res}
+        try:
+            if mode_write.held_modes(assets):
+                rec["modes_preview"] = bool(mode_write.preview_on())
+        except Exception:                                # noqa: BLE001
+            pass
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump(rec, f, indent=1)
+        files = res["whole"] + [p for p in res["ranges"] if p not in res["whole"]]
+        self._log("[emulate] %d card file(s) will be applied on top of the card: %s%s"
+                  % (len(files), ", ".join(files[:6]), ", ..." if len(files) > 6 else ""))
+        if res.get("modes"):
+            self._log("[emulate] with your modes: %s" % ", ".join(res["modes"]))
+        return res.get("mode_so"), res.get("files")
+
     # -- PAD-1090: a Spike 3 card, on the Spike 3 rig ----------------------
     #: How long a Spike 3 run may last before the rig ends it itself, like
     #: the Spike 2 run's BACKSTOP_MIN.
@@ -3589,6 +3825,8 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
             return
         slot = slot or 1                    # 0 = no ticket: the first slot
         card = self._card()
+        # PAD-2115: "apply my edits" - the project's edits as an override set, no card built
+        ovr = self._overrides_wanted() if prepare is None else None
         # sound on, and the panel's volume / Mute follow it LIVE through
         # audio_ctl.json, as on Spike 2 - deciding Mute once at Start meant a
         # box unticked after Start never sounded (David). Off only for the
@@ -3646,6 +3884,16 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                 if keyfile:
                     self._log("[emulate] Spike 3 key: %s" % keyfile)
                 mode_so = mode_files = None
+                if ovr is not None:
+                    got = self._s3_prepare_overrides(card, ovr[1])
+                    if got is None:
+                        self._starting = False
+                        self._s3_slot = self._s3_label = None
+                        rigslot.release_claimed()
+                        self._post(lambda: (self._set("state", "Not running"),
+                                            self._paint_run_btn()))
+                        return
+                    mode_so, mode_files = got
                 if prepare is not None:
                     more = self._s3_prepare(prepare, card)
                     if more is None:
@@ -3658,11 +3906,15 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                     kv = dict(e.split("=", 1) for e in more if "=" in e)
                     mode_so, mode_files = kv.get("PAD_S3_MODE_SO"), kv.get("PAD_S3_MODE_FILES")
                 restore, self._s3_restore = self._s3_restore, None
+                # PAD-2149: "Show it through the machine's screen" - the same renderer
+                # filter as a Spike 2 run's (PAD-408), handed through the launcher
+                screen = dict(e.split("=", 1) for e in self._screen_env()).get("PAD_SCREEN_GLSL")
                 cmd = rig.spike3_launch_cmd(card, slot, self.S3_MINUTES, audio=audio,
                                             keyfile=keyfile,
                                             audio_ctl=audio_ctl_file() if audio else None,
-                                            restore=None if mode_so else restore,
-                                            mode_so=mode_so, mode_files=mode_files)
+                                            restore=None if (mode_so or mode_files) else restore,
+                                            mode_so=mode_so, mode_files=mode_files,
+                                            screen_glsl=screen)
                 self._log("[emulate] %s" % " ".join(str(c) for c in cmd))
                 self._proc = self._popen(cmd, stdout=subprocess.PIPE,
                                          stderr=subprocess.STDOUT)
@@ -3680,6 +3932,17 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                     fields = rig.playfield_launch(line)
                     if fields:                  # the virtual playfield (s3pf.py)
                         self._post(self._open_playfield, fields)
+                    if (line.startswith("[s3run] exec ") and _on_mac()
+                            and not self._vnc_opened):
+                        # PAD-2186: the game is on the Spike 3 box's display,
+                        # shown through Screen Sharing as a Spike 2 run's is
+                        self._vnc_opened = True
+                        try:
+                            self._popen(["open", STERN_BOX_VNC_URL])
+                            self._log("[emulate] opening the picture in Screen "
+                                      "Sharing (VNC password: pinball)")
+                        except Exception:                    # noqa: BLE001
+                            pass
                     if foot:
                         self._s3_foot = foot
                         self._post(self._footer, *foot)
@@ -3699,6 +3962,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                 self._starting = False
                 self._s3_label = None
                 self._s3_foot = None
+                self._vnc_opened = False
                 if not self._stopping:
                     self._s3_slot = None
                     rigslot.release_claimed()
@@ -3835,6 +4099,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         if self._stopping:
             return
         self._stopping = True
+        self._stop_asked = True         # PAD-2227: a killed start is no failure
         self._launch_slot = None
         self._copying = None
         self._copying_pct = None
@@ -3844,7 +4109,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         def run():
             needs_restart = False
             s3 = self._s3_slot
-            if s3 is None and self._spike3_era() and rig.spike3_rig_present():
+            if s3 is None and self._spike3_era() and rig.spike3_rig_present():  # parity: dispatch, each era has its own rig
                 # a Spike 3 card after an app restart: this app no longer
                 # knows the run's slot, and the Spike 2 stop (killgame.sh on
                 # slot 0) cannot end it (David: "it looks like it's already
@@ -3852,7 +4117,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                 # slot, which also ends anything a run left behind there.
                 from ...core import rigslot as _rs
                 s3 = _rs.slot()
-                if not s3:
+                if not s3:  # parity: dispatch, each era has its own rig
                     try:            # the slot the lock board says is ours
                         mine = [r["slot"] for r in _rs.board()[1:]
                                 if r.get("holder") and r["holder"] == _rs.label()]
@@ -3860,7 +4125,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                         mine = []
                     s3 = mine[0] if mine else 1
             try:
-                kill = (rig.spike3_stop_cmd(s3) if s3 is not None
+                kill = (rig.spike3_stop_cmd(s3) if s3 is not None  # parity: dispatch, each era has its own stop command
                         else self._kill_cmd())
                 out = self._run(kill, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=60)
@@ -3999,7 +4264,7 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         from ...core import rigslot
         rigs = [rigslot.slot()]
         s3 = getattr(self, "_s3_slot", None)
-        if s3 is not None and s3 not in rigs:
+        if s3 is not None and s3 not in rigs:  # parity: dispatch, each era has its own rig
             rigs.append(s3)
         got = None
         for n in rigs:
@@ -4507,7 +4772,8 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
         self.set(state_tip=(self._preparing_explain() if preparing else
                             (self._copying_tip if copying else hint)) or "")
         self._set("state", label)
-        self._hint("")
+        # a start that failed keeps its reason on show until the next Start
+        self._hint(self._start_error if not self._last_up else "")
         self._paint_footer(info)
 
         procs = info.get("procs", "0")
@@ -4550,13 +4816,15 @@ class EmulateTab(EmulateLogMixin, MachineReplayMixin, EmulateModeStartMixin, Tab
                 and not self._vnc_opened):
             self._vnc_opened = True
             try:
-                self._popen(["open", "vnc://:pinball@localhost:5900"])
+                self._popen(["open", STERN_BOX_VNC_URL])
                 self.log("[emulate] opening the picture in Screen "
                          "Sharing (VNC password: pinball)")
             except Exception:                            # noqa: BLE001
                 pass
         changed = up != self._last_up
         self._last_up = up
+        if up:
+            self._up_seen = True        # PAD-2227: this start came up
         self.set(up=up)
         if changed:
             self._gms_running_changed()

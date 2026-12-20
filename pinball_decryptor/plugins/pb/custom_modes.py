@@ -21,6 +21,7 @@ import os
 import shutil
 import sys
 
+from ...core import mode_notes as MN
 from ..jjp import block_modes as BM
 from ..spooky import custom_modes as SM
 
@@ -30,7 +31,7 @@ MAX_MODES = 24
 #: coil holds
 FORM_GROUPS = (
     ("Mode", ("name", "title", "start", "start_count", "shots", "points", "seconds", "complete",
-              "complete_points")),
+              "complete_points", "use_handicap")),     # PAD-2130
     ("Starts", ("start_on", "start_after", "in_place_of", "inside", "start_score", "start_combo", "combo_seconds",
                 "start_count_reset", "start_once")),
     ("Sounds", ("sound_start", "sound_shot", "sound_complete", "sound_end", "sound_channel", "music")),
@@ -40,9 +41,12 @@ FORM_GROUPS = (
                 "panel_color")),
     ("Balls", ("multiball", "multiball_on", "add_ball", "ball_save")),
     ("Coils", ("coil_start", "coil_shot", "coil_complete", "coil_hold", "coil_hold_on")),
+    ("Online co-op", ("online",)),                                    # PAD-2137
 )
 TITLE_FORM = ("panel", "font_title", "font_value", "font_timer", "title_color", "value_color", "timer_color",
-              "panel_color", "lamp_color", "lamp_blink", "coil_holds")
+              "panel_color", "lamp_color", "lamp_blink", "coil_holds", "handicap", "difficulty",
+              "coop", "competition", "practice",
+              "colour_blind", "spoken_scores")   # PAD-2130, PAD-2137, PAD-2131, PAD-2132, PAD-2138
 #: what an empty key means on a PB game (pbmodes.h); an empty lamp_color keeps the game's own colour
 DEFAULTS = dict(SM.DEFAULTS, title_color="ffd040", value_color="ffffff", timer_color="80e0ff",
                 panel_color="000000c0", lamp_color="")
@@ -169,6 +173,13 @@ def program_of(path, game=None):
 
 
 _BY_PROG = {}
+
+
+def label_for_sounds(rels):
+    """PAD-2134: the label of the title whose port's sounds the project's sound files match best, or ``""``: a
+    Pinball Brothers project says nothing else of the game it came from."""
+    from .. import mode_sounds as MS
+    return MS.guess_label(rels, {label: load_port(label) or {} for label in labels()})
 
 
 def label_for_card(path):
@@ -345,12 +356,14 @@ def duplicate_mode(label, fn):
     new = _next_file(label, v["name"])
     if mode_kind(label, fn) == "blocks":
         shutil.copyfile(blocks_path(label, fn), blocks_path(label, new))
+    MN.copy_notes(MN.notes_path(title_dir(label), fn), MN.notes_path(title_dir(label), new))   # PAD-2221
     write_mode(label, new, v)
     return new
 
 
 def delete_mode(label, fn):
     os.unlink(os.path.join(title_dir(label), SM._safe(fn)))
+    MN.remove_notes(MN.notes_path(title_dir(label), fn))         # PAD-2221: its notes go with it
     if os.path.isfile(blocks_path(label, fn)):
         os.unlink(blocks_path(label, fn))
 

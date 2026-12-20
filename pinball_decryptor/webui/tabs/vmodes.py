@@ -31,6 +31,7 @@ from .base import TabService, rpc
 from ..vmodes_machine import VmMachineMixin
 from ...core.video_mode import sound as SND
 from ...core.hidden_data import bring_in as _bring_in
+from ...core import mode_notes as MN
 
 log = logging.getLogger(__name__)
 
@@ -324,7 +325,9 @@ class VideoModesTab(VmMachineMixin, TabService):
                 self._doc = D.load(self._doc_path())
             except (OSError, ValueError) as e:
                 problems = list(getattr(e, "problems", None) or [str(e)])
-        self.set(slug=slug, title=(self._doc or {}).get("title", ""), problems=problems, report=None, written="")
+        # PAD-2221: the mode's own notes, kept in notes.md in its folder
+        notes = {"slug": slug, "text": MN.read_notes(MN.notes_path(self._mode_dir(slug)))} if slug else {}
+        self.set(slug=slug, title=(self._doc or {}).get("title", ""), problems=problems, report=None, written="", notes=notes)
         self._hist_open()
         self._paint()
 
@@ -344,6 +347,15 @@ class VideoModesTab(VmMachineMixin, TabService):
         self.set(draft=None)
         self._open(str(slug or ""))
         return True
+
+    @rpc
+    def notes_save(self, text, slug=""):
+        """PAD-2221: keep the open video mode's notes in notes.md in its folder; blank notes remove the file."""
+        if not self._slug or (slug and slug != self._slug):
+            return {"ok": False, "error": "That mode is not open.", "notes": ""}
+        res = MN.save(MN.notes_path(self._mode_dir()), text)
+        self.set(notes={"slug": self._slug, "text": res["notes"]})
+        return res
 
     # PAD-1838: the recorded games a video mode was played in, as the Modes tab's mode page lists a mode's (PAD-1792).
     # Only a Stern project's video modes: the game history is the Stern card's flight recorder.
@@ -1246,9 +1258,26 @@ class VideoModesTab(VmMachineMixin, TabService):
             home = home.get(getattr(mfr, "current_era", "") or "spike2", "")
         return home or ""
 
+    #: PAD-2119: the makers whose own Write builds the project's video mode into the card, with the words that say so
+    WRITE_NOTE = ("Write builds the video mode into the card. A card takes one video mode: the first in the "
+                  "project, by name.")
+
+    def _write_note(self):
+        mfr = getattr(self.window, "current_mfr", None)
+        key = getattr(mfr, "key", "") or ""
+        # parity: dispatch, only Spike 1 and Chicago Gaming need this write note
+        if key == "cgc" or (key == "stern" and (getattr(mfr, "current_era", "") or "") == "spike1"):
+            return self.WRITE_NOTE
+        return ""
+
     def _publish_machines(self):
         _, B, _, _ = _mods()
-        self.set(machines=[{"key": k, "label": B.MACHINES[k]["label"], "files": k in _deliver().SOURCES}
+        note = "" if self._place is not None else self._write_note()
+        # PAD-2119: recorded games come from a Stern Spike 2 / Spike 3 card's flight recorder; other machines keep none
+        # parity: recorded games come from the Stern flight recorder
+        self.set(recorded=self._home_machine() in ("", "spike2", "spike3"))
+        self.set(machines=[{"key": k, "label": B.MACHINES[k]["label"], "files": k in _deliver().SOURCES,
+                            "note": note if k == "dots" else ""}
                            for k in self._machine_keys(B)])
 
     def _machine_keys(self, B):

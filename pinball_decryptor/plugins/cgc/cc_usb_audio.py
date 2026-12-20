@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import wave
 from typing import Callable, List, Optional
@@ -145,8 +146,13 @@ def decode_usb_so(usb_so_path: str) -> bytes:
 def extract_usb_audio(usb_so_path: str, out_dir: str,
                       log_cb: Optional[Callable[[str, str], None]] = None,
                       progress_cb: Optional[Callable[[int, int, str], None]]
-                      = None) -> int:
+                      = None, game_over: bool = False) -> int:
     """Decrypt *usb_so_path* and write every sample to a WAV under *out_dir*.
+
+    With *game_over* (the card's pin can end the game on its own music,
+    PAD-2099) and no end-of-game record in the bank yet, one more WAV,
+    ``<count>_mu_GameOverMusic.wav``, holds the Gold Mine Multiball song the
+    game ends on, for Write to give the end of game when it is changed.
 
     Returns the number of WAVs written.  Writes a ``manifest.json`` index.
     Raises :class:`UsbAudioError` if the file isn't the expected bank, or
@@ -196,6 +202,27 @@ def extract_usb_audio(usb_so_path: str, out_dir: str,
         if progress_cb and (i % 32 == 0 or i == count - 1):
             progress_cb(i + 1, count, name)
 
+    gm = gold_mine_record(dec)
+    if game_over and gm >= 0 and game_over_record(dec) < 0:
+        pcm = _record_pcm(dec, gm)
+        fn = f"{count:04d}_{GAME_OVER_NAME}"
+        with wave.open(os.path.join(out_dir, fn), "wb") as w:
+            w.setnchannels(_CHANNELS)
+            w.setsampwidth(_SAMPLE_WIDTH)
+            w.setframerate(_SAMPLE_RATE)
+            w.writeframes(pcm)
+        entries.append({
+            "index": count,
+            "name": GAME_OVER_NAME,
+            "wav_filename": fn,
+            "duration_seconds": round(len(pcm) / 2 / _SAMPLE_RATE, 4),
+            "sample_count": len(pcm) // 2,
+            "pcm_bytes": len(pcm),
+            "note": "end-of-game music; starts as the Gold Mine "
+                    "Multiball song",
+        })
+        written += 1
+
     manifest = {
         "format": "cgc_usb_audio_v1",
         "source": os.path.basename(usb_so_path),
@@ -244,7 +271,11 @@ def repack_usb(orig_usb_so_path: str, new_audio_dir: str, out_usb_so_path: str,
     A no-op repack (no WAV changed) writes nothing; one whose sounds all keep
     their lengths reproduces every other byte of the original exactly.
     Returns ``{"modified_count", "total", "size", "orig_size", "longer",
-    "cut"}`` - *longer* and *cut* list ``(wav name, stock s, new s)``.
+    "cut", "game_over", "game_over_dropped"}`` - *longer* and *cut* list
+    ``(wav name, stock s, new s)``; *game_over* is ``{"record",
+    "gold_mine"}`` when the end-of-game music got a record of its own
+    (PAD-2099: the caller then gives it a script and patches pin), and
+    *game_over_dropped* says *fit* left it on the Gold Mine song.
     """
     import glob as _glob
 
@@ -287,23 +318,67 @@ def repack_usb(orig_usb_so_path: str, new_audio_dir: str, out_usb_so_path: str,
 
     summary = {"modified_count": len(edits), "total": count,
                "size": len(raw), "orig_size": len(raw),
-               "longer": longer, "cut": cut}
-    if not edits:
+               "longer": longer, "cut": cut, "game_over": None,
+               "game_over_dropped": False}
+    split = _game_over_split(dec, count, new_audio_dir, edits, log)
+    if split is not None and fit:
+        # The card has no room: the end of game keeps the Gold Mine song.
+        split, summary["game_over_dropped"] = None, True
+    if not edits and split is None:
         return summary
 
-    if all(len(p) == struct.unpack_from("<I", dec, _BASE + i * _REC + 0x4C)[0]
-           for i, p in edits.items()):
+    same_length = all(
+        len(p) == struct.unpack_from("<I", dec, _BASE + i * _REC + 0x4C)[0]
+        for i, p in edits.items())
+    if same_length:
         # Every sound keeps its length: splice in place.
         for i, pcm in edits.items():
             data_off = struct.unpack_from("<I", dec, _BASE + i * _REC + 0x44)[0]
             dec[data_off:data_off + len(pcm)] = pcm
-        out = _dcs_encrypt(bytes(dec))[:len(raw)]  # no trailing pad
+        plain = bytes(dec)
     else:
-        out = _dcs_encrypt(_relayout(dec, recs, edits))
+        plain = _relayout(dec, recs, edits)
+    if split is None and same_length:
+        out = _dcs_encrypt(plain)[:len(raw)]  # no trailing pad
+    else:
+        if split is not None:
+            gm, pcm = split
+            plain = _append_record(plain, GAME_OVER_NAME, pcm, gm)
+            summary["game_over"] = {"record": count, "gold_mine": gm}
+            summary["modified_count"] += 1
+        out = _dcs_encrypt(plain)
         summary["size"] = len(out)
     with open(out_usb_so_path, "wb") as f:
         f.write(out)
     return summary
+
+
+def _game_over_split(dec, count, new_audio_dir, edits, log):
+    """``(gold mine record, PCM)`` when ``<count>_*.wav`` - the end-of-game
+    music Extract wrote (PAD-2099) - differs from the song Gold Mine
+    Multiball will play, so the end of game needs a record of its own; else
+    None.  None too once the bank has that record (it is then an ordinary
+    one) or has no Gold Mine song."""
+    import glob as _glob
+    if game_over_record(dec) >= 0:
+        return None
+    gm = gold_mine_record(dec)
+    if gm < 0:
+        return None
+    matches = _glob.glob(os.path.join(
+        _glob.escape(new_audio_dir), f"{count:04d}_*.wav"))
+    if len(matches) != 1:
+        return None
+    try:
+        pcm = _read_wav_pcm(matches[0])
+    except UsbAudioError as e:
+        if log:
+            log(f"  skip {os.path.basename(matches[0])}: {e}", "warning")
+        return None
+    gold = edits.get(gm)
+    if gold is None:
+        gold = _record_pcm(dec, gm)
+    return None if pcm == gold else (gm, pcm)
 
 
 def _relayout(dec: bytearray, recs, edits) -> bytes:
@@ -340,3 +415,332 @@ def _relayout(dec: bytearray, recs, edits) -> bytes:
     struct.pack_into("<I", out, 8,
                      len(out) ^ struct.unpack_from("<I", out, 0xC)[0])
     return bytes(out)
+
+
+# --- The command scripts: ccdata/i2c.so (PAD-2095) -------------------------
+#
+# pin never reads the s*.rom sound ROMs.  Every sound command the game sends
+# runs a DCS-style script from ccdata/i2c.so (plaintext, read by
+# dcs_load_plfile): a table of 4096 LE u32 byte offsets (0xFFFFFFFF = no
+# such command) and, from 0x4000, the scripts.  A script is a 2-byte header
+# (type 01 = a script, then its channel) and ops: a 16-bit BIG-endian wait in
+# frames since the previous op (0xFFFF = forever), the opcode, its operands.
+# Play (01) is channel, 24-bit big-endian usb.so record number, repeat count
+# (dcs_subc01_0181).  Each song or callout is "Play n; Wait(<n's frames>)
+# <next op>", the wait matched to the stock sound - so a longer replacement
+# was cut, and a music loop restarted, at the stock length: the record's own
+# frames (PAD-919) only say how much of it the channel CAN play.
+SCRIPT_TABLE = 0x4000
+_NO_SCRIPT = 0xFFFFFFFF
+_WAIT_FOREVER = 0xFFFF
+# operand bytes after the opcode (pin's dcs_script_0137 dispatch)
+_OP_ARGS = {0x00: 1, 0x01: 5, 0x02: 1, 0x03: 3, 0x04: 1, 0x05: 1, 0x06: 2,
+            0x07: 2, 0x08: 2, 0x09: 2, 0x0A: 4, 0x0B: 4, 0x0C: 4, 0x0E: 1,
+            0x0F: 0}
+_OP_END, _OP_PLAY, _OP_STOP, _OP_LOOP_BACK = 0x00, 0x01, 0x02, 0x0F
+
+
+def record_frames(dec: bytes) -> List[int]:
+    """Each usb.so record's ``frames`` (how long the game plays it)."""
+    count = struct.unpack_from("<I", dec, 0)[0]
+    return [struct.unpack_from("<I", dec, _BASE + i * _REC + 0x48)[0]
+            for i in range(count)]
+
+
+def usb_record_frames(usb_so_path: str) -> List[int]:
+    return record_frames(decode_usb_so(usb_so_path))
+
+
+def _script_spans(data: bytes):
+    """(start, end) byte ranges of the scripts in an i2c.so buffer."""
+    if len(data) < SCRIPT_TABLE:
+        raise UsbAudioError("i2c.so is too small to hold the script table")
+    table = struct.unpack_from(f"<{SCRIPT_TABLE // 4}I", data, 0)
+    starts = sorted({o for o in table if o != _NO_SCRIPT})
+    body = len(data) - SCRIPT_TABLE
+    spans = []
+    for k, o in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else body
+        if not 0 <= o < end <= body:
+            raise UsbAudioError("i2c.so's script table points outside it")
+        spans.append((SCRIPT_TABLE + o, SCRIPT_TABLE + end))
+    return spans
+
+
+def _script_ops(data: bytes, start: int, end: int):
+    """The ops of one script as [pos, wait, opcode, operands]; [] for a
+    command that is not a script (type byte other than 01)."""
+    if data[start] != 0x01:
+        return []
+    ops, p = [], start + 2
+    while p + 3 <= end:
+        op = data[p + 2]
+        n = _OP_ARGS.get(op)
+        if n is None or p + 3 + n > end:
+            raise UsbAudioError(
+                f"i2c.so: unknown op 0x{op:02x} at 0x{p:x}")
+        ops.append([p, (data[p] << 8) | data[p + 1], op,
+                    bytes(data[p + 3:p + 3 + n])])
+        p += 3 + n
+        if op == _OP_END:
+            break
+    return ops
+
+
+def retime_scripts(i2c: bytes, changes: dict):
+    """Move the scripts on with each sound whose length changed.
+
+    *changes* maps a usb.so record number to ``(old_frames, new_frames)``.
+    For every Play of such a sound, the op that next cuts its channel (a
+    Play or Stop on that channel, the loop's jump back, or the script's End)
+    waits ``repeat * (new - old)`` frames more (or less), so what came after
+    the sound comes after the new one the same way: a song the game waited
+    out now plays to its own end, and a loop restarts when it ends.  A wait
+    can't pass 0xFFFE frames (8 min 23 s) and can't go below 0.
+
+    Returns ``(new_bytes, retimed, capped)``: *retimed* the record numbers
+    whose plays were moved, *capped* those that hit the 16-bit limit.
+    """
+    out = bytearray(i2c)
+    retimed, capped = set(), set()
+    for start, end in _script_spans(out):
+        ops = _script_ops(out, start, end)
+        for i, (_p, _w, op, args) in enumerate(ops):
+            if op != _OP_PLAY:
+                continue
+            rec = int.from_bytes(args[1:4], "big")
+            if rec not in changes:
+                continue
+            old, new = changes[rec]
+            delta = (new - old) * max(args[4], 1)
+            if not delta:
+                continue
+            ch = args[0]
+            run = []                    # the ops up to the one that cuts it
+            for nxt in ops[i + 1:]:
+                run.append(nxt)
+                if nxt[2] in (_OP_END, _OP_LOOP_BACK) or (
+                        nxt[2] in (_OP_PLAY, _OP_STOP) and nxt[3][0] == ch):
+                    break
+            if not run or run[-1][1] == _WAIT_FOREVER:
+                continue
+            if delta > 0:
+                cut = run[-1]
+                cut[1] += delta
+                if cut[1] > _WAIT_FOREVER - 1:
+                    cut[1] = _WAIT_FOREVER - 1
+                    capped.add(rec)
+            else:                       # shorter: take it off, last op first
+                left = -delta
+                for nxt in reversed(run):
+                    if nxt[1] == _WAIT_FOREVER:
+                        break
+                    take = min(left, nxt[1])
+                    nxt[1] -= take
+                    left -= take
+                    if not left:
+                        break
+            for pos, wait, _op, _a in run:
+                struct.pack_into(">H", out, pos, wait)
+            retimed.add(rec)
+    return bytes(out), sorted(retimed), sorted(capped)
+
+
+def retime_scripts_file(i2c_path: str, changes: dict) -> dict:
+    """:func:`retime_scripts` on the file at *i2c_path*, in place (written
+    only when something moved).  Returns ``{"retimed", "capped"}``."""
+    with open(i2c_path, "rb") as f:
+        data = f.read()
+    new, retimed, capped = retime_scripts(data, changes)
+    if new != data:
+        with open(i2c_path, "wb") as f:
+            f.write(new)
+    return {"retimed": retimed, "capped": capped}
+
+
+def frame_changes(before: List[int], after: List[int]) -> dict:
+    """``{record: (old, new)}`` for each record whose frames changed."""
+    return {i: (a, b) for i, (a, b) in enumerate(zip(before, after))
+            if a != b}
+
+
+# --- End-of-game music of its own (PAD-2099) -------------------------------
+#
+# pin's game_over_music_proc plays music command 8, the Gold Mine Multiball
+# song (start_main_multiball_deff sets the same 8), so a new Gold Mine song
+# was also the end-of-game music.  To let the two differ, Write gives the end
+# of game its own record (a copy of the Gold Mine record's entry, appended to
+# usb.so), its own command (GAME_OVER_CMD, a copy of command 8's script
+# playing that record) and patches that one `movs r0, #8` in pin to send it.
+# Nothing in cc113's pin sends 0x8B and neither i2c.so nor the 1998 DCS ROM
+# defines it.  Extract writes the record's WAV, a copy of the Gold Mine song,
+# so the game ends the way it always did until that WAV is changed.
+GAME_OVER_NAME = "mu_GameOverMusic.wav"
+GAME_OVER_CMD = 0x8B
+GOLD_MINE_CMD = 0x08
+_GOLD_MINE_PREFIX = "mu_DCS0008_"      # the record command 8 plays
+# game_over_music_proc in cc113's pin, up to and including its
+# `movs r0, #8; bl sys_music` (file offset 0xb5818); the 8 is at +0x20.
+_GAME_OVER_PROC = bytes.fromhex(
+    "08b59920d4f7ecf910b914e097f722febd20d4f7e5f9082101284ff00000f5d1"
+    "0820d7f711ff")
+_GAME_OVER_IMM = 0x20
+# Offsets of the 4-byte Thumb-2 `bl` instructions in _GAME_OVER_PROC.
+_GAME_OVER_BLS = (0x04, 0x0C, 0x12, 0x22)
+
+
+def _game_over_pattern() -> "re.Pattern[bytes]":
+    """game_over_music_proc as a regex: its four `bl` calls match any `bl`
+    (their offsets move when the program is rebuilt) and the music command
+    it plays matches 8 or :data:`GAME_OVER_CMD`."""
+    # A Thumb-2 bl: halfwords 11110xxx_xxxxxxxx 11x1xxxx_xxxxxxxx, stored
+    # little-endian, so the 2nd byte is F0-F7 and the 4th D0-DF or F0-FF.
+    bl = rb"[\x00-\xff][\xf0-\xf7][\x00-\xff][\xd0-\xdf\xf0-\xff]"
+    slots = {o: bl for o in _GAME_OVER_BLS}
+    slots[_GAME_OVER_IMM] = (b"[" + re.escape(bytes([GOLD_MINE_CMD]))
+                             + re.escape(bytes([GAME_OVER_CMD])) + b"]")
+    parts, i = [], 0
+    for o in sorted(slots):
+        parts += [re.escape(_GAME_OVER_PROC[i:o]), slots[o]]
+        i = o + (1 if o == _GAME_OVER_IMM else 4)
+    parts.append(re.escape(_GAME_OVER_PROC[i:]))
+    return re.compile(b"".join(parts), re.DOTALL)
+
+
+_GAME_OVER_RE = _game_over_pattern()
+
+
+def _record_name(dec: bytes, i: int) -> str:
+    o = _BASE + i * _REC
+    return dec[o + 4:o + 0x44].split(b"\x00")[0].decode("latin1")
+
+
+def _find_record(dec: bytes, pred) -> int:
+    count = struct.unpack_from("<I", dec, 0)[0]
+    for i in range(count):
+        if pred(_record_name(dec, i)):
+            return i
+    return -1
+
+
+def game_over_record(dec: bytes) -> int:
+    """The end-of-game record Write added, or -1."""
+    return _find_record(dec, lambda n: n == GAME_OVER_NAME)
+
+
+def gold_mine_record(dec: bytes) -> int:
+    """The Gold Mine Multiball song's record (music command 8), or -1."""
+    return _find_record(dec, lambda n: n.startswith(_GOLD_MINE_PREFIX))
+
+
+def _record_pcm(dec: bytes, i: int) -> bytes:
+    o = _BASE + i * _REC
+    data_off = struct.unpack_from("<I", dec, o + 0x44)[0]
+    n = struct.unpack_from("<I", dec, o + 0x4C)[0]
+    return bytes(dec[data_off:data_off + n])
+
+
+def _append_record(dec: bytes, name: str, pcm: bytes, like: int) -> bytes:
+    """*dec* with one more record, *name* holding *pcm*, its entry copied
+    from record *like*.  The table grows by one entry, so every payload
+    moves on by its size; the new payload goes at the end."""
+    count = struct.unpack_from("<I", dec, 0)[0]
+    table_end = _BASE + count * _REC
+    rec = bytearray(dec[_BASE + like * _REC:_BASE + (like + 1) * _REC])
+    rec[4:0x44] = name.encode("latin1")[:0x3F].ljust(0x40, b"\x00")
+    out = bytearray(dec[:table_end]) + bytearray(_REC) + dec[table_end:]
+    for i in range(count):
+        o = _BASE + i * _REC + 0x44
+        struct.pack_into("<I", out, o,
+                         struct.unpack_from("<I", out, o)[0] + _REC)
+    out += b"\x00" * (-len(out) % 4)
+    new_off = len(out)
+    samples = len(pcm) // _SAMPLE_WIDTH
+    frames = frames_for(samples)
+    reads = -(-frames * 1152000 // 3125) * _SAMPLE_WIDTH
+    span = max(len(pcm), reads) + _TAIL_PAD
+    span += -span % 4
+    out += pcm + b"\x00" * (span - len(pcm))
+    struct.pack_into("<IIII", rec, 0x44, new_off, frames, len(pcm), samples)
+    struct.pack_into("<I", rec, 0x54, 0)     # the loader's pointer, set at load
+    out[table_end:table_end + _REC] = rec
+    struct.pack_into("<I", out, 0, count + 1)
+    struct.pack_into("<I", out, 8,
+                     len(out) ^ struct.unpack_from("<I", out, 0xC)[0])
+    return bytes(out)
+
+
+def game_over_patch_state(pin: bytes) -> str:
+    """``"stock"`` (ends on music 8), ``"patched"`` (ends on
+    :data:`GAME_OVER_CMD`) or ``""`` (not a pin this knows)."""
+    k = _find_game_over_proc(pin)
+    if k < 0:
+        return ""
+    imm = pin[k + _GAME_OVER_IMM]
+    return {GOLD_MINE_CMD: "stock", GAME_OVER_CMD: "patched"}.get(imm, "")
+
+
+def _find_game_over_proc(pin: bytes) -> int:
+    """Offset of game_over_music_proc in *pin*, or -1 unless it is there
+    exactly once.  The four `bl` calls in it are matched as any `bl`: their
+    offsets move whenever anything before or after them is rebuilt, so
+    another build of the same game still matches (PAD-2100).  The
+    immediate the routine plays may be 8 or :data:`GAME_OVER_CMD`."""
+    hits = [m.start() for m in _GAME_OVER_RE.finditer(pin)]
+    return hits[0] if len(hits) == 1 else -1
+
+
+def set_game_over_music(pin_path: str, own: bool) -> bool:
+    """Make pin end the game on its own music command (*own*) or on the
+    Gold Mine song's (not *own*).  True when the file was changed."""
+    with open(pin_path, "rb") as f:
+        pin = bytearray(f.read())
+    state = game_over_patch_state(bytes(pin))
+    if not state:
+        raise UsbAudioError("pin is not a version whose end-of-game music "
+                            "can be changed")
+    if (state == "patched") == own:
+        return False
+    k = _find_game_over_proc(bytes(pin))
+    pin[k + _GAME_OVER_IMM] = GAME_OVER_CMD if own else GOLD_MINE_CMD
+    with open(pin_path, "wb") as f:
+        f.write(pin)
+    return True
+
+
+def add_game_over_script(i2c: bytes, record: int, gold_mine: int,
+                         old_frames: int, new_frames: int) -> bytes:
+    """*i2c* with :data:`GAME_OVER_CMD` playing *record* the way command 8
+    plays the Gold Mine song *gold_mine*: its script, copied to the end of
+    the file, with the record swapped and the waits moved on from the
+    copied song's *old_frames* to *new_frames*.  Unchanged when the command
+    already has a script."""
+    table = list(struct.unpack_from(f"<{SCRIPT_TABLE // 4}I", i2c, 0))
+    if table[GAME_OVER_CMD] != _NO_SCRIPT:
+        return i2c
+    src = table[GOLD_MINE_CMD]
+    if src == _NO_SCRIPT:
+        raise UsbAudioError("i2c.so has no script for music command 8")
+    span = next(((s, e) for s, e in _script_spans(i2c)
+                 if s == SCRIPT_TABLE + src), None)
+    script = bytearray(i2c[span[0]:span[1]])
+    ops = _script_ops(script, 0, len(script))
+    plays = [o for o in ops if o[2] == _OP_PLAY
+             and int.from_bytes(o[3][1:4], "big") == gold_mine]
+    if not plays:
+        raise UsbAudioError("music command 8 does not play the Gold Mine "
+                            "song")
+    for pos, _w, _op, _a in plays:
+        script[pos + 4:pos + 7] = record.to_bytes(3, "big")
+    # the copy ends at its End op: what followed it belonged to no script
+    end = ops[-1][0] + 3 + len(ops[-1][3])
+    script = bytes(script[:end])
+    body = len(i2c) - SCRIPT_TABLE
+    if body + len(script) > 0x10000:   # dcs_load_plfile reads 64 KB
+        raise UsbAudioError("no room in i2c.so for another script")
+    table[GAME_OVER_CMD] = body
+    out = struct.pack(f"<{SCRIPT_TABLE // 4}I", *table) + \
+        i2c[SCRIPT_TABLE:] + script
+    if old_frames != new_frames:
+        out, _r, _c = retime_scripts(out, {record: (old_frames, new_frames)})
+    return out

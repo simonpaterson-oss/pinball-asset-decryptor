@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 
-from ...core import payloads, rigdata, rigslot, runtime
+from ...core import payloads, rigdata, rigslot, runtime, timesync
 from ...core import wsl_up as _wsl_up
 from pinball_decryptor.webui import rig as _rig
 from pinball_decryptor.webui import runtime_prompt as _runtime_ui
@@ -219,8 +219,27 @@ class EmulateSpike1Tab(RigTabMixin, TabService):
             self._start_async()
         return True
 
+    def launch_file(self, path, pad_overlay=""):
+        """Start the rig on the card *path*, as the Start button.  *pad_overlay* (PAD-2162: the Modes tab's
+        Try it) is a folder holding ``game`` (the card's game program grown with the person's modes) and
+        ``padvm/``; the rig plays that program for this start (S1_PAD_OVERLAY, start.sh)."""
+        path = (path or "").strip()
+        if not path or self._busy:
+            return False
+        self._pad_overlay = pad_overlay or ""
+        self.spike1_emulate_card_var.set(path)
+        try:
+            self._start_async()             # reads it before any worker starts
+        finally:
+            self._pad_overlay = ""          # a refused start leaves nothing for the next one
+        return True
+
+    launch_update = launch_file
+
     def _start_async(self):
         card = self.card_path()
+        pad = getattr(self, "_pad_overlay", "") or ""
+        self._pad_overlay = ""
         if not card and self._info.get("game_ready") != "1":
             compat.messagebox.showinfo(
                 "Emulate",
@@ -268,11 +287,15 @@ class EmulateSpike1Tab(RigTabMixin, TabService):
                     self._log("Spike 1: first run — building the emulator, "
                               "this takes a few minutes. Each step is shown "
                               "below.")
+                timesync.quiet_clocks_async(self._log)   # PAD-1307: the clock
                 args = [card] if card else []
                 env = ["PAD_AUDIO=1", "PAD_AUDIO_CTL=" + audio_ctl_file(),
                        "PAD_AUDIO_SINK=relay", "S1_PIVOT=1"] + rigslot.board_env()
                 # last, so it wins: a session's app runs muted (PAD-309)
                 env += rigslot.quiet_env()
+                if pad:
+                    self._log("Spike 1: with your custom modes (Modes tab, Try it): %s" % pad)
+                    env.append("S1_PAD_OVERLAY=" + _rig.wsl_path(pad))
                 rc = self._run_streaming(
                     s1.rig_cmd_root("start.sh", *args, env=env),
                     timeout=1800, on_line=on_line)

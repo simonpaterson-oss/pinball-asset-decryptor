@@ -49,6 +49,7 @@ Log: PAD_MODES_LOG, else pad/padmodes.log (else /tmp/pad_modes.log).
 """
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -90,7 +91,7 @@ PLACES = {"top": 0.04, "middle": 0.36, "bottom": 0.68}
 #: the priority of our mode: above every game mode that may stop a switch (the game's own go
 #: up to 9000, service mode; its tilt mode is 99998 and must stay above us)
 PRIORITY = 9500
-_state = {"game": None, "made": False, "runtime": None, "log": None, "trace": None, "proc": None}
+_state = {"game": None, "made": False, "runtime": None, "log": None, "trace": None, "proc": None, "feed": None}
 
 
 # ============================================================================ log
@@ -116,6 +117,593 @@ def _log_paths():
     return [env] if env else [os.path.join(_HERE, "padmodes.log"), "/tmp/pad_modes.log"]
 
 
+# ============================================================================ random clips (PAD-2135)
+# Stern's random clips on a P-ROC game: one of the game's clips plays one of several at random, the game's own among
+# them, and none again until all have played.  The app's Write puts the extras (converted to the clip's own format)
+# in ``modes/clips/`` with ``modes/clips.cfg``: a line a clip, TAB-separated, its path in the game then the files.
+# These games load every clip once at boot (procgame's AssetManager.loadIntoCache: the frames, or a streaming
+# MovieLayer that keeps the file open), so a swap of the file would pick once a boot.  Instead each extra is loaded
+# beside the clip under a key of its own, and the clip's key, looked up when the game plays it, gives the pick.
+# tools/jjp_emu/padclips.h is the same for the C runtimes; the rules match it.
+CLIPS_CFG = "clips.cfg"
+CLIPS_STICKY = 1.5                     # seconds: a lookup again for the same play gets the same layer
+CLIPS = {"slots": [], "keys": {}, "hooked": False}
+
+
+def load_clips(mode_dir):
+    """Read <mode_dir>/clips.cfg: [(path tail "/a/b.mp4", [full paths of the extras])]."""
+    path = os.path.join(mode_dir, CLIPS_CFG)
+    slots = []
+    try:
+        text = _read(path)
+    except (IOError, OSError):
+        return slots
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        tail = "/" + parts[0].lstrip("/")
+        files = []
+        for f in parts[1:]:
+            full = os.path.join(mode_dir, "clips", f)
+            if f and "/" not in f and os.path.isfile(full):
+                files.append(full)
+            elif f:
+                log("random clips: %s is missing; left out" % full)
+        if files and len(tail) > 1:
+            slots.append((tail, files))
+    log("random clips: %d clip(s) play one of several (%s)" % (len(slots), path))
+    return slots
+
+
+class ClipBag(object):
+    """One clip's picks: 0 is the game's own, 1.. the extras; a shuffle bag, as padclips.h's pcl_map."""
+
+    def __init__(self, name, n, rand=None, clock=None):
+        import random
+        self.name, self.n, self.left, self.last, self.last_t = name, n, [], -1, -1e9
+        self.rand = rand or random.Random()
+        self.clock = clock or time.time
+
+    def pick(self):
+        t = self.clock()
+        if self.last < 0 or t - self.last_t > CLIPS_STICKY:
+            if not self.left:
+                self.left = list(range(self.n))
+            k = self.left.pop(self.rand.randrange(len(self.left)))
+            log("random clips: %s plays %s (%d of %d)" % (self.name, "the game's own" if k == 0 else "extra %d" % k,
+                                                         k + 1, self.n))
+            self.last = k
+        self.last_t = t
+        return self.last
+
+
+def _clip_slot(path):
+    p = os.path.abspath(path).replace("\\", "/")
+    for tail, files in CLIPS["slots"]:
+        if p.endswith(tail):
+            return tail, files
+    return None
+
+
+def hook_clips(mode_dir=None):
+    """Patch procgame's asset manager before the game builds it (its __init__ makes the board first)."""
+    if CLIPS["hooked"]:
+        return
+    CLIPS["hooked"] = True
+    CLIPS["slots"] = load_clips(mode_dir or MODE_DIR)
+    if not CLIPS["slots"]:
+        return
+    from procgame import assetmanager
+    am = assetmanager.AssetManager
+    orig = am.loadIntoCache
+
+    def loadIntoCache(self, key, frametime=1, file=None, *a, **k):
+        r = orig(self, key, frametime, file, *a, **k)
+        try:
+            hit = file and _clip_slot(self.dmd_path + file)
+            if hit:
+                keys = [key]
+                for i, full in enumerate(hit[1]):
+                    alt = "%s\0pad2135_%d" % (key, i + 1)
+                    orig(self, alt, frametime, os.path.relpath(full, self.dmd_path or "."), *a, **k)
+                    keys.append(alt)
+                CLIPS["keys"][key] = (keys, ClipBag(hit[0][1:], len(keys)))
+                _swap_lookup(self.animations)
+        except Exception:
+            log("random clips: %s stays the game's own: %s" % (key, traceback.format_exc()))
+        return r
+    am.loadIntoCache = loadIntoCache
+
+
+def _clips_safe():
+    try:
+        hook_clips()
+    except Exception:
+        log("random clips: off, the game's own play: %s" % traceback.format_exc())
+
+
+def _swap_lookup(anims):
+    """The game's lookup of a clip's key gives the pick (the asset table is a dict subclass of procgame's)."""
+    cls = type(anims)
+    if getattr(cls, "_pad_clips", False):
+        return
+    base_get = cls.__getitem__
+
+    def __getitem__(self, key):
+        try:
+            ent = CLIPS["keys"].get(key)
+        except TypeError:                                  # a key that can't be hashed: the dict's own error
+            ent = None
+        if ent is not None:
+            key = ent[0][ent[1].pick()]
+        return base_get(self, key)
+    cls.__getitem__ = __getitem__
+    cls._pad_clips = True
+
+
+# ============================================================================ music modes and sounds (PAD-2134)
+# The Audio tab's music modes and sound options on a P-ROC game: modes/sounds.cfg and modes/sounds/ (the grammar is
+# in tools/jjp_emu/MODES.md, "Music modes and sounds"; plugins/mode_sounds.py writes them).  procgame's
+# SoundController keeps a sound by key (register_sound / register_music, from the game's asset list); the key's file
+# tells which of the cfg's sounds it is.  Patched on the class before the game is built, as the clips are, so every
+# registration is seen and LightShows' wrap of the game's own sound object still sees the game's key.  When the game
+# plays a key that has a file of ours for the music mode now, ours is registered beside it under a key of its own
+# (at the game's volume times the mode's loudness) and that key plays instead.  Shots and the flipper buttons in
+# attract play through a mode of ours (PadSounds).
+SOUNDS_CFG = "sounds.cfg"
+SOUNDS_DIR = "sounds"
+SND_MAX = 8                     # music modes
+SND_DB = 12                     # the LOUDNESS rows: -12 .. +12 dB
+SND_LAST = 5                    # a jukebox song: none of the last five again
+SND_ROW = "Music Mode"
+SND = {"cfg": None, "mode": 1, "loud": [0] * (SND_MAX + 1), "keys": {}, "bags": {}, "songs": [], "hooked": False,
+       "busy": 0, "orig": {}, "rand": None, "att_t": -1e9, "att_k": 0, "mode_obj": None}
+
+
+def parse_sounds(text):
+    """sounds.cfg text -> the lines by kind (plugins/mode_sounds.py parse(), the reference)."""
+    out = {"names": [], "set": {}, "turn": {}, "random": set(), "mturn": {}, "mrandom": set(), "shot": [],
+           "attract": [], "agap": 0, "jpool": {}, "jsong": []}
+    for line in str(text or "").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        f = line.rstrip("\r\n").split("\t")
+        k, a = f[0], f[1:]
+        try:
+            if k == "modes":
+                out["names"] = a[1].split("|")[:min(int(a[0]), SND_MAX)]
+            elif k == "set":
+                out["set"][(int(a[0]), a[1])] = a[2]
+            elif k == "turn":
+                out["turn"][a[0]] = a[1:]
+            elif k == "random":
+                out["random"].add(a[0])
+            elif k == "mturn":
+                out["mturn"][(int(a[0]), a[1])] = a[2:]
+            elif k == "mrandom":
+                out["mrandom"].add((int(a[0]), a[1]))
+            elif k == "shot":
+                out["shot"].append((a[0], a[1], a[2] if len(a) > 2 else ""))
+            elif k == "attract":
+                out["attract"].append(a[0])
+            elif k == "agap":
+                out["agap"] = int(a[0])
+            elif k == "jpool":
+                out["jpool"][a[0]] = a[1:]
+            elif k == "jsong":
+                out["jsong"].append((a[0], int(a[1]), a[2]))
+        except (IndexError, ValueError):
+            continue
+    return out
+
+
+def sound_matches(key, path):
+    """The game's sound at *path* is the cfg's *key*: the key is the path's end, case ignored."""
+    key = str(key).replace("\\", "/").strip("/").lower()
+    path = str(path).replace("\\", "/").lower()
+    return bool(key) and (path == key or path.endswith("/" + key))
+
+
+def load_sounds(mode_dir):
+    """Read <mode_dir>/sounds.cfg with each file as its full path (a missing one left out); None when none."""
+    path = os.path.join(mode_dir, SOUNDS_CFG)
+    if not os.path.isfile(path):
+        return None
+    try:
+        c = parse_sounds(_read(path))
+    except (IOError, OSError):
+        return None
+    bad = []
+
+    def full(f):
+        p = os.path.join(mode_dir, SOUNDS_DIR, f)
+        if f and "/" not in f and os.path.isfile(p):
+            return p
+        bad.append(f)
+        return None
+    c["set"] = dict((k, full(f)) for k, f in c["set"].items() if full(f))
+    for kind in ("turn", "mturn"):
+        c[kind] = dict((k, [full(f) for f in fs if full(f)]) for k, fs in c[kind].items())
+        c[kind] = dict((k, fs) for k, fs in c[kind].items() if fs)
+    c["shot"] = [(sw, full(f), md) for sw, f, md in c["shot"] if full(f)]
+    c["attract"] = [full(f) for f in c["attract"] if full(f)]
+    c["jsong"] = [(p, max(1, min(3, w)), full(f)) for p, w, f in c["jsong"] if full(f)]
+    for f in sorted(set(bad)):
+        log("sounds: %s is missing; left out" % os.path.join(mode_dir, SOUNDS_DIR, f))
+    log("sounds: %d music mode(s) (%s), %d sound(s) changed by a mode, %d in turn, %d shot sound(s), %d flipper "
+        "sound(s) in attract, %d jukebox song(s) (%s)" % (
+            len(c["names"]), " / ".join(c["names"]) or "the game's own", len(c["set"]),
+            len(c["turn"]) + len(c["mturn"]), len(c["shot"]), len(c["attract"]), len(c["jsong"]), path))
+    return c
+
+
+class SoundTurn(object):
+    """One game sound's turn list: 0 is the game's own (or the music mode's file), 1.. the files.  In turn, the
+    game's own first; or at random, never the same twice in a row."""
+
+    def __init__(self, n, at_random, rand=None):
+        import random
+        self.n, self.at_random, self.k = n, at_random, -1
+        self.rand = rand or random.Random()
+
+    def pick(self):
+        if not self.at_random or self.n < 2:
+            self.k = (self.k + 1) % self.n
+        elif self.k < 0:
+            self.k = self.rand.randrange(self.n)
+        else:
+            k = self.rand.randrange(self.n - 1)
+            self.k = k + 1 if k >= self.k else k
+        return self.k
+
+
+def draw_song(songs, last, rand):
+    """*songs* [(weight 1-3, file)], *last* the indexes played lately: the next song's index, drawn by weight
+    (3 Common, 2 Normal, 1 Rare) from all but the last five (fewer when there are fewer songs)."""
+    keep = min(SND_LAST, len(songs) - 1)
+    recent = last[-keep:] if keep > 0 else []
+    cand = [i for i in range(len(songs)) if i not in recent]
+    r = rand.randrange(sum(songs[i][0] for i in cand))
+    for i in cand:
+        r -= songs[i][0]
+        if r < 0:
+            return i
+    return cand[-1]
+
+
+def _snd_rand():
+    if SND["rand"] is None:
+        import random
+        SND["rand"] = random.Random()
+    return SND["rand"]
+
+
+def _snd_turn(tag, files, at_random):
+    bag = SND["bags"].get(tag)
+    if bag is None or bag.n != len(files):
+        bag = SND["bags"][tag] = SoundTurn(len(files), at_random, _snd_rand())
+    return files[bag.pick()]
+
+
+def sound_choice(path):
+    """(our file or None for the game's own, what it is) for the game's sound at *path*, in the music mode now.
+    A jukebox mark first, then the mode's own turn list, the mode's file, the turn list of every mode."""
+    c, m = SND["cfg"], SND["mode"]
+    if c is None:
+        return None, ""
+    for pool, keys in sorted(c["jpool"].items()):
+        songs = [(w, f) for p, w, f in c["jsong"] if p == pool]
+        if songs and any(sound_matches(k, path) for k in keys):
+            i = draw_song(songs, SND["songs"], _snd_rand())
+            SND["songs"] = (SND["songs"] + [i])[-SND_LAST:]
+            return songs[i][1], "jukebox song"
+    base = None
+    for (mm, key), f in sorted(c["set"].items()):
+        if mm == m and sound_matches(key, path):
+            base = f
+            break
+    for (mm, key), files in sorted(c["mturn"].items()):
+        if mm == m and sound_matches(key, path):
+            return _snd_turn(("m", m, key), [base] + files, (m, key) in c["mrandom"]), \
+                ("at random" if (m, key) in c["mrandom"] else "in turn")
+    if base:
+        return base, "the mode's sound"
+    for key, files in sorted(c["turn"].items()):
+        if sound_matches(key, path):
+            return _snd_turn(("t", key), [None] + files, key in c["random"]), \
+                ("at random" if key in c["random"] else "in turn")
+    return None, ""
+
+
+def _snd_wanted(path):
+    c = SND["cfg"]
+    keys = [k for _m, k in c["set"]] + list(c["turn"]) + [k for _m, k in c["mturn"]]
+    for ks in c["jpool"].values():
+        keys += ks
+    return any(sound_matches(k, path) for k in keys)
+
+
+def snd_gain(m=None):
+    """The loudness of music mode *m* (the one now by default) as a volume factor."""
+    db = SND["loud"][SND["mode"] if m is None else m]
+    return 10.0 ** (db / 20.0)
+
+
+def _music_tracks(e):
+    """A music key's tracks: one dict on some procgames, a list of them on others (Rick and Morty's)."""
+    return [t for t in (e if isinstance(e, list) else [e]) if isinstance(t, dict)]
+
+
+def _snd_alt(snd, key, ent, full):
+    """Our file registered beside the game's *key* (once), at the game's volume times the mode's loudness: its key."""
+    kind, base = ent[1], ent[2]
+    alt = "%s\0pad2134_%s" % (key, os.path.basename(full))
+    store = getattr(snd, "music" if kind == "music" else "sounds", None)
+    if store is None:
+        return None
+    if alt not in store:
+        if kind == "music":
+            k = {}
+            if "streaming" in ent[3]:
+                k["streaming_load"] = ent[3]["streaming"]
+            SND["orig"]["register_music"](snd, alt, full, **k)
+        else:
+            SND["orig"]["register_sound"](snd, alt, full, is_voice=ent[3].get("is_voice", False))
+    if alt not in store:
+        return None                     # sound off on this machine (procgame registers nothing)
+    vol = min(1.0, base * snd_gain())
+    if kind == "music":
+        for e in _music_tracks(store[alt]):
+            e["volume"] = vol
+            if e.get("sound_obj") is not None:
+                e["sound_obj"].set_volume(vol)
+    else:
+        for s in store[alt].get("sound_list") or ():
+            s.set_volume(vol)
+    return alt
+
+
+def _snd_note(snd, kind, key, path):
+    """After the game registers *key*: its file and volume, if the cfg changes it."""
+    if not isinstance(key, basestring if sys.version_info[0] < 3 else str) or "\0pad2134_" in key:
+        return
+    if not _snd_wanted(os.path.abspath(path)):
+        return
+    base, extra = 1.0, {}
+    try:
+        if kind == "music":
+            e = _music_tracks(snd.music[key])[0]
+            base = float(e.get("volume") if e.get("volume") is not None else 1.0)
+            extra["streaming"] = e.get("sound_obj") is None
+        else:
+            e = snd.sounds[key]
+            extra["is_voice"] = bool(e.get("is_voice"))
+            base = float(e["sound_list"][0].get_volume())
+    except Exception:
+        pass
+    SND["keys"][key] = (os.path.abspath(path), kind, base, extra)
+
+
+def _snd_swap(snd, n, a, k):
+    """The game plays a key: ours in its place when the music mode now has one (the arguments, changed)."""
+    key = a[0] if a else k.get("key")
+    try:
+        ent = SND["keys"].get(key)
+    except TypeError:
+        return a, k
+    if ent is None:
+        return a, k
+    full, what = sound_choice(ent[0])
+    if not full:
+        return a, k
+    alt = _snd_alt(snd, key, ent, full)
+    if alt is None:
+        return a, k
+    log("sounds: %s -> %s (music mode %d, %s)" % (key, os.path.basename(full), SND["mode"], what))
+    if a:
+        return (alt,) + tuple(a[1:]), k
+    k = dict(k)
+    k["key"] = alt
+    return a, k
+
+
+def hook_sounds(mode_dir=None):
+    """Patch procgame's SoundController before the game builds it."""
+    if SND["hooked"]:
+        return
+    SND["hooked"] = True
+    SND["cfg"] = load_sounds(mode_dir or MODE_DIR)
+    if SND["cfg"] is None:
+        return
+    from procgame import sound as pg_sound
+    cls = pg_sound.SoundController
+
+    def wrapped(f, n):                  # each wrap its own call (a closure in the loop would share the last)
+        def wrap(self, *a, **k):
+            if n.startswith("register_"):
+                r = f(self, *a, **k)
+                try:
+                    key = a[0] if a else k.get("key")
+                    path = a[1] if len(a) > 1 else k.get("music_file" if n == "register_music" else "sound_file")
+                    if path:
+                        _snd_note(self, "music" if n == "register_music" else "sound", key, path)
+                except Exception:
+                    log("sounds: %s: %s" % (n, traceback.format_exc()))
+                return r
+            if not SND["busy"]:         # play() hands a voice to play_voice(): one pick a play
+                try:
+                    a, k = _snd_swap(self, n, a, k)
+                except Exception:
+                    log("sounds: %s plays the game's own: %s" % (n, traceback.format_exc()))
+            SND["busy"] += 1
+            try:
+                return f(self, *a, **k)
+            finally:
+                SND["busy"] -= 1
+        return wrap
+    for nm in ("register_sound", "register_music", "play", "play_voice", "play_music"):
+        orig = cls.__dict__.get(nm) or getattr(cls, nm, None)
+        if orig is None:
+            log("sounds: this game's SoundController has no %s" % nm)
+            continue
+        SND["orig"][nm] = orig
+        setattr(cls, nm, wrapped(orig, nm))
+
+
+def _sounds_safe():
+    try:
+        hook_sounds()
+    except Exception:
+        log("sounds: off, the game's own play: %s" % traceback.format_exc())
+
+
+def snd_rows_on():
+    return SND["cfg"] is not None and len(SND["cfg"]["names"]) > 1
+
+
+def load_sound_rows():
+    """The operator's saved MUSIC MODE and LOUDNESS rows (pad_settings.cfg, after load_levels)."""
+    if not snd_rows_on():
+        return
+    names = SND["cfg"]["names"]
+    got = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    v = to_int(got.get("musicmode"), 1)
+    SND["mode"] = v if 1 <= v <= len(names) else 1
+    for m in range(1, len(names) + 1):
+        v = to_int(got.get("mloud%d" % m), 99)
+        SND["loud"][m] = v if -SND_DB <= v <= SND_DB else 0
+    log("sounds: music mode %d (%s), loudness %s (%s)" % (
+        SND["mode"], names[SND["mode"] - 1], " ".join("%+d" % SND["loud"][m] for m in range(1, len(names) + 1)),
+        LEVELS["path"] if got else "nothing saved"))
+
+
+def sound_rows():
+    """The page's MUSIC MODE row and a LOUDNESS row a music mode."""
+    if not snd_rows_on():
+        return []
+    names = SND["cfg"]["names"]
+
+    def put_m(i):
+        SND["mode"] = i + 1
+    rows = [(SND_ROW, list(names), SND["mode"] - 1, put_m)]
+    vals = ["%+d dB" % x if x else "0 dB" for x in range(-SND_DB, SND_DB + 1)]
+    for m in range(1, len(names) + 1):
+        def put_l(i, m=m):
+            SND["loud"][m] = i - SND_DB
+        rows.append(("Mode %d Loudness" % m, vals, SND["loud"][m] + SND_DB, put_l))
+    return rows
+
+
+def sound_settings_text():
+    if not snd_rows_on():
+        return ""
+    return "musicmode = %d\n" % SND["mode"] + "".join(
+        "mloud%d = %d\n" % (m, SND["loud"][m]) for m in range(1, len(SND["cfg"]["names"]) + 1))
+
+
+def _snd_play_file(game, full, why):
+    """One of our files on its own (a shot, a flipper in attract), at the mode's loudness."""
+    snd = getattr(game, "sound", None)
+    reg = SND["orig"].get("register_sound")
+    if snd is None or reg is None:
+        return
+    alt = "pad2134\0%s" % os.path.basename(full)
+    store = getattr(snd, "sounds", None)
+    if store is None:
+        return
+    if alt not in store:
+        reg(snd, alt, full)
+    if alt not in store:
+        return
+    for s in store[alt].get("sound_list") or ():
+        s.set_volume(min(1.0, snd_gain()))
+    log("sounds: %s -> %s (music mode %d)" % (why, os.path.basename(full), SND["mode"]))
+    snd.play(alt)
+
+
+def make_sounds_mode(game):
+    from procgame.game.advancedmode import AdvancedMode
+    return _sounds_class(AdvancedMode)(game)
+
+
+def _sounds_class(base):
+    class PadSounds(base):
+        """Shot sounds (a switch, in one of the game's modes or any time) and the flipper buttons' sounds in attract."""
+
+        def __init__(self, game):
+            super(PadSounds, self).__init__(game=game, priority=PRIORITY + 40, mode_type=getattr(base, "System", 1))
+            c = SND["cfg"]
+            names = dict((sw.name.lower(), sw.name) for sw in _items(game.switches))
+            self.shots = {}
+            for sw, full, md in c["shot"]:
+                n = names.get(sw.lower())
+                if n is None:
+                    log("sounds: this game has no switch %s; its shot sound is left out" % sw)
+                    continue
+                self.shots.setdefault(n, []).append((full, md))
+            for n in self.shots:
+                self.add_switch_handler(name=n, event_type="active", delay=None, handler=self.shot)
+            self.flips = []
+            if c["attract"]:
+                self.flips = [n for n in _flipper_names(game) if n]
+                for n in self.flips:
+                    self.add_switch_handler(name=n, event_type="active", delay=None, handler=self.flip)
+            q = getattr(game, "modes", None)
+            if q is not None and self not in q:
+                q.add(self)
+            log("sounds: %d switch(es) play shot sounds; flipper sounds in attract on %s" % (
+                len(self.shots), " and ".join(self.flips) or "no buttons"))
+
+        def shot(self, sw):
+            try:
+                running = [x.lower() for x in _running_modes(self.game, self)]
+                for full, md in self.shots.get(sw.name, ()):
+                    if not md or md.lower() in running:
+                        _snd_play_file(self.game, full, "%s hit%s" % (sw.name, (" in " + md) if md else ""))
+                        break
+            except Exception:
+                log("sounds: shot %s: %s" % (sw.name, traceback.format_exc()))
+            return None
+
+        def flip(self, sw):
+            try:
+                page = _state.get("page")
+                if _in_game(self.game) or (page is not None and getattr(page, "open", False)):
+                    return None
+                now = time.time()
+                if now - SND["att_t"] < SND["cfg"]["agap"]:
+                    return None
+                at = SND["cfg"]["attract"]
+                full = at[SND["att_k"] % len(at)]
+                SND["att_k"] += 1
+                SND["att_t"] = now
+                _snd_play_file(self.game, full, "%s in attract" % sw.name)
+            except Exception:
+                log("sounds: flipper %s: %s" % (sw.name, traceback.format_exc()))
+            return None
+    return PadSounds
+
+
+def join_sounds(game, mode_dir):
+    """At join: the operator's rows, then the shot and attract sounds' mode."""
+    hook_sounds(mode_dir)
+    if SND["cfg"] is None:
+        return
+    load_sound_rows()
+    log("sounds: %d of the game's sounds have music modes or sound options" % len(SND["keys"]))
+    if SND["cfg"]["shot"] or SND["cfg"]["attract"]:
+        try:
+            SND["mode_obj"] = make_sounds_mode(game)
+        except Exception:
+            log("sounds: shot and attract sounds off: %s" % traceback.format_exc())
+
+
 # ============================================================================ the way in
 def PinPROC(machine_type, *a, **k):
     """procgame's pinproc_class: the machine's own board object, with our hook set."""
@@ -131,9 +719,43 @@ def PinPROC(machine_type, *a, **k):
         log("hook failed, the game runs stock: %s" % traceback.format_exc())
         _health()
         return proc
+    _clips_safe()
+    _sounds_safe()                                   # PAD-2134
     _health()
     _state["proc"] = proc
     return _TraceProc(proc)
+
+
+def attach():
+    """PAD-2155: the way in for a game whose config.yaml is not in its update (American Pinball: the
+    machine's is /game/local_config/config.yaml): the loader at the top of the game's launcher calls
+    this once procgame.game is imported, before the game is built. GameController.create_pinproc,
+    which every game's __init__ calls, then hands the game to us as PinPROC() does, whatever board
+    class the config names (the machine's P3-ROC, or the emulator's FakePinPROC)."""
+    import procgame.game
+    gc = procgame.game.GameController
+    if getattr(gc, "_pad_modes_attached", False):
+        return
+    orig = gc.create_pinproc
+
+    def create_pinproc(self, *a, **k):
+        proc = orig(self, *a, **k)
+        if _state["game"] is None:
+            try:
+                _state["game"] = self
+                log("loaded: PadModes runtime %s from %s into %s (%s)"
+                    % (VERSION, __file__, type(self).__name__, sys.argv[0]))
+                _hook_run_loop(self)
+                _clips_safe()
+                _sounds_safe()                       # PAD-2134
+                _health()
+                _state["proc"] = proc
+                return _TraceProc(proc)
+            except Exception:
+                log("hook failed, the game runs stock: %s" % traceback.format_exc())
+        return proc
+    gc.create_pinproc = create_pinproc
+    gc._pad_modes_attached = True
 
 
 class _TraceProc(object):
@@ -172,6 +794,8 @@ def _health():
     p = os.path.join(_HERE, "padvm_proc.py")
     if not os.path.isfile(p):
         return
+    if os.environ.get("PADVM_DIR") and os.path.abspath(os.environ["PADVM_DIR"]) != _HERE:
+        return              # PAD-2155: a video mode's runtime (pad/vm) is in the game too and counts already
     try:
         os.environ["PADVM_DIR"] = _HERE
         with open(p) as f:
@@ -194,15 +818,204 @@ def _hook_run_loop(game):
     game.run_loop = run_loop      # run_proc_game: game = game_class(); game.run_loop(...)
 
 
+# ============================================================================ light shows (PAD-2139)
+# The Expression lights tab's shows (lights.show, lightshow.py beside this file: Stern's CAB FX arithmetic) on the
+# game's cabinet LEDs.  A show starts when the game plays its song (game.sound.play_music with that music key) and
+# ends with it (stop_music, another song, or the music no longer busy); the colours go through the game's own LED
+# controller at our priority and are handed back after.  It runs from game.tick, so attract has shows too.
+class LightShows(object):
+    def __init__(self, game, ls, lights, shows):
+        self.game, self.ls, self.lights, self.shows = game, ls, lights, shows
+        self.leds = []                 # (index into lights, led name)
+        self.cur, self.t0, self.painted, self.last = -1, 0.0, {}, 0.0
+        self.logged, self.heard, self.snd = 0, 0, None
+
+    def resolve(self):
+        g = self.game
+        self.ctl = getattr(g, "LEDs", None)
+        for k, (_lane, _side, _u, name) in enumerate(self.lights):
+            led = _item(getattr(g, "leds", None), name)
+            if led is not None and self.ctl is not None:
+                self.leds.append((k, led.name))
+        log("light shows: %d of %d lights on this machine" % (len(self.leds), len(self.lights)))
+
+    def hook_sound(self):
+        """Wrap the game's sound object's music calls (again when the game makes itself a new one)."""
+        snd = self.snd = getattr(self.game, "sound", None)
+        if snd is None:
+            return
+        me = self
+
+        def wrapped(f, n):              # each wrap its own call (a closure in the loop would share the last)
+            def wrap(*a, **k):
+                r = f(*a, **k)
+                try:
+                    me.music(n, (a[0] if a else k.get("key")) if n == "play_music" else None)
+                except Exception:
+                    log("light shows: %s failed: %s" % (n, traceback.format_exc()))
+                return r
+            return wrap
+        for nm in ("play_music", "stop_music", "fadeout_music"):
+            orig = getattr(snd, nm, None)
+            if orig is not None:
+                setattr(snd, nm, wrapped(orig, nm))
+
+    def hook(self):
+        me, snd = self, self.game.sound
+        self.hook_sound()
+        orig_tick = self.game.tick
+
+        def tick(*a, **k):
+            try:
+                me.tick()
+            except Exception:
+                log("light shows: tick failed: %s" % traceback.format_exc())
+                me.cur = -1
+            return orig_tick(*a, **k)
+        self.game.tick = tick           # run_loop calls self.tick() every pass
+        for s in self.shows:
+            if s.song and s.song not in [self.ls.key(m) for m in (getattr(snd, "music", {}) or {})]:
+                log("light show \"%s\": this game has no music %s" % (s.name, s.song))
+            elif s.song:
+                log("light show \"%s\" plays with %s" % (s.name, s.song))
+
+    def music(self, what, key):
+        if what == "play_music":
+            i = self.ls.find(self.shows, key)
+            if i < 0 and self.heard < 12:
+                self.heard += 1
+                log("light shows: the game plays %s, a song no show has" % key)
+            if self.cur >= 0:
+                self.stop("its song played again" if i == self.cur else "another song began")
+            if i >= 0:
+                self.cur, self.t0, self.logged = i, time.time(), 0
+                log("light show \"%s\" on: its song started (%s)" % (self.shows[i].name, key))
+        elif self.cur >= 0:
+            self.stop("the game stopped its song")
+
+    def stop(self, why):
+        s, el = self.shows[self.cur], time.time() - self.t0
+        self.cur = -1
+        for name in list(self.painted):
+            try:
+                self.ctl.disable(name, priority=PRIORITY)
+            except Exception:
+                pass
+        n, self.painted = len(self.painted), {}
+        if n and hasattr(self.game, "update_lamps"):
+            try:
+                self.game.update_lamps()
+            except Exception:
+                pass
+        log("light show \"%s\" over (%s) after %.1f s: %d lights back to the game" % (s.name, why, el, n))
+
+    def tick(self):
+        if getattr(self.game, "sound", None) is not self.snd:
+            self.hook_sound()
+            log("light shows: the game made a new sound player; its music is heard again")
+        if self.cur < 0:
+            return
+        now = time.time()
+        if now - self.last < 0.02:      # 50 frames a second, as the other makers' runtimes
+            return
+        self.last = now
+        el = int((now - self.t0) * 1000)
+        s = self.shows[self.cur]
+        if el > 500:
+            try:
+                import pygame
+                if not pygame.mixer.music.get_busy():
+                    self.stop("its song ended")
+                    return
+            except Exception:
+                pass
+        if self.ls.done(s, el):
+            self.stop("the show's steps ran out")
+            return
+        shown = []
+        for k, name in self.leds:
+            c = self.ls.show_colour(self.lights, s, k, el)
+            if c is None:
+                if name in self.painted:
+                    del self.painted[name]
+                    self.ctl.disable(name, priority=PRIORITY)
+                continue
+            hx = "%06x" % c
+            if self.painted.get(name) != hx:
+                self.ctl.enable(name, priority=PRIORITY, color=hx)
+                self.painted[name] = hx
+            shown.append("%s #%s" % (name, hx))
+        if el // 1000 >= self.logged and self.logged < 3:
+            self.logged += 1
+            log("light show \"%s\" %d ms in: %s" % (s.name, el, ", ".join(shown[:3]) or "game's own"))
+
+
+def make_lights(game, d):
+    """The light-show player when the folder has a lights.show with shows, else None."""
+    p, lp = os.path.join(d, "lights.show"), os.path.join(_HERE, "lightshow.py")
+    if not os.path.isfile(p) or os.path.exists(os.path.join(d, "off")):
+        return None
+    try:
+        ns = {"__name__": "lightshow", "__file__": lp}
+        with open(lp) as f:
+            exec(compile(f.read(), lp, "exec"), ns)
+
+        class _LS(object):
+            pass
+        ls = _LS()
+        ls.__dict__.update(ns)
+        lights, shows = ls.load(p)
+        log("light shows: %d from %s, %d lights" % (len(shows), p, len(lights)))
+        if not shows or not lights:
+            return None
+        for s in shows:
+            log("  show \"%s\" song %s%s" % (s.name, s.song or "(none)", ", looped" if s.loop else ""))
+        pl = LightShows(game, ls, lights, shows)
+        pl.resolve()
+        if not pl.leds:
+            return None
+        pl.hook()
+        return pl
+    except Exception:
+        log("light shows: off - %s" % traceback.format_exc())
+        return None
+
+
 def join(game, mode_dir=None):
     """Read the mode files and add PadRuntime to the game (once)."""
     if _state["made"]:
         return _state["runtime"]
     _state["made"] = True
     modes, title = load_modes(game, mode_dir or MODE_DIR)
+    try:
+        install_stock(game, load_stock(mode_dir or MODE_DIR))     # PAD-2155: the game's own modes, changed
+    except Exception:
+        log("the .stock files failed, the game's own modes run as they are: %s" % traceback.format_exc())
+    load_levels(title, mode_dir or MODE_DIR)             # PAD-2130
+    load_access(title, mode_dir or MODE_DIR)             # PAD-2138: before any row's save writes back
+    load_coop(title)                                     # PAD-2137
+    try:
+        join_sounds(game, mode_dir or MODE_DIR)          # PAD-2134: music modes and sounds
+    except Exception:
+        log("sounds: off, the game's own play: %s" % traceback.format_exc())
+    load_saved(title, modes)                             # PAD-2133
+    load_comp(title)                                     # PAD-2131: after the rows its save writes back
+    load_practice(title)                                 # PAD-2132
+    try:
+        hook_leds(game)                                  # PAD-2138: the game's colours and ours
+    except Exception:
+        log("colour-blind inserts: off, the LEDs would not take it: %s" % traceback.format_exc())
     port = os.environ.get("PADMODES_PORT", "")
     tr = make_trace(title, mode_dir or MODE_DIR)
-    if not modes and not port and tr is None:
+    fd = make_feed(mode_dir or MODE_DIR)                 # PAD-2101: the score feed, modes or none
+    at = load_attract(title, mode_dir or MODE_DIR)       # PAD-2136: the owner's pictures, clips and cards
+    _state["lights"] = make_lights(game, mode_dir or MODE_DIR)     # PAD-2139: shows need no PadRuntime
+    if not modes and not port and tr is None and fd is None and not at["items"]:
+        if snd_rows_on() or ac_any():                    # PAD-2134, PAD-2138: a folder with only these has the page too
+            try:
+                _state["page"] = make_page(game)
+            except Exception:
+                log("settings page: FAIL - %s" % traceback.format_exc())
         return None
     rt = make_runtime(game, modes, title, port)
     _state["runtime"] = rt                    # SkeletonGame holds only a weakref
@@ -211,12 +1024,1414 @@ def join(game, mode_dir=None):
         "beside %d game modes" % (len(modes), PRIORITY, known))
     if port:
         rt.write_port()
+    if (LEVELS["hc_on"] or LEVELS["df_on"] or COOP["on"] or COMP["on"] or SAVED["on"] or PRACTICE["on"]
+            or snd_rows_on() or ac_any()):               # PAD-2130, PAD-2131, PAD-2132, PAD-2133, PAD-2134, PAD-2138
+        try:
+            _state["page"] = make_page(game)
+        except Exception:
+            log("settings page: FAIL - %s" % traceback.format_exc())
+    if at["items"]:                                      # PAD-2136
+        try:
+            _state["attract"] = make_attract(game, at)
+        except Exception:
+            log("attract items: FAIL - %s" % traceback.format_exc())
     return rt
+
+
+# ============================================================================ the game's own modes: .stock
+# PAD-2155: JJP's .stock files (PAD-1351) on a P-ROC game.  ``mode`` is one of the game's mode classes (the port
+# report's game_modes).  ``points`` / ``points_x``: every award that mode makes through game.score becomes that
+# many points / times that (the caller is found by the ``self`` of the frames that call game.score).
+# ``shots_off``: switches that mode no longer hears (procgame's Mode.handle_event answers "not handled" for it, so
+# the game's other modes still get them).  ``seconds`` and ``shots_add`` are JJP's only (the check refuses them).
+MAX_STOCK = 32
+_stock_state = {"on": False}
+
+
+def load_stock(d):
+    """[{file, mode, points, points_x, shots_off}] from the folder's ``*.stock``; [] when off."""
+    if not os.path.isdir(d) or os.path.exists(os.path.join(d, "off")):
+        return []
+    out = []
+    for fn in sorted(f for f in os.listdir(d) if f.endswith(".stock"))[:MAX_STOCK]:
+        c = parse(_read(os.path.join(d, fn)))
+        name = (c.get("mode") or "").strip()
+        if not name:
+            log("%s: no mode = line, left out" % fn)
+            continue
+        try:
+            x = float((c.get("points_x") or "1").strip())
+        except ValueError:
+            x = 1.0
+        out.append({"file": fn, "mode": name, "points": to_int(c.get("points"), 0), "points_x": x,
+                    "shots_off": set((c.get("shots_off") or "").replace(",", " ").split())})
+        log("STOCK %s: %s%s%s%s" % (fn, name, ", points %d" % out[-1]["points"] if out[-1]["points"] else "",
+                                    ", points x%g" % x if x != 1 else "",
+                                    ", shots off %s" % " ".join(sorted(out[-1]["shots_off"]))
+                                    if out[-1]["shots_off"] else ""))
+    return out
+
+
+def _mode_base():
+    pg = sys.modules.get("procgame.game")
+    return getattr(pg, "Mode", None)
+
+
+def _award_mode(frame, base, depth=10):
+    """The procgame Mode whose code made this game.score call (the first frame whose self is a Mode)."""
+    f = frame
+    for _ in range(depth):
+        if f is None:
+            return None
+        me = f.f_locals.get("self")
+        if me is not None and base is not None and isinstance(me, base):
+            return me
+        f = f.f_back
+    return None
+
+
+def _event_switch(game, event):
+    try:
+        v = event.get("value") if isinstance(event, dict) else getattr(event, "value", None)
+        if v is None:
+            return None
+        try:
+            return game.switches[v].name
+        except Exception:
+            return _by_number(game, str(v))
+    except Exception:
+        return None
+
+
+def install_stock(game, stock, base=None, score_on=None, entry=None):
+    """The .stock files on the running game: a listed mode's points changed in the score call its code makes, and its
+    shots_off switches kept from its handle_event.  *base*: the game's Mode class (procgame's unless given; Dutch
+    Pinball's dp.mode.Mode).  *score_on*: (object, name) of the score call (game.score unless given; a class, such as
+    dp.main.Main, has the call wrapped for every instance).  *entry*: (points_of, with_points) when that call carries
+    an entry and not a number (dp's ScoringEntry): the points read from it, and a new entry with the new points."""
+    if not stock or _stock_state["on"]:
+        return
+    _stock_state["on"] = True
+    base = base if base is not None else _mode_base()
+    by_cls = dict((s["mode"], s) for s in stock)
+    if any(s["points"] or s["points_x"] != 1 for s in stock):
+        target, attr = score_on or (game, "score")
+        orig_score = getattr(target, attr)
+        at = 1 if isinstance(target, type) else 0       # a class's call: self comes first
+        points_of, with_points = entry or (lambda v: v, lambda v, n: n)
+
+        def score(*a, **k):
+            try:
+                me = _award_mode(sys._getframe(1), base)
+                s = by_cls.get(type(me).__name__) if me is not None else None
+                if s is not None and len(a) > at:
+                    points = points_of(a[at])
+                    if not isinstance(points, bool) and isinstance(points, (int, float)) and points:
+                        new = s["points"] if s["points"] else int(round(points * s["points_x"]))
+                        if new != points:
+                            log("STOCK %s: award %d (the game's %d)" % (s["mode"], new, points))
+                            a = a[:at] + (with_points(a[at], new),) + a[at + 1:]
+            except Exception:
+                pass
+            return orig_score(*a, **k)
+
+        setattr(target, attr, score)
+    off = dict((s["mode"], s["shots_off"]) for s in stock if s["shots_off"])
+    if off and base is not None:
+        orig_event = base.handle_event
+
+        def handle_event(self, event, *a, **k):
+            names = off.get(type(self).__name__)
+            if names:
+                sw = _event_switch(game, event)
+                if sw in names:
+                    log("STOCK %s: %s goes by it" % (type(self).__name__, sw))
+                    return False
+            return orig_event(self, event, *a, **k)
+
+        base.handle_event = handle_event
+    elif off:
+        log("STOCK: no procgame Mode class to hold shots_off back")
+    log("%d .stock file(s): %s" % (len(stock), ", ".join(s["mode"] for s in stock)))
+
+# ============================================================================ handicap and difficulty (PAD-2130)
+# tools/jjp_emu/mkjjpmodes.py level_scale is the reference; every runtime works it out the same way.
+HC_PLAYERS = 4
+HC_TIME = (70, 80, 90, 100, 110, 120, 130)               # -3 .. +3
+DF_KEYS = ("very_easy", "easy", "medium", "hard", "extra_hard")
+DF_NAMES = ("Very Easy", "Easy", "Medium", "Hard", "Extra Hard")
+DF_TIME = (125, 110, 100, 90, 75)                         # Stern's DIFF_TIMER_PCT
+DF_MEDIUM = 2
+PAGE_HOLD = 5.0                 # both flipper buttons held this long in attract open the page
+PAGE_IDLE = 20.0                # no press for this long saves and closes it
+SETTINGS_FILE = "pad_settings.cfg"
+LEVELS = {"hc_on": False, "df_on": False, "hc": [0] * HC_PLAYERS, "df": DF_MEDIUM,
+          "hc0": [0] * HC_PLAYERS, "df0": DF_MEDIUM, "path": None}
+
+
+def parse_handicap(v):
+    """title.cfg handicap = on | off | <p1> [p2 p3 p4] -> (on, [four levels]), or None when it cannot be read."""
+    w = (v or "").strip().lower()
+    if w in ("", "off", "no"):
+        return False, [0] * HC_PLAYERS
+    if w in ("on", "yes"):
+        return True, [0] * HC_PLAYERS
+    got = [x for x in re.split(r"[\s,]+", w) if x]
+    if len(got) > HC_PLAYERS or not all(re.match(r"^[-+]?\d+$", x) for x in got):
+        return None
+    lv = [int(x) for x in got]
+    if any(x < -3 or x > 3 for x in lv):
+        return None
+    return True, lv + [0] * (HC_PLAYERS - len(lv))
+
+
+def parse_difficulty(v):
+    """title.cfg difficulty = on | off | very_easy ... extra_hard -> (on, index), or None."""
+    w = (v or "").strip().lower()
+    if w in ("", "off", "no"):
+        return False, DF_MEDIUM
+    if w in ("on", "yes"):
+        return True, DF_MEDIUM
+    for i, (k, n) in enumerate(zip(DF_KEYS, DF_NAMES)):
+        if w in (k, n.lower()):
+            return True, i
+    return None
+
+
+def level_scale(n, h=0, d=DF_MEDIUM, count=False):
+    """n seconds (or, with count, a count of shots) at handicap h and difficulty d; 0 stays 0, never below 1."""
+    if n <= 0:
+        return n
+    th, td = HC_TIME[h + 3], DF_TIME[d]
+    if count:
+        th, td = 200 - th, 200 - td
+    return max(1, (n * th * td + 5000) // 10000)
+
+
+def level_of(p):
+    """(handicap, difficulty) for player index p (0 = player 1)."""
+    if COMP["game"]:                                     # PAD-2131: a competition game: no handicap, Normal
+        return 0, DF_MEDIUM
+    h = LEVELS["hc"][p] if LEVELS["hc_on"] and 0 <= p < HC_PLAYERS else 0
+    return h, (LEVELS["df"] if LEVELS["df_on"] else DF_MEDIUM)
+
+
+def settings_path(mode_dir):
+    """Beside the game's own settings (config/), so it lasts as long as they do."""
+    game_dir = os.path.dirname(os.path.dirname(os.path.abspath(mode_dir)))
+    cfg = os.path.join(game_dir, "config")
+    return os.path.join(cfg if os.path.isdir(cfg) else game_dir, SETTINGS_FILE)
+
+
+def load_levels(title, mode_dir):
+    """The levels title.cfg asks for, then the operator's saved choices over them."""
+    hc = parse_handicap(title.get("handicap", ""))
+    if hc is None:
+        log("title.cfg handicap = %s: not -3 to 3 for up to 4 players; no handicap" % title.get("handicap"))
+        hc = (False, [0] * HC_PLAYERS)
+    df = parse_difficulty(title.get("difficulty", ""))
+    if df is None:
+        log("title.cfg difficulty = %s: not a difficulty; no difficulty" % title.get("difficulty"))
+        df = (False, DF_MEDIUM)
+    LEVELS.update(hc_on=hc[0], hc=list(hc[1]), hc0=list(hc[1]), df_on=df[0], df=df[1], df0=df[1],
+                  path=settings_path(mode_dir))
+    if not (hc[0] or df[0]):
+        return
+    got = {}
+    if os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            log("settings: %s cannot be read; title.cfg's levels" % LEVELS["path"])
+    for p in range(HC_PLAYERS):
+        v = to_int(got.get("hcap%d" % (p + 1)), 99)
+        if -3 <= v <= 3:
+            LEVELS["hc"][p] = v
+    if got.get("difficulty") in DF_KEYS:
+        LEVELS["df"] = DF_KEYS.index(got["difficulty"])
+    log("handicap %s, difficulty %s (title.cfg, then %s)" % (
+        " ".join("%+d" % x for x in LEVELS["hc"]) if hc[0] else "off",
+        DF_NAMES[LEVELS["df"]] if df[0] else "off", LEVELS["path"] if got else "nothing saved"))
+
+
+def save_levels():
+    text = "# PAD custom mode settings, changed on the machine (PAD-2130)\n"
+    if LEVELS["hc_on"]:
+        text += "".join("hcap%d = %d\n" % (p + 1, LEVELS["hc"][p]) for p in range(HC_PLAYERS))
+    if LEVELS["df_on"]:
+        text += "difficulty = %s\n" % DF_KEYS[LEVELS["df"]]
+    if COOP["on"]:
+        text += "coop = %s\n" % CO_KEYS[COOP["style"]]              # PAD-2137
+    if COMP["on"]:
+        text += "competition = %s\n" % ("on" if COMP["row"] else "off")   # PAD-2131
+    text += sound_settings_text()                                    # PAD-2134
+    if SAVED["on"]:
+        text += "saved_progress = %s\n" % SV_KEYS[SAVED["row"]]      # PAD-2133
+    if PRACTICE["on"]:                                               # PAD-2132
+        text += "practice = %s\nprsave = %d\nprquit = %d\n" % (
+            "on" if PRACTICE["en"] else "off", PRACTICE["save"], PRACTICE["quit"])
+    text += access_settings_text()                                   # PAD-2138
+    tmp = LEVELS["path"] + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.rename(tmp, LEVELS["path"])
+
+
+def page_rows():
+    """[(label, [value texts], index of the value now, setter)] of the page."""
+    rows = []
+    if LEVELS["hc_on"]:
+        for p in range(HC_PLAYERS):
+            def put(i, p=p):
+                LEVELS["hc"][p] = i - 3
+            rows.append(("Player %d Handicap" % (p + 1), ["%+d" % x if x else "0" for x in range(-3, 4)],
+                         LEVELS["hc"][p] + 3, put))
+    if LEVELS["df_on"]:
+        def put_d(i):
+            LEVELS["df"] = i
+        rows.append(("Custom Mode Difficulty", list(DF_NAMES), LEVELS["df"], put_d))
+    if COOP["on"]:                                                    # PAD-2137
+        def put_c(i):
+            COOP["style"] = i
+        rows.append((CO_ROW, list(CO_NAMES), COOP["style"], put_c))
+    if COMP["on"]:                                                    # PAD-2131
+        def put_p(i):
+            COMP["row"] = i
+        rows.append((CP_ROW, list(CP_NAMES), COMP["row"], put_p))
+    if SAVED["on"]:                                                   # PAD-2133
+        def put_s(i):
+            SAVED["row"] = i
+        rows.append((SV_ROW, list(SV_NAMES), SAVED["row"], put_s))
+    if PRACTICE["on"]:                                                # PAD-2132
+        def put_pe(i):
+            PRACTICE["en"] = i
+        def put_ps(i):
+            PRACTICE["save"] = PR_SAVES[i]
+        def put_pq(i):
+            PRACTICE["quit"] = PR_QUITS[i]
+        rows.append(("Practice Mode", ["Off", "On"], PRACTICE["en"], put_pe))
+        rows.append(("Practice Ball Save", pr_secs(PR_SAVES), PR_SAVES.index(PRACTICE["save"]), put_ps))
+        rows.append(("Practice Auto Quit", pr_secs(PR_QUITS), PR_QUITS.index(PRACTICE["quit"]), put_pq))
+    return rows + access_rows() + sound_rows()                        # PAD-2138, PAD-2134
+
+
+# ============================================================================ practice mode (PAD-2132)
+# tools/spooky_emu/modes/unity/PadModes.cs `Practice` and tools/jjp_emu/jjpmodes.c are the references.  title.cfg
+# `practice = on`.  In attract, both flipper buttons held 1.5 s open a menu of our modes (NORMAL GAME first); the
+# flippers pick, Start plays the pick.  A practice game starts the pick at each ball start and the ball is the
+# player's last, with the Practice Ball Save on it.  1.5 s after the mode ends, or when no flipper is pressed for
+# Practice Auto Quit seconds, the flippers go off and the ball drains, which ends the game.  The score feed posts
+# nothing of it, and 4 s after it the menu is back on the same pick.  Held on to 5 s, the settings page opens instead.
+PR_SAVES = tuple(range(0, 61, 5))
+PR_QUITS = tuple(range(0, 121, 5))
+PR_HOLD, PR_IDLE, PR_END_QUIET, PR_START_WAIT, PR_AGAIN = 1.5, 30.0, 1.5, 5.0, 4.0
+PRACTICE = {"on": False, "en": 1, "save": 0, "quit": 15,
+            "open": False, "sel": 0, "armed": 0, "game": None, "again": None, "again_at": 0.0,
+            "old_balls": None, "ball_at": 0.0, "flip_at": 0.0, "end_at": 0.0, "started": False, "flip_off": False}
+
+
+def pr_secs(steps):
+    return ["Off" if x == 0 else "%d s" % x for x in steps]
+
+
+def pr_step(s, steps, default):
+    s = (s or "").strip()
+    if not s.isdigit():
+        return default
+    v = int(s)
+    return min(steps, key=lambda x: abs(x - v))
+
+
+def pr_picks(modes):
+    """The modes the menu offers: every one that is not a start-hold challenge."""
+    return [m for m in modes if (m["cfg"].get("start_hold") or "no").strip().lower() != "yes"]
+
+
+def pr_label(m):
+    return (m.get("title") or m["name"]).upper()
+
+
+def load_practice(title):
+    """title.cfg practice = on, then the operator's saved Practice rows (after load_levels)."""
+    on = (title.get("practice") or "off").strip().lower() in ("on", "yes")
+    PRACTICE.update(on=on, en=1, save=0, quit=15, open=False, sel=0, armed=0, game=None, again=None, again_at=0.0,
+                    old_balls=None, ball_at=0.0, end_at=0.0, started=False, flip_off=False)
+    if not on:
+        return
+    got = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    if got.get("practice"):
+        PRACTICE["en"] = 0 if got["practice"].strip().lower() == "off" else 1
+    PRACTICE["save"] = pr_step(got.get("prsave"), PR_SAVES, 0)
+    PRACTICE["quit"] = pr_step(got.get("prquit"), PR_QUITS, 15)
+    log("practice: Practice Mode %s on the settings page (ball save %d s, auto quit %d s)" % (
+        "On" if PRACTICE["en"] else "Off", PRACTICE["save"], PRACTICE["quit"]))
+
+
+# ============================================================================ accessibility (PAD-2138)
+# title.cfg `colour_blind = red_green|blue_yellow` puts a Color Blind row (Off, Red-Green, Blue-Yellow) on the
+# settings page, on the title's choice to start; `spoken_scores = on` puts a Spoken Scores row (Off, On), Off by
+# default.  pad_settings.cfg keeps `colour_blind = <key>` and `spoken_scores = on|off`.  The colours are remapped
+# where every one reaches the machine: the LED driver's color, fade_to_color and color_with_fade (procgame/game/pdb),
+# so the game's own inserts and shows and ours all change.  The remap is Stern's (core/accessibility.py remap).  The
+# words are the build's speak/speak_NN_word.wav files: "player p <score>" at each ball's end, and every player's
+# score when the left flipper button alone is held 2 s in attract.
+AC_CVD_KEYS = ("off", "red_green", "blue_yellow")
+AC_CVD_NAMES = ("Off", "Red-Green", "Blue-Yellow")
+AC_CVD_ROW = "Color Blind"
+AC_SP_ROW = "Spoken Scores"
+AC_MAP = (((0, -50), (250, 1050), (500, 1550), (1200, 1900), (1800, 2100), (2400, 2600), (2750, 3350), (3000, 3400),
+           (3600, 3550)),
+          ((0, 0), (250, 250), (500, 400), (1200, 1350), (1800, 2000), (2400, 2300), (2750, 2900), (3000, 3050),
+           (3600, 3600)))
+AC_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+            "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+            "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
+            "player", "points")
+AC_HOLD, AC_GAP, AC_AGAIN = 2.0, 0.04, 30.0
+ACCESS = {"cvd_on": False, "cvd": 0, "sp_on": False, "sp": 0, "dir": "", "depth": 0, "hooked": False,
+          "count": 0, "seen": set(), "said": 0, "said_at": 0.0, "said_n": -1, "said_p": -1,
+          "q": [], "n": 0, "busy_to": 0.0, "snd": {}, "end": None, "last": None, "hold_t0": None, "hold_said": False}
+
+
+def ac_any():
+    return ACCESS["cvd_on"] or ACCESS["sp_on"]
+
+
+def _ac_tdiv(a, b):
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+def ac_remap(rgb, preset):
+    """rgb (0xRRGGBB) as colour-blind preset 1 (red-green) or 2 (blue-yellow) shows it; core/accessibility.py remap."""
+    if preset not in (1, 2):
+        return rgb & 0xffffff
+    r, g, b = (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255
+    mx, mn = max(r, g, b), min(r, g, b)
+    d = mx - mn
+    if not d:
+        return rgb & 0xffffff
+    if mx == r:
+        h = _ac_tdiv(600 * (g - b), d)
+    elif mx == g:
+        h = _ac_tdiv(600 * (b - r), d) + 1200
+    else:
+        h = _ac_tdiv(600 * (r - g), d) + 2400
+    h %= 3600
+    pts = AC_MAP[preset - 1]
+    o = h
+    for k in range(len(pts) - 1):
+        (a, oa), (bb, ob) = pts[k], pts[k + 1]
+        if a <= h < bb:
+            dd = (ob - oa) % 3600
+            if dd > 1800:
+                dd -= 3600
+            o = oa + _ac_tdiv(dd * (h - a), bb - a)
+            break
+    o %= 3600
+    sector, f = o // 600, o % 600
+    rise, fall = mn + d * f // 600, mx - d * f // 600
+    r, g, b = ((mx, rise, mn), (fall, mx, mn), (mn, mx, rise), (mn, fall, mx), (rise, mn, mx), (mx, mn, fall))[sector]
+    return (r << 16) | (g << 8) | b
+
+
+def _ac_below_thousand(n):
+    out = []
+    if n >= 100:
+        out += [n // 100, 28]
+        n %= 100
+    if n >= 20:
+        out.append(20 + n // 10 - 2)
+        n %= 10
+    if n:
+        out.append(n)
+    return out
+
+
+def ac_number(n):
+    """The word numbers (into AC_WORDS) that say n; core/accessibility.py number_words."""
+    n = int(n)
+    if n <= 0:
+        return [0]
+    out = []
+    for scale, word in ((10 ** 9, 31), (10 ** 6, 30), (10 ** 3, 29)):
+        if n >= scale:
+            out += _ac_below_thousand(n // scale % 1000) if n // scale < 1000 else ac_number(n // scale)
+            out.append(word)
+            n %= scale
+    return out + _ac_below_thousand(n)
+
+
+def load_access(title, mode_dir):
+    """title.cfg colour_blind and spoken_scores, then the operator's saved rows (after load_levels)."""
+    cvd = (title.get("colour_blind") or "off").strip().lower()
+    cvd = AC_CVD_KEYS.index(cvd) if cvd in AC_CVD_KEYS else 0
+    sp = (title.get("spoken_scores") or "off").strip().lower() in ("on", "yes", "1")
+    ACCESS.update(cvd_on=bool(cvd), cvd=cvd, sp_on=sp, sp=0, dir=os.path.join(mode_dir, "speak"), q=[], n=0,
+                  end=None, last=None, hold_t0=None, hold_said=False)
+    if not ac_any():
+        return
+    got = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    k = (got.get("colour_blind") or "").strip().lower()
+    if ACCESS["cvd_on"] and k in AC_CVD_KEYS:
+        ACCESS["cvd"] = AC_CVD_KEYS.index(k)
+    if ACCESS["sp_on"] and got.get("spoken_scores"):
+        ACCESS["sp"] = 1 if got["spoken_scores"].strip().lower() == "on" else 0
+    if ACCESS["cvd_on"]:
+        log("colour-blind inserts: %s on the settings page" % AC_CVD_NAMES[ACCESS["cvd"]])
+    if ACCESS["sp_on"]:
+        n = sum(1 for i in range(len(AC_WORDS)) if os.path.isfile(ac_word_path(i)))
+        log("spoken scores: %s on the settings page; %d of %d words in %s" % (
+            "On" if ACCESS["sp"] else "Off", n, len(AC_WORDS), ACCESS["dir"]))
+
+
+def ac_word_path(i):
+    return os.path.join(ACCESS["dir"], "speak_%02d_%s.wav" % (i, AC_WORDS[i]))
+
+
+def access_settings_text():
+    text = ""
+    if ACCESS["cvd_on"]:
+        text += "colour_blind = %s\n" % AC_CVD_KEYS[ACCESS["cvd"]]
+    if ACCESS["sp_on"]:
+        text += "spoken_scores = %s\n" % ("on" if ACCESS["sp"] else "off")
+    return text
+
+
+def access_rows():
+    rows = []
+    if ACCESS["cvd_on"]:
+        def put_cvd(i):
+            ACCESS["cvd"] = i
+            log("colour-blind inserts: %s" % AC_CVD_NAMES[i])
+        rows.append((AC_CVD_ROW, list(AC_CVD_NAMES), ACCESS["cvd"], put_cvd))
+    if ACCESS["sp_on"]:
+        def put_sp(i):
+            ACCESS["sp"] = i
+        rows.append((AC_SP_ROW, ["Off", "On"], ACCESS["sp"], put_sp))
+    return rows
+
+
+def _ac_colour(c, name):
+    """One colour on its way to an LED (a hex text or [r, g, b]), remapped; the same kind back."""
+    p = ACCESS["cvd"]
+    if not p:
+        return c
+    if isinstance(c, basestring if sys.version_info[0] < 3 else str):
+        s = c.strip().lstrip("#")
+        if len(s) != 6:
+            return c
+        v = int(s, 16)
+        o = ac_remap(v, p)
+        out = "%06x" % o
+    elif isinstance(c, (list, tuple)) and len(c) >= 3:
+        v = (int(c[0]) & 255) << 16 | (int(c[1]) & 255) << 8 | int(c[2]) & 255
+        o = ac_remap(v, p)
+        out = type(c)([o >> 16 & 255, o >> 8 & 255, o & 255] + list(c[3:]))
+    else:
+        return c
+    if o != v:
+        if v not in ACCESS["seen"]:
+            ACCESS["seen"].add(v)
+            ACCESS["count"] += 1
+        if ACCESS["said"] < 8:
+            ACCESS["said"] += 1
+            log("colour-blind inserts: led %s shown %06x for the game's %06x" % (name, o, v))
+    return out
+
+
+def hook_leds(game):
+    """Wrap the LED driver's three colour writes once, so every colour the machine shows goes through _ac_colour."""
+    if ACCESS["hooked"] or not ACCESS["cvd_on"]:
+        return
+    leds = _items(getattr(game, "leds", None))
+    if not leds:
+        log("colour-blind inserts: this game has no LEDs")
+        return
+    cls = type(leds[0])
+
+    def wrap(fn):
+        def run(self, color, *a, **k):
+            if ACCESS["depth"]:
+                return fn(self, color, *a, **k)
+            ACCESS["depth"] += 1
+            try:
+                try:
+                    color = _ac_colour(color, getattr(self, "name", "?"))
+                except Exception:
+                    pass
+                return fn(self, color, *a, **k)
+            finally:
+                ACCESS["depth"] -= 1
+        return run
+    done = []
+    for nm in ("color", "fade_to_color", "color_with_fade"):
+        fn = getattr(cls, nm, None)
+        if fn is not None:
+            setattr(cls, nm, wrap(getattr(fn, "__func__", fn)))
+            done.append(nm)
+    ACCESS["hooked"] = True
+    log("colour-blind inserts: %d LEDs, %s.%s remapped" % (len(leds), cls.__name__, "/".join(done)))
+
+
+def ac_ball_end(game):
+    p = _player_index(game) + 1
+    sc = _all_scores(game)
+    ACCESS["end"] = (p, sc[p - 1] if p - 1 < len(sc) else 0)
+
+
+def ac_say(p0, p1, scores, why):
+    if ACCESS["q"]:
+        return
+    q = []
+    for p in range(p0, p1 + 1):
+        s = scores[p - 1] if p - 1 < len(scores) else 0
+        if p0 != p1 and not s:
+            continue
+        q += [32, p] + ac_number(s)
+    if not q and p0 != p1:
+        q = [32, 1, 0]
+    log('spoken scores: %s - says "%s"' % (why, " ".join(AC_WORDS[i] for i in q)))
+    ACCESS["q"], ACCESS["n"], ACCESS["busy_to"] = q, len(q), 0.0
+
+
+def _ac_play(i):
+    from pygame import mixer
+    s = ACCESS["snd"].get(i)
+    if s is None:
+        s = ACCESS["snd"][i] = mixer.Sound(ac_word_path(i))
+    s.set_volume(1.0)
+    s.play()
+    return s.get_length()
+
+
+def ac_tick(now, page):
+    if ACCESS["cvd_on"]:
+        n, p = ACCESS["count"], ACCESS["cvd"]
+        if n != ACCESS["said_n"] and (p != ACCESS["said_p"] or now - ACCESS["said_at"] >= 10.0):
+            ACCESS.update(said_n=n, said_p=p, said_at=now)
+            log("colour-blind inserts: %s, %d colours shown remapped" % (AC_CVD_NAMES[p], n))
+    if not ACCESS["sp_on"]:
+        return
+    on = ACCESS["sp"] == 1
+    end, ACCESS["end"] = ACCESS["end"], None
+    if end is not None and on:
+        last = ACCESS["last"]
+        if last and last[0] == end[0] and last[1] == end[1] and now - last[2] < AC_AGAIN:
+            log("spoken scores: player %d's ball ended again at the same score - said once" % end[0])
+        else:
+            ACCESS["last"] = (end[0], end[1], now)
+            scores = [0] * max(4, end[0])
+            scores[end[0] - 1] = end[1]
+            ac_say(end[0], end[0], scores, "the ball ended")
+    held = (on and page.left and page.down.get(page.left) and not page.down.get(page.right) and not page.open
+            and not PRACTICE["open"] and not _in_game(page.game))
+    if not held:
+        ACCESS["hold_t0"], ACCESS["hold_said"] = None, False
+    elif ACCESS["hold_t0"] is None:
+        ACCESS["hold_t0"] = now
+    elif not ACCESS["hold_said"] and now - ACCESS["hold_t0"] >= AC_HOLD:
+        ACCESS["hold_said"] = True
+        ac_say(1, 4, _all_scores(page.game), "the left flipper button held in attract")
+    if ACCESS["q"] and now >= ACCESS["busy_to"]:
+        i = ACCESS["q"].pop(0)
+        try:
+            ACCESS["busy_to"] = now + _ac_play(i) + AC_GAP
+        except Exception:
+            log("spoken scores: %s did not play: %s" % (os.path.basename(ac_word_path(i)), traceback.format_exc()))
+            ACCESS["q"] = []
+        if not ACCESS["q"]:
+            log("spoken scores: %d words played" % ACCESS["n"])
+
+
+# ============================================================================ saved progress (PAD-2133)
+# A blocks variable whose reset is "saved" (each player's) or "saved_all" (everyone's) is kept over games and power
+# cycles in pad_saved.progress beside pad_settings.cfg (padblocks_proc.SavedStore, tools/jjp_emu/padsaved.h in
+# Python).  The build writes title.cfg `saved = 1` when a mode keeps one; a Saved Progress row (Keep, Clear) goes on
+# the settings page.  It is read at boot and at each game's start: Clear empties the store, and the row is Keep
+# again.  Missing from pad_settings.cfg means Clear.  The game's own factory reset leaves the store alone.
+SV_NAMES = ("Keep", "Clear")
+SV_KEYS = ("keep", "clear")
+SV_ROW = "Saved Progress"
+SV_HELP = "Clear wipes saved mode progress. Clear by default."
+SV_FILE = "pad_saved.progress"
+SAVED = {"on": False, "row": 1, "store": None}
+
+
+def saved_path():
+    return os.path.join(os.path.dirname(LEVELS["path"] or os.path.join(MODE_DIR, SETTINGS_FILE)), SV_FILE)
+
+
+def load_saved(title, modes):
+    """The row is on when title.cfg says saved = 1 or a mode keeps a saved variable; then the operator's choice
+    (pad_settings.cfg, missing = Clear), the store, and the boot's check of the row (after load_levels)."""
+    on = to_int(title.get("saved", "0"), 0) == 1 or any(
+        m.get("blocks") is not None and m["blocks"].skey for m in modes)
+    SAVED.update(on=on, row=1, store=None)
+    if not on:
+        return
+    got = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    SAVED["row"] = SV_KEYS.index(got["saved_progress"]) if got.get("saved_progress") in SV_KEYS else 1
+    SAVED["store"] = PBK.SavedStore(log)
+    SAVED["store"].load(saved_path())
+    saved_check("boot")
+
+
+def saved_check(when):
+    """The Saved Progress row read Clear: the store emptied, the row Keep again (saved in pad_settings.cfg)."""
+    st = SAVED["store"]
+    if st is None or SAVED["row"] != 1:
+        return
+    st.clear("SAVED PROGRESS read Clear")
+    SAVED["row"] = 0
+    try:
+        save_levels()
+    except Exception as e:
+        log("settings: %s NOT saved: %s" % (LEVELS["path"], e))
+    log("saved progress: cleared (SAVED PROGRESS read Clear, %s); the row is Keep again" % when)
+
+
+# ============================================================================ Prolonged Competition (PAD-2131)
+# title.cfg `competition = on` puts a Prolonged Competition row (Off, On; Off by default) on the settings page,
+# Stern's COMPETITION / UNTIL POWERED OFF.  On, every game is a competition game until the machine is switched off:
+# no handicap (difficulty Normal), no co-op or teams, Python's random (the game's draws) seeded at each ball start
+# from the ball number alone (every player's ball 2 starts from the same draws), and the score feed reports
+# "competition".  At power on the row reads Off again.  tools/jjp_emu/mkjjpmodes.py COMP_ROW is the reference.
+CP_NAMES = ("Off", "On")
+CP_ROW = "Prolonged Competition"
+CP_HELP = "Fair games for all until it is switched off. Off by default."
+CP_SEED = 2131000                       # + the ball number: the seed of a competition game's ball
+COMP = {"on": False, "row": 0, "game": 0}
+
+
+def load_comp(title):
+    """title.cfg's competition, then the operator's choice (pad_settings.cfg), put back to Off: a power on ends it
+    (after load_levels)."""
+    on = (title.get("competition", "") or "").strip().lower() in ("on", "yes")
+    COMP.update(on=on, row=0, game=0)
+    if not on:
+        return
+    got = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            got = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    if got.get("competition") == "on":
+        try:
+            save_levels()
+            log("competition: power on - row was On, now Off")
+        except Exception as e:
+            log("competition: power on - row was On, FAIL - %s NOT saved: %s" % (LEVELS["path"], e))
+    else:
+        log("competition: power on - the row is Off")
+
+
+def comp_reseed(ball):
+    """A competition game's ball: Python's random seeded from the ball number (the seed, or None)."""
+    if not COMP["game"]:
+        return None
+    import random
+    seed = CP_SEED + max(0, ball)
+    random.seed(seed)
+    return seed
+
+
+# ============================================================================ co-op and teams (PAD-2137)
+# title.cfg `coop = on | coop | teams` puts a Co-op Play row (Off, Co-op, Teams) on the settings page; it is read at
+# each game's start.  It changes our modes and our screens, never the game's own rules or scores.  In a co-op game
+# every player is side 1; in a teams game players 1 and 3 are side 1, players 2 and 4 side 2.  A side shares the
+# modes' progress (start counts, start_once / start_max marks, combos, start_score by the side's total, the blocks'
+# "played" marks).  With 2 or more players the sides' scores show for 4 s at each ball start.  At the game's end a
+# co-op game's total goes against the best for its team size (pad_coop.scores beside pad_settings.cfg) and a teams
+# game shows the winner, ~10 s in attract.  The score feed reports "cooperation" / "team" (Stern's words).
+# tools/jjp_emu/mkjjpmodes.py parse_coop / coop_team are the reference.
+CO_NAMES = ("Off", "Co-op", "Teams")
+CO_KEYS = ("off", "coop", "teams")
+CO_ROW = "Co-op Play"
+CO_FILE = "pad_coop.scores"
+CO_BANNER = 4.0                 # the team score at each ball start, seconds
+CO_RESULT = 10.0                # the game's result in attract, seconds
+COOP = {"on": False, "def": 1, "style": 1, "game": 0, "best": {2: 0, 3: 0, 4: 0}, "path": None, "result": None}
+
+
+def parse_coop(v):
+    """title.cfg coop = off | on | coop | teams -> (on, default index into CO_NAMES), or None when it cannot be read."""
+    w = (v or "").strip().lower()
+    if w in ("", "off", "no"):
+        return False, 1
+    if w in ("on", "yes", "coop", "co-op"):
+        return True, 1
+    if w in ("teams", "team"):
+        return True, 2
+    return None
+
+
+def coop_team(style, p):
+    """The side player *p* (1-4) plays for: *style* 1 co-op (all side 1), 2 teams (1 and 3 / 2 and 4), else *p*."""
+    if p < 1:
+        return 0
+    return 1 if style == 1 else ((p - 1) & 1) + 1 if style == 2 else p
+
+
+def side_scores(style, scores):
+    """{side: its players' scores added up} of *scores* (players 1..4 in order)."""
+    out = {}
+    for i, s in enumerate((scores or [])[:4]):
+        t = coop_team(style, i + 1)
+        out[t] = out.get(t, 0) + to_int(str(s), 0)
+    return out
+
+
+def coop_path():
+    return os.path.join(os.path.dirname(LEVELS["path"] or os.path.join(MODE_DIR, SETTINGS_FILE)), CO_FILE)
+
+
+def load_coop(title):
+    """title.cfg's coop, then the operator's saved choice (pad_settings.cfg) and the records (after load_levels)."""
+    got = parse_coop(title.get("coop", ""))
+    if got is None:
+        log("title.cfg coop = %s: not off, on, coop or teams; no co-op" % title.get("coop"))
+        got = (False, 1)
+    COOP["on"], COOP["def"] = got
+    COOP.update(style=got[1], game=0, best={2: 0, 3: 0, 4: 0}, path=coop_path(), result=None)
+    if not got[0]:
+        return
+    saved = {}
+    if LEVELS["path"] and os.path.isfile(LEVELS["path"]):
+        try:
+            saved = parse(_read(LEVELS["path"]))
+        except Exception:
+            pass
+    if saved.get("coop") in CO_KEYS:
+        COOP["style"] = CO_KEYS.index(saved["coop"])
+    if os.path.isfile(COOP["path"]):
+        try:
+            for ln in _read(COOP["path"]).splitlines():
+                w = ln.split()
+                if len(w) == 2 and w[0] in ("2", "3", "4") and to_int(w[1], 0) > 0:
+                    COOP["best"][int(w[0])] = to_int(w[1], 0)
+        except Exception:
+            log("co-op: %s cannot be read; no records" % COOP["path"])
+    log("co-op: Co-op Play on the settings page (%s by default); now %s; records 2 players %d, 3 players %d, "
+        "4 players %d" % (CO_NAMES[COOP["def"]], CO_NAMES[COOP["style"]], COOP["best"][2], COOP["best"][3],
+                          COOP["best"][4]))
+
+
+def save_coop(why):
+    text = "".join("%d %d\n" % (k, COOP["best"][k]) for k in (2, 3, 4) if COOP["best"][k] > 0)
+    try:
+        tmp = COOP["path"] + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.rename(tmp, COOP["path"])
+        log("co-op: records saved to %s (%s)" % (COOP["path"], why))
+    except Exception as e:
+        log("co-op: records NOT saved to %s: %s" % (COOP["path"], e))
+
+
+def coop_result(style, scores, players):
+    """The game's end: (title, value, [lines]) to show in attract, or None (one player, or co-op off).  A co-op
+    total that beats its team size's best is the new record (and saved)."""
+    n = min(4, max(int(players or 0), len([s for s in (scores or [])[:4] if to_int(str(s), 0) > 0])))
+    if not style or n < 2:
+        return None
+    sides = side_scores(style, list(scores or [])[:n])
+    if style == 1:
+        total = sides.get(1, 0)
+        new = total > COOP["best"][n]
+        if new:
+            COOP["best"][n] = total
+            save_coop("a new record")
+        log("co-op: game over - %d players, team score %d%s (record %d)" % (n, total, " - NEW CO-OP RECORD" if new
+                                                                           else "", COOP["best"][n]))
+        return ("CO-OP %d PLAYERS" % n, commas(total),
+                ["NEW CO-OP RECORD" if new else "RECORD %s" % commas(COOP["best"][n])])
+    a, b = sides.get(1, 0), sides.get(2, 0)
+    head = "A TIE" if a == b else "TEAM 1 WINS" if a > b else "TEAM 2 WINS"
+    log("teams: game over - team 1 (players 1, 3) %d, team 2 (players 2%s) %d: %s" % (
+        a, ", 4" if n >= 4 else "", b, head))
+    return (head, "TEAM 1 %s  TEAM 2 %s" % (commas(a), commas(b)),
+            ["TEAM 1: PLAYERS 1 AND 3", "TEAM 2: PLAYERS 2 AND 4" if n >= 4 else "TEAM 2: PLAYER 2"])
+
+
+def coop_banner(style, scores):
+    """The ball start's strip: (title, value)."""
+    sides = side_scores(style, scores)
+    if style == 1:
+        return "TEAM SCORE", commas(sides.get(1, 0))
+    return "TEAM SCORES", "TEAM 1 %s  TEAM 2 %s" % (commas(sides.get(1, 0)), commas(sides.get(2, 0)))
+
+
+# ============================================================================ online co-op counts (PAD-2137)
+# A mode's `online = <start|shot|won|end> <count> <n> [<switch>]` lines (Stern's PAD-1479 lines; up to 8 a mode) add n
+# to one of the game's counts, which the score feed's report carries ("counts"), as tools/jjp_emu/jjpmodes.c on_fire.
+ONLINE_WHEN = ("start", "shot", "won", "end")
+ONLINE_MAX = 8                  # lines a mode, and counts a game (Stern's FEED_COUNTS)
+_ONLINE_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,23}$")
+
+
+def parse_online(v):
+    """One `online` line -> (when, count, n, switch or ""), or None when it cannot be read."""
+    w = (v or "").split()
+    if len(w) not in (3, 4) or w[0] not in ONLINE_WHEN or not _ONLINE_NAME.match(w[1]):
+        return None
+    if not re.match(r"^-?\d+$", w[2]) or int(w[2]) == 0 or (len(w) == 4 and w[0] != "shot"):
+        return None
+    return w[0], w[1], int(w[2]), w[3] if len(w) == 4 else ""
+
+
+def online_lines(fn, v):
+    out = []
+    for ln in (v or "").split("\n"):
+        if not ln.strip():
+            continue
+        got = parse_online(ln)
+        if got is None:
+            log("%s: online = %s: want start, shot, won or end, a count's name (letters, digits, _ - .) and a number "
+                "(shot: a switch after it, if only that one) (ignored)" % (fn, ln))
+        elif len(out) < ONLINE_MAX:
+            out.append(got)
+    return out
+
+
+def _flipper_names(game):
+    """The left and right flipper buttons' switch names (Rick and Morty: flipperLwL, flipperLwR)."""
+    names = sorted(set(sw.name for sw in _items(game.switches)))
+
+    def pick(side, word):
+        for n in ("flipperLw" + side, word + "Flipper", "flipper" + side, "flipper" + word.capitalize()):
+            if n in names:
+                return n
+        for n in names:
+            low = n.lower()
+            if "flipper" in low and "eos" not in low and "up" not in low and (low.startswith(word) or low.endswith(side.lower())):
+                return n
+        return None
+    return pick("L", "left"), pick("R", "right")
+
+
+def _in_game(game):
+    try:
+        return int(getattr(game, "ball", 0) or 0) > 0 and game.current_player() is not None
+    except Exception:
+        return False
+
+
+def _entering_initials(game):
+    """The game's high score entry is up (procgame.highscore's EntrySequenceManager or its initials mode)."""
+    try:
+        for m in list(getattr(game.modes, "modes", None) or []):
+            if type(m).__module__.startswith("procgame.highscore") or "InitialEntry" in type(m).__name__:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def make_page(game):
+    from procgame.game.advancedmode import AdvancedMode
+    return _page_class(AdvancedMode)(game)
+
+
+def _page_class(base):
+    class PadPage(base):
+        """Our settings page: hold both flipper buttons 5 s in attract. Left = next row, right = next value,
+        both (or 20 s with no press) = save and close."""
+
+        def __init__(self, game):
+            super(PadPage, self).__init__(game=game, priority=PRIORITY + 50, mode_type=getattr(base, "System", 1))
+            self.left, self.right = _flipper_names(game)
+            self.down, self.held_at, self.open, self.row, self.last = {}, None, False, 0, 0.0
+            self.chord, self.opening = False, False
+            self.layer = None
+            self.co_until, self.co_drawn = 0.0, None        # PAD-2137: co-op's result in attract
+            self.pr_held, self.pr_last, self.pr_chord, self.pr_opening = None, 0.0, False, False   # PAD-2132
+            if not (self.left and self.right):
+                log("settings page: no flipper buttons found (left %s, right %s); title.cfg's levels only" % (
+                    self.left, self.right))
+                if not (COOP["on"] or ac_any()):
+                    return
+            else:
+                for n in (self.left, self.right):
+                    self.add_switch_handler(name=n, event_type="active", delay=None, handler=self.page_down)
+                    self.add_switch_handler(name=n, event_type="inactive", delay=None, handler=self.page_up)
+            q = getattr(game, "modes", None)
+            if q is not None and self not in q:
+                try:
+                    q.add(self)
+                except Exception:
+                    log("settings page: the game would not take it: %s" % traceback.format_exc())
+            if self.left and self.right:
+                log("settings page ready: hold %s and %s for %d s in attract" % (self.left, self.right, PAGE_HOLD))
+
+        def evt_ball_ending(self, args=None):
+            if ACCESS["sp_on"]:
+                ac_ball_end(self.game)                      # PAD-2138: said in the page's tick
+
+        def evt_tilt_ball_ending(self):
+            if ACCESS["sp_on"]:
+                ac_ball_end(self.game)
+
+        def page_down(self, sw):
+            self.down[sw.name] = True
+            PRACTICE["flip_at"] = time.time()                 # PAD-2132: the auto quit counts from the last press
+            if self.down.get(self.left) and self.down.get(self.right):
+                self.chord = True
+                if PRACTICE["open"]:
+                    self.pr_chord = True
+            return True if self.open else None
+
+        def page_up(self, sw):
+            self.down[sw.name] = False
+            PRACTICE["flip_at"] = time.time()
+            if PRACTICE["open"] and not self.open:
+                return self.pr_release(sw)
+            if not self.open:
+                return None
+            self.last = time.time()
+            if self.chord or self.opening:
+                if not (self.down.get(self.left) or self.down.get(self.right)):
+                    if self.opening:
+                        self.opening = False
+                    else:
+                        self.close("both flippers")
+                    self.chord = False
+                return True
+            rows = page_rows()
+            if sw.name == self.left:
+                self.row = (self.row + 1) % len(rows)
+            else:
+                label, values, i, put = rows[self.row]
+                put((i + 1) % len(values))
+                log("settings page: %s = %s" % (label, page_rows()[self.row][1][page_rows()[self.row][2]]))
+            self.draw()
+            return True
+
+        def mode_tick(self):
+            try:
+                now = time.time()
+                if COOP["on"] and not self.open:
+                    self.co_tick(now)
+                if PRACTICE["on"]:
+                    self.pr_tick(now)                       # PAD-2132
+                if ac_any():
+                    ac_tick(now, self)                      # PAD-2138
+                if self.open:
+                    if now - self.last >= PAGE_IDLE and not (self.down.get(self.left) or self.down.get(self.right)):
+                        self.close("%d s with no press" % PAGE_IDLE)
+                    return
+                if self.left and self.down.get(self.left) and self.down.get(self.right) and not _in_game(self.game):
+                    if self.held_at is None:
+                        self.held_at = now
+                    elif now - self.held_at >= PAGE_HOLD:
+                        self.page_open()
+                else:
+                    self.held_at = None
+            except Exception:
+                log("settings page: %s" % traceback.format_exc())
+
+        def co_tick(self, now):
+            """PAD-2137: a co-op or teams game's result, CO_RESULT seconds once the game is back in attract."""
+            if COOP.get("result") is not None and not _in_game(self.game) and not _entering_initials(self.game):
+                res, COOP["result"] = COOP["result"], None
+                self.co_until, self.co_drawn = now + CO_RESULT, res
+                fake = {"cfg": {"panel_color": "000000"}, "total": 0, "title": res[0]}
+                scr = (True, res[1], dict((k, (t, 0xffd040 if k == 0 else 0xffffff)) for k, t in enumerate(res[2])))
+                log("co-op: in attract for %d s - %s, %s, %s" % (CO_RESULT, res[0], res[1], " / ".join(res[2])))
+                try:
+                    tcp = unity_client(self.game)
+                    if tcp is not None:
+                        unity_panel(tcp, fake, -1, scr)
+                    else:
+                        self.layer = panel_layer(self.game, fake, -1, scr)
+                except Exception:
+                    log("co-op: drawing the result failed: %s" % traceback.format_exc())
+            elif self.co_drawn is not None and (now >= self.co_until or _in_game(self.game)):
+                self.co_drawn, self.layer = None, None
+                tcp = unity_client(self.game)
+                if tcp is not None:
+                    unity_clear(tcp)
+
+        # ------------------------------------------------------------ practice menu (PAD-2132)
+        def pr_tick(self, now):
+            P = PRACTICE
+            rt = _state.get("runtime")
+            if rt is None:
+                return
+            if not (P["en"] and self.left):
+                if P["open"]:
+                    self.pr_close("Practice Mode is Off")
+                return
+            busy = self.open or _in_game(self.game) or getattr(rt, "pad_video", None) is not None
+            if busy:
+                if P["open"]:
+                    if _in_game(self.game):
+                        P["armed"] = P["sel"]               # the game's start may come before its message
+                    self.pr_close("the settings page opened" if self.open else
+                                  "a game started" if _in_game(self.game) else "a video")
+                self.pr_held = None
+                return
+            if P["again_at"] > 0 and now >= P["again_at"]:
+                P["again_at"], P["game"] = 0.0, None
+                picks = pr_picks(rt.pad_modes)
+                i = picks.index(P["again"]) if P["again"] in picks else -1
+                self.pr_open(rt, i + 1, "the practice game is over - Start plays it again")
+                return
+            l, r = self.down.get(self.left), self.down.get(self.right)
+            if not P["open"]:
+                if l and r:
+                    if self.pr_held is None:
+                        self.pr_held = now
+                    elif now - self.pr_held >= PR_HOLD:
+                        self.pr_held = None
+                        self.pr_opening = True
+                        self.pr_open(rt, 0, "both flippers held")
+                else:
+                    self.pr_held = None
+                return
+            if now - self.pr_last >= PR_IDLE and not (l or r):
+                P["sel"] = 0
+                self.pr_close("%d s with no press" % PR_IDLE)
+
+        def pr_open(self, rt, sel, why):
+            P = PRACTICE
+            P["open"], P["sel"], P["armed"] = True, sel, 0
+            self.pr_last, self.pr_chord = time.time(), False
+            log("practice: menu OPEN (%s), %d of ours: %s" % (why, len(pr_picks(rt.pad_modes)), self.pr_name(rt)))
+            self.pr_draw(rt)
+
+        def pr_close(self, why):
+            PRACTICE["open"] = self.pr_chord = self.pr_opening = False
+            self.layer = None
+            try:
+                tcp = unity_client(self.game)
+                if tcp is not None:
+                    unity_clear(tcp)
+            except Exception:
+                pass
+            log("practice: menu closed (%s)" % why)
+
+        def pr_name(self, rt):
+            picks = pr_picks(rt.pad_modes)
+            s = PRACTICE["sel"]
+            return pr_label(picks[s - 1]) if 0 < s <= len(picks) else "NORMAL GAME"
+
+        def pr_release(self, sw):
+            """A flipper let go while the menu is up: right = next, left = previous; not the opening hold or a chord."""
+            rt = _state.get("runtime")
+            self.pr_last = time.time()
+            if rt is None:
+                return None
+            if self.pr_chord or self.pr_opening:
+                if not (self.down.get(self.left) or self.down.get(self.right)):
+                    self.pr_opening = self.pr_chord = False
+                return None
+            n = len(pr_picks(rt.pad_modes)) + 1
+            PRACTICE["sel"] = (PRACTICE["sel"] + (1 if sw.name == self.right else n - 1)) % n
+            log("practice: %s" % self.pr_name(rt))
+            self.pr_draw(rt)
+            return None
+
+        def pr_draw(self, rt):
+            fake = {"cfg": {"panel_color": "000000"}, "total": 0,
+                    "title": "PRACTICE  (%d of %d)" % (PRACTICE["sel"] + 1, len(pr_picks(rt.pad_modes)) + 1)}
+            scr = (True, self.pr_name(rt), {0: ("FLIPPERS: CHOOSE   START: PLAY", 0xffffff)})
+            try:
+                tcp = unity_client(self.game)
+                if tcp is not None:
+                    unity_panel(tcp, fake, -1, scr)
+                else:
+                    self.layer = panel_layer(self.game, fake, -1, scr)
+            except Exception:
+                log("practice: drawing failed: %s" % traceback.format_exc())
+
+        def page_open(self):
+            if PRACTICE["open"]:
+                self.pr_close("the settings page opened")
+            self.open, self.opening, self.row, self.last, self.held_at = True, True, 0, time.time(), None
+            self.co_drawn = None
+            log("settings page: OPEN")
+            self.draw()
+
+        def close(self, why):
+            self.open, self.chord, self.opening = False, False, False
+            try:
+                save_levels()
+                saved = "saved to %s" % LEVELS["path"]
+            except Exception as e:
+                saved = "NOT saved (%s)" % e
+            log("settings page: CLOSED (%s), %s: handicap %s, difficulty %s%s" % (
+                why, saved, " ".join("%+d" % x for x in LEVELS["hc"]) if LEVELS["hc_on"] else "off",
+                DF_NAMES[LEVELS["df"]] if LEVELS["df_on"] else "off",
+                (", co-op play %s" % CO_NAMES[COOP["style"]]) if COOP["on"] else "")
+                + ((", prolonged competition %s" % CP_NAMES[COMP["row"]]) if COMP["on"] else "")
+                + ((", music mode %d (%s)" % (SND["mode"], SND["cfg"]["names"][SND["mode"] - 1])) if snd_rows_on() else ""))
+            self.layer = None
+            tcp = unity_client(self.game)
+            if tcp is not None:
+                unity_clear(tcp)
+
+        def draw(self):
+            rows = page_rows()
+            label, values, i, _put = rows[self.row]
+            fake = {"cfg": {"panel_color": "000000"}, "total": 0,          # opaque: attract text stays under it
+                    "title": "%s  (%d of %d)" % (label.upper(), self.row + 1, len(rows))}
+            scr = (True, values[i], {0: ("LEFT FLIPPER: NEXT  RIGHT FLIPPER: CHANGE", 0xffffff),
+                                     1: ("BOTH FLIPPERS: SAVE AND CLOSE", 0xffffff)})
+            try:
+                tcp = unity_client(self.game)
+                if tcp is not None:
+                    unity_panel(tcp, fake, -1, scr)
+                else:
+                    self.layer = panel_layer(self.game, fake, -1, scr)
+            except Exception:
+                log("settings page: drawing failed: %s" % traceback.format_exc())
+    return PadPage
+
+# ============================================================================ attract items (PAD-2136)
+# tools/jjp_emu/jjp_attract.c is the reference; every runtime plays them the same way.  title.cfg:
+#   attract_item = <picture or clip of the mode folder> [seconds]   (a picture 6 s, a clip to its end)
+#   attract_item = text [seconds] <line>|<line>                      (up to 6 lines, 6 s)
+#   attract_every = <seconds>                                        (the game's own attract between rounds, 60)
+# Up to 16 items, a round of them in order, full screen on black over the game's attract.  A flipper button,
+# the game leaving attract (a game, the service menu) or the settings page takes the one up down.
+AT_MAX, AT_LINES, AT_LINE_CHARS = 16, 6, 63
+AT_CLIPS = ("mp4",)
+
+
+def load_attract(title, d):
+    """{items: [{kind 0 picture / 1 clip / 2 text, file, lines, secs}], every, font, color} from title.cfg."""
+    ev = (title.get("attract_every") or "").strip()
+    at = {"items": [], "every": 60 if not ev else min(3600, max(5, to_int(ev, 5))),
+          "font": title.get("font_title", ""), "color": title.get("title_color", ""), "dir": d}
+    for v in (title.get("attract_item") or "").split("\n"):
+        v = v.strip()
+        if not v:
+            continue
+        if len(at["items"]) >= AT_MAX:
+            log("title.cfg: more than %d attract_item lines; %s left out" % (AT_MAX, v))
+            continue
+        w, _sp, rest = v.partition(" ")
+        rest = rest.strip()
+        it = {"kind": 0, "file": "", "lines": [], "secs": 0.0}
+        if w == "text":
+            first, _sp, after = rest.partition(" ")
+            secs = 0
+            if re.match(r"^\d+$", first):
+                secs, rest = int(first), after.strip()
+            if not rest:
+                log("title.cfg: attract_item text with no words: left out")
+                continue
+            it.update(kind=2, secs=float(secs) if secs > 0 else 6.0,
+                      lines=[x.strip()[:AT_LINE_CHARS] for x in rest.split("|")][:AT_LINES])
+        else:
+            try:
+                secs = max(0.0, float(rest)) if rest else 0.0
+            except ValueError:
+                secs = 0.0
+            kind = 1 if w.rsplit(".", 1)[-1].lower() in AT_CLIPS else 0
+            it.update(kind=kind, file=w, secs=secs if secs > 0 or kind else 6.0)
+            if not os.path.isfile(os.path.join(d, w)):
+                log("attract item %d: no %s in the mode folder; left out" % (len(at["items"]) + 1, w))
+                it["bad"] = True
+        at["items"].append(it)
+    return at
+
+
+def _fit_layer(dmd, inner, w, h):
+    """inner's frames shown at w x h, the way a picture's frame is (Frame.scale(None, w, h)).  A clip's frames can
+    say the clip's size while the decoder has already drawn them at the screen's (the SDL2 builds), so the drawn
+    size is taken from the frame's surface; procgame's own ScaledLayer would crop such a frame and blow it up."""
+    class FitLayer(dmd.Layer):
+        def __init__(self):
+            dmd.Layer.__init__(self, False)
+            self.inner, self.fw, self.fh, self.said = inner, w, h, False
+
+        def next_frame(self):
+            f = self.inner.next_frame()
+            if f is None:
+                return None
+            size = getattr(getattr(f, "pySurface", None), "size", None)
+            if size and tuple(size) != (f.width, f.height):
+                if not self.said:
+                    log("clip: its frames come %dx%d, drawn at %dx%d" % (f.width, f.height, size[0], size[1]))
+                    self.said = True
+                f.width, f.height = int(size[0]), int(size[1])    # before any copy: a copy takes only that much
+            if (f.width, f.height) != (self.fw, self.fh):
+                f = f.copy()
+                f.scale(None, self.fw, self.fh)
+            return f
+    return FitLayer()
+
+
+def _service_on(game):
+    """The game's service menu is up (SkeletonGame's ServiceMode, or a mode of the game's named so)."""
+    try:
+        return any("service" in type(m).__name__.lower() for m in game.modes.modes)
+    except Exception:
+        return False
+
+
+def make_attract(game, at):
+    from procgame.game.advancedmode import AdvancedMode
+    return _attract_class(AdvancedMode)(game, at)
+
+
+def _attract_class(base):
+    class PadAttract(base):
+        """The owner's attract items, a round every attract_every seconds of the game's attract."""
+
+        def __init__(self, game, at):
+            super(PadAttract, self).__init__(game=game, priority=PRIORITY + 40, mode_type=getattr(base, "System", 1))
+            self.at, self.items, self.every = at, at["items"], float(at["every"])
+            self.cur, self.inside, self.next_at, self.until, self.clip = -1, False, 0.0, 0.0, None
+            self.layer = None
+            self.left, self.right = _flipper_names(game)
+            for n in (self.left, self.right):
+                if n:
+                    self.add_switch_handler(name=n, event_type="active", delay=None, handler=self.flipper)
+            q = getattr(game, "modes", None)
+            if q is not None and self not in q:
+                q.add(self)
+            log("attract items: %d, a round every %d s of the game's attract%s" % (
+                len(self.items), int(self.every), "; a flipper button takes one down" if self.left or self.right else ""))
+
+        def flipper(self, sw):
+            if self.cur >= 0:
+                self.stop("a flipper button")
+                self.next_at = time.time() + self.every
+            return None
+
+        def stop(self, why):
+            if self.cur < 0:
+                return
+            log("attract item %d down: %s" % (self.cur + 1, why))
+            self.cur, self.layer, self.clip = -1, None, None
+
+        def begin(self, i, t):
+            it = self.items[i]
+            if it.get("bad"):
+                return False
+            try:
+                self.layer = self.make_layer(it)
+            except Exception:
+                log("attract item %d: %s; left out" % (i + 1, traceback.format_exc().strip().splitlines()[-1]))
+                it["bad"] = True
+                self.layer = self.clip = None
+                return False
+            if self.layer is None:
+                it["bad"] = True
+                return False
+            self.cur = i
+            self.until = t + (it["secs"] if it["secs"] > 0 else 600.0)     # a clip with no seconds: its end, at most 10 min
+            log("attract item %d up: %s for %s" % (i + 1, ("text card " + it["lines"][0]) if it["kind"] == 2 else
+                                                   it["file"], "its seconds" if it["secs"] > 0 else "its length"))
+            return True
+
+        def make_layer(self, it):
+            from procgame import dmd
+            W, H = _display_size(self.game)
+            black = dmd.Frame(W, H)
+            black.fill_rect(0, 0, W, H, (0, 0, 0, 255))          # the game's attract never shows through
+            path = os.path.join(self.at["dir"], it["file"])
+            if it["kind"] == 2:
+                n = len(it["lines"])
+                lh = H * 0.8 / max(3, n)
+                y = (H - lh * n) / 2.0
+                f = _font(self.game, self.at["font"])
+                c = colour(self.at["color"])
+                for k, text in enumerate(it["lines"]):
+                    if f is None or not text:
+                        continue
+                    size, (tw, th) = _fit(f, text, int(W * 0.88), int(lh * 0.76 * 0.78))
+                    f.draw(black, text, int((W - tw) / 2), int(y + k * lh + (lh - th) / 2), c[:3], None, font_size=size)
+                return dmd.FrameLayer(opaque=True, frame=black)
+            if it["kind"] == 1:
+                v = dmd.MovieLayer(opaque=False, hold=True, repeat=False, movie_file_path=path)
+                self.clip = v
+                top = self.place(dmd, v, W, H, v.get_width(), v.get_height())
+            else:
+                fr = dmd.Animation().load(path).frames[0]
+                top = self.place(dmd, dmd.FrameLayer(opaque=False, frame=fr), W, H, fr.width, fr.height, frame=fr)
+            return dmd.GroupedLayer(W, H, [dmd.FrameLayer(opaque=True, frame=black), top], opaque=True)
+
+        def place(self, dmd, layer, W, H, w, h, frame=None):
+            w, h = max(1, int(w or W)), max(1, int(h or H))
+            k = min(float(W) / w, float(H) / h)
+            nw, nh = max(1, int(w * k)), max(1, int(h * k))
+            if frame is not None:
+                if (nw, nh) != (w, h):
+                    frame.scale(None, nw, nh)
+            else:
+                layer = _fit_layer(dmd, layer, nw, nh)     # a clip: always, its frames may not be the size they say
+            layer.set_target_position((W - nw) // 2, (H - nh) // 2)
+            return layer
+
+        def clip_over(self):
+            v = self.clip
+            if v is None:
+                return False
+            n = getattr(v, "frame_count", None) or getattr(getattr(v, "movie", None), "frame_count", None)
+            fp = getattr(v, "frame_pointer", None)
+            return bool(n) and fp is not None and fp >= int(n) - 1
+
+        def mode_tick(self):
+            try:
+                self.tick(time.time())
+            except Exception:
+                log("attract items: %s" % traceback.format_exc())
+
+        def tick(self, t):
+            page = _state.get("page")
+            page_open = page is not None and getattr(page, "open", False)
+            if _in_game(self.game) or _service_on(self.game) or page_open:
+                if self.cur >= 0:
+                    self.stop("the settings page opened" if page_open else
+                              "the service menu opened" if _service_on(self.game) else "the game left attract")
+                self.inside = False
+                return
+            if not self.inside:
+                self.inside, self.next_at = True, t + self.every
+            if self.cur >= 0:
+                ended = self.items[self.cur]["kind"] == 1 and self.clip_over()
+                if t < self.until and not ended:
+                    return
+                nxt = self.cur + 1
+                self.stop("the clip ended" if ended else "its time")
+                while nxt < len(self.items):
+                    if self.begin(nxt, t):
+                        return
+                    nxt += 1
+                self.next_at = t + self.every
+                return
+            if t < self.next_at:
+                return
+            for i in range(len(self.items)):
+                if self.begin(i, t):
+                    return
+            self.next_at = t + self.every
+    return PadAttract
 
 
 # ============================================================================ the mode files
 #: keys a mode file may give on several lines (PAD-1508), newline-joined as mkjjpmodes.py reads them
-REPEATABLE = {"shot_points": 8, "start_also": 3, "sound_at": 8, "penalty": 8}
+REPEATABLE = {"shot_points": 8, "start_also": 3, "sound_at": 8, "penalty": 8, "attract_item": 16, "online": 8}  # online: PAD-2137
 
 
 def parse(text, into=None):
@@ -281,6 +2496,10 @@ def load_modes(game, d):
         spike2_rules(game, fn, m, cfg)
         m["dir"] = d
         lamps_coils_balls(game, fn, m, cfg)
+        # PAD-2130: the values as written; each start scales them for the player up
+        m["base"] = dict((k, m[k]) for k in ("seconds", "complete", "ball_save", "mb_save", "start_count"))
+        m["hc_off"] = (cfg.get("use_handicap") or "yes").strip().lower() == "no"
+        m["online"] = online_lines(fn, cfg.get("online", ""))      # PAD-2137
         if cfg.get("video_mode"):            # PAD-1675: a video mode (padvideo_proc.py)
             m["vmode"] = PV.read_files(d, cfg["video_mode"])
             m["cooldown"] = max(int(m.get("cooldown") or 0), 5)
@@ -559,10 +2778,13 @@ def _runtime_class(base):
             self.last_running = None
             self.extra_seen = -1
             self.rules_at = 0.0
+            self.co_cur, self.co_banner_until, self.co_sc, self.co_n = None, 0.0, [0, 0, 0, 0], 0   # PAD-2137
             seen = []
             self.blocks = PBK.Player(PBK.Host(self, {"log": log, "award": pad_award, "balls": _balls_in_play,
                                                      "player": _player_index, "item": _item, "priority": PRIORITY,
-                                                     "running": _running_modes}), modes)
+                                                     "running": _running_modes,
+                                                     "side": lambda g: self.pad_side_key()}), modes)
+            self.blocks.store = SAVED["store"]                         # PAD-2133: None when the row is off
             want_all = any("valid_playfield" in m.get("start_on", ()) for m in modes) or any(
                 m["blocks"].any_switch() for m in self.blocks.modes)
             names = list(_switch_names(game).values()) if want_all else []
@@ -628,6 +2850,18 @@ def _runtime_class(base):
         def evt_game_starting(self):
             self.ball_live = False
             self.pad_ball_over = True
+            self.pr_game_start()                                       # PAD-2132
+            COMP["game"] = COMP["row"] if COMP["on"] else 0            # PAD-2131: latched for the game
+            if COMP["on"]:
+                log("competition: game start - %s" % ("On: no handicap, no co-op, the draws seeded at each ball"
+                                                      if COMP["game"] else "Off: a standard game"))
+            COOP["game"] = COOP["style"] if COOP["on"] and not COMP["game"] else 0   # PAD-2137: latched for the game
+            self.co_cur, self.co_banner_until, self.co_sc, self.co_n = None, 0.0, [0, 0, 0, 0], 0
+            if COOP["on"]:
+                log("co-op: game start - %s" % ("Co-op: the players are one team" if COOP["game"] == 1 else
+                                                 "Teams: players 1 and 3 against 2 and 4" if COOP["game"] == 2 else
+                                                 "Off: each player for themselves"))
+            self.pad_feed("game_start")
             tr = _state["trace"]
             if tr is not None:
                 try:
@@ -637,9 +2871,10 @@ def _runtime_class(base):
             for m in self.pad_modes:
                 self.pad_stop(m, "")
                 m["hits"] = 0
-                m.update(combo_at=0, ran_game=False, score_fired=set(), runs_game=0, ended_at=0.0)
+                m.update(combo_at=0, ran_game=False, score_fired=set(), runs_game=0, ended_at=0.0, side_st={})
                 for a in m.get("start_also", ()):
                     a["got"] = 0
+            saved_check("a game start")                                # PAD-2133: before the saved values are read
             self.blocks.game_start()
             log("game starting: start counts reset")
 
@@ -647,12 +2882,18 @@ def _runtime_class(base):
             self.ball_live = True
             self.pad_ball_over = False
             g = self.game
+            self.pr_last_ball()                                        # PAD-2132: a practice ball is the last
             ball, of = to_int(str(getattr(g, "ball", 0)), 0), to_int(str(getattr(g, "balls_per_game", 0)), 0)
             log("ball starting (ball %s of %s, player %d)" % (ball, of, _player_index(g) + 1))
+            self.pad_feed("ball_start", _player_index(g) + 1, ball)
+            seed = comp_reseed(ball)                # PAD-2131: every player's ball n draws alike
+            if seed is not None:
+                log("competition: ball %d - the game's random draws reseeded (seed %d)" % (ball, seed))
             self.valid_seen = False
             self.mb_since, self.mb_was = 0.0, False
             self.last_running = None
             self.extra_seen = -1
+            self.pad_side_turn()                    # PAD-2137: the side up's progress
             self.blocks.ball_start()
             for m in self.pad_modes:
                 m["ran_ball"], m["combo_at"] = False, 0
@@ -672,19 +2913,216 @@ def _runtime_class(base):
                 log("points scale: game.score(1000) scored %r (score %r -> %r, multiplier %r)" % (
                     got, before, pad_score(self.game), getattr(self.game, "multiplier", 1)))
                 self.write_port(got)
+            self.pad_coop_scores()
+            if COOP["game"] and self.co_n >= 2:     # PAD-2137: the sides' scores for 4 s
+                self.co_banner_until = time.time() + CO_BANNER
+                t, v = coop_banner(COOP["game"], self.co_sc[:self.co_n])
+                log("co-op: ball start, player %d (side %d) - %s %s" % (
+                    _player_index(g) + 1, self.pad_side(), t, v))
+                self.panel_key = None
+                self.pad_draw()
+            self.pr_ball_start()                    # PAD-2132: the pick starts
+
+        # ------------------------------------------------------------ practice games (PAD-2132)
+        def pr_game_start(self):
+            P = PRACTICE
+            sel = P["sel"] if P["open"] else P["armed"]
+            P.update(armed=0, again_at=0.0, game=None, flip_off=False, started=False, ball_at=0.0, end_at=0.0)
+            if P["on"] and P["en"] and sel > 0:
+                picks = pr_picks(self.pad_modes)
+                if sel <= len(picks):
+                    P["game"] = picks[sel - 1]
+            pg = _state.get("page")
+            if P["open"] and pg is not None:
+                pg.pr_close("a practice game" if P["game"] is not None else "a normal game")
+            if P["game"] is not None:
+                log('practice: "%s" picked - a practice game (ball save %d s, auto quit %d s)' % (
+                    pr_label(P["game"]), P["save"], P["quit"]))
+
+        def pr_last_ball(self):
+            P = PRACTICE
+            if P["game"] is None:
+                return
+            g = self.game
+            ball = to_int(str(getattr(g, "ball", 0)), 0)
+            if P["old_balls"] is None:
+                P["old_balls"] = getattr(g, "balls_per_game", None)
+            if ball > 0:
+                g.balls_per_game = ball
+                log("practice: the player's last ball (ball %d, the game had %s)" % (ball, P["old_balls"]))
+
+        def pr_ball_start(self):
+            P = PRACTICE
+            m = P["game"]
+            if m is None:
+                return
+            now = time.time()
+            P.update(ball_at=now, flip_at=now, end_at=0.0, started=False)
+            if not m["running"]:
+                self.pad_start(m)
+            if P["save"] > 0:
+                self.pad_ball_save(m, P["save"])
+
+        def pr_tick(self, now):
+            P = PRACTICE
+            m = P["game"]
+            if m is None or P["ball_at"] <= 0 or P["flip_off"] or not self.ball_live:
+                return
+            if m["running"]:
+                P["started"] = True
+            if not P["end_at"] and ((P["started"] and not m["running"]) or
+                                    (not P["started"] and now - P["ball_at"] >= PR_START_WAIT)):
+                P["end_at"] = now
+                log("practice: %s %s - the flippers go off in %g s" % (
+                    pr_label(m), "is over" if P["started"] else "did not start", PR_END_QUIET))
+            why = None
+            if P["end_at"] and now - P["end_at"] >= PR_END_QUIET:
+                why = "the mode is over"
+            elif P["quit"] > 0 and now - P["flip_at"] >= P["quit"]:
+                why = "no flipper for %d s" % P["quit"]
+            if why is None:
+                return
+            P["flip_off"] = True
+            try:
+                self.game.enable_flippers(False)
+            except Exception:
+                log("practice: the flippers would not go off: %s" % traceback.format_exc())
+            log("practice: %s - the flippers are off, the ball drains" % why)
+
+        def pr_ball_end(self):
+            P = PRACTICE
+            P["ball_at"] = 0.0
+            if not P["flip_off"]:
+                return
+            P["flip_off"] = False
+            try:
+                self.game.enable_flippers(True)
+            except Exception:
+                pass
+
+        def pr_game_end(self):
+            P = PRACTICE
+            if P["game"] is None:
+                return
+            self.pr_ball_end()
+            try:
+                self.game.enable_flippers(True)
+            except Exception:
+                pass
+            if P["old_balls"] is not None:
+                try:
+                    self.game.balls_per_game = P["old_balls"]
+                except Exception:
+                    pass
+                P["old_balls"] = None
+            log("practice: the practice game is over (not posted)")
+            P["again"], P["again_at"] = P["game"], time.time() + PR_AGAIN
+
+        # ------------------------------------------------------------ co-op and teams (PAD-2137)
+        def pad_side(self):
+            """The side of the player up: 1 in co-op, 1 or 2 in teams, else the player (1-4)."""
+            return coop_team(COOP["game"], _player_index(self.game) + 1)
+
+        def pad_side_key(self):
+            """What per-player progress is kept under: the player index (0-3) with co-op off, else the side."""
+            return ("side", self.pad_side()) if COOP["game"] else _player_index(self.game)
+
+        def pad_coop_scores(self):
+            """The players' scores (the highest seen: a game empties its players as it ends) and their count."""
+            sc = _all_scores(self.game)
+            self.co_n = max(self.co_n, min(4, len(sc)))
+            for i, v in enumerate(sc[:4]):
+                if v > self.co_sc[i]:
+                    self.co_sc[i] = v
+            return self.co_sc
+
+        def pad_side_score(self):
+            """start_score's score: the player's, or in co-op and teams the side's added up."""
+            if not COOP["game"]:
+                return pad_score(self.game)
+            sc = list(self.pad_coop_scores())
+            p = _player_index(self.game)
+            if 0 <= p < 4:
+                sc[p] = max(sc[p], to_int(str(pad_score(self.game)), 0))
+            return side_scores(COOP["game"], sc[:max(self.co_n, p + 1)]).get(self.pad_side(), 0)
+
+        SIDE_KEYS = ("hits", "combo_at", "combo_time", "ran_game", "runs_game", "ended_at")
+
+        def pad_side_turn(self):
+            """Teams: a ball of the other side's puts its progress up (each mode's start count, start_also hits,
+            combo, start_once / start_max marks, cooldown).  Co-op shares one side, as the game's players do."""
+            if COOP["game"] != 2:
+                self.co_cur = None
+                return
+            side = self.pad_side()
+            if side == self.co_cur:
+                return
+            for m in self.pad_modes:
+                st = m.setdefault("side_st", {})
+                if self.co_cur is not None:
+                    st[self.co_cur] = (dict((k, m.get(k)) for k in self.SIDE_KEYS),
+                                       [a["got"] for a in m.get("start_also", ())])
+                kept, got = st.get(side, ({"hits": 0, "combo_at": 0, "combo_time": 0, "ran_game": False,
+                                           "runs_game": 0, "ended_at": 0.0}, None))
+                m.update(kept)
+                for i, a in enumerate(m.get("start_also", ())):
+                    a["got"] = got[i] if got and i < len(got) else 0
+            if self.co_cur is not None:
+                log("teams: side %d up - its modes' progress (was side %d's)" % (side, self.co_cur))
+            self.co_cur = side
+
+        def pad_online(self, m, when, sw=None):
+            """A mode's online lines for *when* (start, shot, won, end): add to the score feed's counts."""
+            fd = _state.get("feed")
+            for w, count, n, only in m.get("online") or ():
+                if w != when or (when == "shot" and only and only != sw):
+                    continue
+                if fd is not None and fd.online_add(count, n):
+                    log('"%s": online %s: %s %+d (now %d)' % (m["name"], when, count, n, fd.counts.get(count, 0)))
 
         def evt_ball_saved(self):
             self.pad_event("ball_saved")
 
         def evt_ball_ending(self, args=None):
+            self.pad_feed("ball_end")
             self.pad_trace_ball()
             self.blocks.ball_end()
             self.pad_stop_all("the ball ended")
+            self.pr_ball_end()                          # PAD-2132
 
         def evt_tilt_ball_ending(self):
+            self.pad_feed("ball_end")
             self.pad_trace_ball()
             self.blocks.ball_end()
             self.pad_stop_all("the ball ended (tilt)")
+            self.pr_ball_end()                          # PAD-2132
+
+        def pad_feed(self, what, player=0, ball=0):
+            """PAD-2101: the score feed's view of the game (make_feed), when scorefeed.cfg asks for it."""
+            fd = _state.get("feed")
+            if fd is None:
+                return
+            try:
+                g = self.game
+                sc, n = _all_scores(g), len(_items(getattr(g, "players", None)))
+                if what == "game_start":
+                    fd.game_start()
+                    fd.coop = COOP["game"]                  # PAD-2137: "cooperation" / "team" with 2+ players
+                    fd.comp = COMP["game"]                  # PAD-2131: "competition"
+                elif what == "ball_start":
+                    fd.ball_start(player, to_int(str(ball), 0), sc, n)
+                elif what == "ball_end":
+                    if not getattr(self, "pad_feed_ball_over", False):     # a tilt's ball ends by both events
+                        self.pad_feed_ball_over = True
+                        fd.ball_end(sc, n)
+                elif what == "game_end":
+                    fd.game_end(sc, n)
+                else:
+                    fd.tick(sc, n)
+                if what == "ball_start":
+                    self.pad_feed_ball_over = False
+            except Exception:
+                log("score feed: %s: %s" % (what, traceback.format_exc()))
 
         def pad_trace_ball(self):
             """The input trace's ball end, once a ball (a tilt's ball ends by both events)."""
@@ -701,7 +3139,18 @@ def _runtime_class(base):
             self.pad_stop_all("slam tilt" if slam else "tilt")
 
         def evt_game_ending(self):
-            self.pad_stop_all("the game ended")
+            self.pad_stop_all("the game ended")         # PAD-2137: a mode's end counts go in the report
+            self.blocks.game_end()                      # PAD-2133: the last player's saved values
+            self.pad_coop_scores()
+            self.pad_feed("game_end")
+            self.pr_game_end()                          # PAD-2132: after the feed, which posts no practice game
+            if COOP["game"]:
+                try:
+                    COOP["result"] = coop_result(COOP["game"], self.co_sc[:self.co_n], self.co_n)
+                    if COOP["result"] is None:
+                        log("co-op: game over - one player: no team result")
+                except Exception:
+                    log("co-op: the game's result: %s" % traceback.format_exc())
             tr = _state["trace"]
             if tr is not None:
                 try:
@@ -745,7 +3194,7 @@ def _runtime_class(base):
                         also = self.pad_also(m, sw.name)
                         if not m["running"] and sw.name in m["start"]:
                             self.pad_fire(m, "start switch %s hit" % sw.name, switch=True)
-                        elif also and not m["running"] and m["hits"] >= m["start_count"]:
+                        elif also and not m["running"] and m["hits"] >= self.pad_need(m):
                             self.pad_fire(m, "start_also met on %s" % sw.name, switch=True, count=False)
                     if self.blocks.modes:            # PAD-2039: shot, switch and combo blocks, the lit switch
                         self.blocks.switch(sw.name, ran)
@@ -821,10 +3270,11 @@ def _runtime_class(base):
             if no:
                 log("%s: %s - not counted (%s)" % (m["name"], why, no))
                 return
-            if count and m["hits"] < m["start_count"]:
+            need = self.pad_need(m)
+            if count and m["hits"] < need:
                 m["hits"] += 1
-                log("%s: %s (%d of %d)" % (m["name"], why, m["hits"], m["start_count"]))
-            if m["hits"] >= m["start_count"]:
+                log("%s: %s (%d of %d)" % (m["name"], why, m["hits"], need))
+            if m["hits"] >= need:
                 waiting = [a for a in m.get("start_also", ()) if a["got"] < a["count"]]
                 if switch and waiting:
                     log("%s: start shots made - waiting for %d start_also line(s)" % (m["name"], len(waiting)))
@@ -861,11 +3311,15 @@ def _runtime_class(base):
                 return
             self.rules_at = now
             g = self.game
-            player, score = _player_index(g), pad_score(g)
+            player = self.pad_side_key()           # PAD-2137: in co-op and teams the side, by its total
+            score = self.pad_side_score() if any(m.get("start_score", 0) > 0 for m in self.pad_modes) else 0
+            if COOP["game"]:
+                self.pad_coop_scores()
             for m in self.pad_modes:
                 if m.get("start_score", 0) > 0 and score >= m["start_score"] and player not in m["score_fired"]:
                     m["score_fired"].add(player)
-                    self.pad_fire(m, "start_score %d reached (%d)" % (m["start_score"], score))
+                    self.pad_fire(m, "start_score %d reached (%d%s)" % (
+                        m["start_score"], score, (", side %d's total" % self.pad_side()) if COOP["game"] else ""))
             extra = _extra_balls(g)
             if extra >= 0:
                 if self.extra_seen >= 0 and extra > self.extra_seen:
@@ -900,10 +3354,15 @@ def _runtime_class(base):
                 a["got"] = 0
             for a in m.get("sound_at", ()):
                 a["done"] = False
+            self.pad_levels(m)                     # PAD-2130: the player up's handicap and the difficulty
             m["left"] = float(m["seconds"])
             if m.get("blocks") is not None:        # PAD-2039: a run starts with its own title and music
                 m["title"], m["music"] = m["title0"], m["music0"]
-            log("%s: STARTED (%s)" % (m["name"], ("%d s" % m["seconds"]) if m["seconds"] > 0 else "until the ball ends"))
+            log("%s: STARTED (%s)%s" % (m["name"], ("%d s" % m["seconds"]) if m["seconds"] > 0 else "until the ball ends",
+                                        (" for side %d, start %d this game" % (self.pad_side(), m["runs_game"]))
+                                        if COOP["game"] else ""))
+            m["end_why"] = None
+            self.pad_online(m, "start")                # PAD-2137
             self.pad_sound(m, "sound_start")
             m.update(mb_served=False, mb_at=0.0, one_since=0.0, added=0)
             self.pad_music(m, True)
@@ -928,6 +3387,36 @@ def _runtime_class(base):
             if m.get("blocks") is not None:
                 self.blocks.started(m)
             self.pad_draw()
+
+        # ------------------------------------------------------------ handicap and difficulty (PAD-2130)
+        def pad_need(self, m):
+            """The start count for the player up."""
+            b = m.get("base") or {}
+            n = b.get("start_count", m["start_count"])
+            if n <= 1 or m.get("hc_off"):
+                return n
+            h, d = level_of(_player_index(self.game))
+            return level_scale(n, h, d, True)
+
+        def pad_levels(self, m):
+            """Scale m's clock, shots to finish and ball saves for the player up, from the values as written."""
+            b = m.get("base")
+            if not b:
+                return
+            for k in ("seconds", "complete", "ball_save", "mb_save"):
+                m[k] = b[k]
+            if not (LEVELS["hc_on"] or LEVELS["df_on"]) or m.get("hc_off"):
+                return
+            p = _player_index(self.game)
+            h, d = level_of(p)
+            m["seconds"] = level_scale(b["seconds"], h, d)
+            m["complete"] = level_scale(b["complete"], h, d, True)
+            m["ball_save"] = min(120, level_scale(b["ball_save"], h, d))
+            m["mb_save"] = min(120, level_scale(b["mb_save"], h, d))
+            log('"%s": player %d handicap %+d, difficulty %s: %d s (%d), shots to finish %d (%d), starts %d (%d), '
+                'ball save %d s (%d), multiball save %d s (%d)' % (
+                    m["name"], p + 1, h, DF_NAMES[d], m["seconds"], b["seconds"], m["complete"], b["complete"],
+                    self.pad_need(m), b["start_count"], m["ball_save"], b["ball_save"], m["mb_save"], b["mb_save"]))
 
         # PAD-1675: what a video mode's play asks of the runtime
         def pad_award_points(self, points):
@@ -975,6 +3464,7 @@ def _runtime_class(base):
             log("%s: shot %d%s on %s: %d points (player score %s)" % (
                 m["name"], m["made"], (" of %d" % m["complete"]) if m["complete"] > 0 else "", name, got,
                 pad_score(self.game)))
+            self.pad_online(m, "shot", name)           # PAD-2137
             if not m.get("shot_every") or m["made"] % m["shot_every"] == 0:
                 self.pad_sound(m, "sound_shot")
             self.pad_coil(m, "coil_shot")
@@ -991,6 +3481,7 @@ def _runtime_class(base):
                 log("%s: COMPLETED, bonus %d, mode total %d" % (m["name"], bonus, m["total"]))
                 self.pad_sound(m, "sound_complete")
                 self.pad_coil(m, "coil_complete")
+                m["end_why"] = "completion"
                 self.pad_stop(m, "")
                 return
             self.pad_draw()
@@ -1004,6 +3495,12 @@ def _runtime_class(base):
                 self.layer = None
             m["running"] = False
             m["ended_at"] = time.time()           # cooldown (PAD-1508)
+            ow = m.get("end_why") or why or ""      # PAD-2137: online won / end
+            if ow in ("completion", "won") or ow.startswith("end shot") or (
+                    ow == "time ran out" and not m.get("end_shots") and m.get("complete", 0) <= 0):
+                self.pad_online(m, "won")
+            self.pad_online(m, "end")
+            m["end_why"] = None
             for x in self.pad_modes:              # a mode inside this one ends with it (PAD-1508)
                 if x.get("inside_mode") is m and x["running"]:
                     self.pad_stop(x, "the mode it runs inside ended")
@@ -1033,9 +3530,12 @@ def _runtime_class(base):
                 now = time.time()
                 dt = 0.0 if self.last_tick is None else min(1.0, now - self.last_tick)
                 self.last_tick = now
+                if _state.get("feed") is not None:
+                    self.pad_feed("tick")
                 if self.voices:
                     self.pad_watch_voices()
                 self.pad_rules(now)
+                self.pr_tick(now)                           # PAD-2132
                 for m in self.pad_modes:
                     if m["running"] and m["seconds"] > 0 and not (m.get("mb_served") and m.get("mb_on")):
                         m["left"] -= dt
@@ -1052,6 +3552,8 @@ def _runtime_class(base):
                     held = m.get("held")
                     if held and now >= held[1]:
                         self.pad_unhold(m)
+                if self.co_banner_until and now >= self.co_banner_until:     # PAD-2137: the banner's 4 s are up
+                    self.pad_draw()
                 if self.blocks.modes:                 # PAD-2039
                     self.blocks.tick()
                     if self.panel_key is None and self.shown is not None and self.shown["running"]:
@@ -1300,6 +3802,11 @@ def _runtime_class(base):
                 if entry is None:
                     log("%s: %s %s: no such sound in this game" % (m["name"], key, name))
                     return
+                if not hasattr(snd, "play_voice"):     # PAD-2155: American Pinball's older procgame:
+                    snd.play(name)                     # play() routes a voice to its own channel itself
+                    log("%s: %s %s played (game.sound.play, %s)" % (m["name"], key, name,
+                                                                 "a voice" if _is_voice(snd, entry) else "an effect"))
+                    return
                 if entry.get("is_voice"):
                     busy = _voice_busy()
                     snd.play_voice(name)
@@ -1380,8 +3887,8 @@ def _runtime_class(base):
             if not (m.get("picture") or m.get("video")) or unity_client(self.game) is not None:
                 return
             out = []
-            sw = int(getattr(self.game, "display_width", 1280) or 1280)
-            sh = int(getattr(self.game, "display_height", 720) or 720)
+            sw = _display_size(self.game)[0]
+            sh = _display_size(self.game)[1]
             try:
                 from procgame import dmd
             except Exception:
@@ -1417,8 +3924,8 @@ def _runtime_class(base):
             if frame is not None:
                 if (nw, nh) != (w, h):
                     frame.scale(None, nw, nh)
-            elif (nw, nh) != (w, h):
-                layer = dmd.ScaledLayer(nw, nh, layer)
+            else:
+                layer = _fit_layer(dmd, layer, nw, nh)     # a video: always, its frames may not be the size they say
             layer.set_target_position(bx + (bw - nw) // 2, by + (bh - nh) // 2)
             return layer
 
@@ -1447,6 +3954,20 @@ def _runtime_class(base):
 
         def _pad_draw(self, timer_only):
             m = self.shown
+            if self.co_banner_until and (m is None or not m["running"]):
+                if time.time() < self.co_banner_until:      # PAD-2137: the sides' scores at a ball's start
+                    if self.panel_key != ("coop",):
+                        self.panel_key = ("coop",)
+                        t, v = coop_banner(COOP["game"], self.co_sc[:self.co_n])
+                        fake = {"cfg": {"panel": "top"}, "title": t, "total": v}
+                        tcp = unity_client(self.game)
+                        if tcp is not None:
+                            unity_panel(tcp, fake, -1)
+                            self.unity_sent = time.time()
+                        else:
+                            self.layer = panel_layer(self.game, fake, -1)
+                    return
+                self.co_banner_until, self.panel_key = 0.0, None
             if m is not None and m["running"] and m["cfg"].get("panel", "middle") == "none" and m.get("media_layers") \
                     and unity_client(self.game) is None:
                 if self.panel_key != ("media", m["file"]):
@@ -1485,8 +4006,7 @@ def _runtime_class(base):
             if not media:
                 return panel
             from procgame import dmd
-            return dmd.GroupedLayer(int(getattr(self.game, "display_width", 1280) or 1280),
-                                    int(getattr(self.game, "display_height", 720) or 720),
+            return dmd.GroupedLayer(_display_size(self.game)[0], _display_size(self.game)[1],
                                     media + ([panel] if panel is not None else []), opaque=False)
 
         # ------------------------------------------------------------ the port report
@@ -1708,6 +4228,287 @@ def make_trace(title, mode_dir):
     return tr
 
 
+# ============================================================================ the score feed (PAD-2101)
+# The Network tab's Score feed: pad/modes/scorefeed.cfg (pinball_decryptor/plugins/mode_feed.py) names the owner's
+# server; each game's final scores are posted there as Stern's are (PAD-1204), and with ``live`` each thing that
+# happens while it is played (PAD-1575).  A thread of its own posts, one at a time (HTTP/1.0): a report gets up to 3
+# tries 10 s apart, 5 s each; a live event one try of 1.5 s, and one not taken holds the next ones back 5 s.  The
+# game never waits.
+FEED_CFG = "scorefeed.cfg"
+
+
+def _json_str(v):
+    return json.dumps(v if v is None else (v if isinstance(v, type(u"")) else str(v).decode("utf-8", "replace")
+                                            if sys.version_info[0] < 3 else str(v)))
+
+
+class Feed(object):
+    TRIES, GAP, WAIT, LIVE_WAIT, LIVE_HOLD, SCORE_GAP = 3, 10.0, 5.0, 1.5, 5.0, 1.0
+
+    def __init__(self, url, host, port, path, title, port_name, live):
+        import threading
+        self.url, self.host, self.port, self.path = url, host, port, path
+        self.title, self.port_name, self.live = title, port_name, live
+        self.games = self.seq = 0
+        self.in_game = False
+        self.scores, self.players, self.player, self.ball = [0, 0, 0, 0], 0, 0, 0
+        self.challenge = None
+        self.coop = 0                       # PAD-2137: the game's co-op style (1 co-op, 2 teams), set at its start
+        self.comp = 0                       # PAD-2131: a competition game, set at its start
+        self.campaign = self.team = self.machine = self.key = ""      # PAD-2137: online co-op (make_feed)
+        self.counts, self.count_order, self.counts_full_said = {}, [], False
+        self.score_at, self.hold_until = 0.0, 0.0
+        self.t0 = time.time()
+        self.queue = []
+        self.cv = threading.Condition()
+        th = threading.Thread(target=self._run, name="pad-score-feed")
+        th.daemon = True
+        th.start()
+
+    # -------------------------------------------------------------- what the game does
+    def game_start(self, challenge=None):
+        if self.in_game:
+            log("score feed: game %d started over before its end - not reported" % self.games)
+        self.games += 1
+        self.in_game = True
+        self.scores, self.players, self.player, self.ball = [0, 0, 0, 0], 1, 0, 0
+        self.challenge = challenge
+        self.coop = 0
+        self.comp = 0
+        self.counts, self.count_order, self.counts_full_said = {}, [], False     # PAD-2137: each game from nothing
+        self._live("game_start")
+
+    def ball_start(self, player, ball, scores, players):
+        if not self.in_game:
+            return
+        self.read(scores, players)
+        was = self.player
+        self.player, self.ball = player, ball
+        if was and player != was:
+            self._live("player_change")
+        self._live("ball_start")
+
+    def ball_end(self, scores, players):
+        if self.in_game:
+            self.read(scores, players)
+            self._live("ball_end")
+
+    def tick(self, scores, players):
+        """Each tick in a game: the scores, and a live ``score`` event at most once a second while they change."""
+        if self.in_game and self.read(scores, players) and self.live and time.time() - self.score_at >= self.SCORE_GAP:
+            self._live("score")
+
+    def game_end(self, scores, players):
+        if not self.in_game:
+            return
+        self.read(scores, players)
+        self.in_game = False
+        if PRACTICE["game"] is not None:                 # PAD-2132
+            log("score feed: game %d was a practice game - not posted" % self.games)
+            return
+        self._live("game_end")
+        body = self.report_json()
+        self._put(("report", self.games, body))
+
+    def read(self, scores, players):
+        """Keep the highest score seen for each player (a game empties its players as it ends); True if one rose."""
+        rose = False
+        for n, v in enumerate((scores or [])[:4]):
+            v = to_int(str(v), 0)
+            if v > self.scores[n]:
+                self.scores[n], rose = v, True
+        self.players = max(self.players, min(4, int(players or 0)), len([v for v in self.scores if v > 0]))
+        return rose
+
+    # -------------------------------------------------------------- what it posts
+    def _scores(self):
+        return "[%s]" % ",".join(str(v) for v in self.scores[:max(1, self.players)])
+
+    def _time(self):
+        t = int(time.time())
+        return str(t) if t > 1000000000 else "null"
+
+    def game_type(self):
+        if self.challenge:
+            return "challenge"
+        if getattr(self, "comp", 0):                                  # PAD-2131: Stern's word
+            return "competition"
+        if self.coop and self.players >= 2:              # PAD-2137: Stern's words
+            return "cooperation" if self.coop == 1 else "team"
+        return "standard"
+
+    def report_json(self):
+        body = ('{"source":"PAD score feed","game":%s,"port":%s,"game_number":%d,"game_type":"%s","challenge":%s,'
+                '"time":%s,"players":%d,"scores":%s,"insider":null}' % (
+                    _json_str(self.title), _json_str(self.port_name), self.games,
+                    self.game_type(), _json_str(self.challenge), self._time(),
+                    max(1, self.players), self._scores()))
+        return online_json(body, self.campaign, self.team, self.machine, self.key,
+                           [(k, self.counts[k]) for k in self.count_order])
+
+    def online_add(self, name, n):
+        """PAD-2137: add *n* to this game's count *name* (a mode's online line); False when it is not kept (no game
+        in play, a bad name, or this game has 8 counts already)."""
+        if not self.in_game:
+            return False
+        if not _ONLINE_NAME.match(name or "") or (name not in self.counts and len(self.counts) >= ONLINE_MAX):
+            if not self.counts_full_said:
+                self.counts_full_said = True
+                log('online co-op: count "%s" not kept - %s' % (
+                    (name or "")[:30], "this game has 8 counts already" if _ONLINE_NAME.match(name or "")
+                    else "a count's name is letters, digits, _ - ."))
+            return False
+        if name not in self.counts:
+            self.counts[name] = 0
+            self.count_order.append(name)
+        self.counts[name] += int(n)
+        return True
+
+    def live_json(self, event):
+        self.seq += 1
+        return ('{"source":"PAD score feed","event":"%s","seq":%d,"game":%s,"game_number":%d,"ms":%d,"time":%s,'
+                '"players":%d,"player":%d,"ball":%d,"scores":%s}' % (
+                    event, self.seq, _json_str(self.title), self.games, int((time.time() - self.t0) * 1000),
+                    self._time(), max(1, self.players), max(1, self.player), self.ball, self._scores()))
+
+    def _live(self, event):
+        if not self.live:
+            return
+        if event == "score":
+            self.score_at = time.time()
+        self._put(("live", event, self.live_json(event)))
+
+    def _put(self, item):
+        with self.cv:
+            if len(self.queue) >= 64:                       # full: the oldest live event makes room
+                for i, q in enumerate(self.queue):
+                    if q[0] == "live":
+                        del self.queue[i]
+                        break
+                else:
+                    if item[0] == "live":
+                        return
+            self.queue.append(item)
+            self.cv.notify()
+
+    def post(self, body, wait):
+        """(status, why): one HTTP/1.0 POST of *body*; status 0 when no answer."""
+        import socket
+        s = None
+        try:
+            s = socket.create_connection((self.host, self.port), wait)
+            s.settimeout(wait)
+            data = body.encode("utf-8") if not isinstance(body, bytes) else body
+            host = self.host if self.port == 80 else "%s:%d" % (self.host, self.port)
+            s.sendall(("POST %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: PAD-score-feed\r\nContent-Type: "
+                       "application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (
+                           self.path, host, len(data))).encode("ascii") + data)
+            got = b""
+            while b"\r\n" not in got and len(got) < 256:
+                c = s.recv(256)
+                if not c:
+                    break
+                got += c
+            line = got.split(b"\r\n")[0].decode("latin-1")
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].startswith("HTTP/") and parts[1].isdigit():
+                return int(parts[1]), line
+            return 0, "no HTTP answer"
+        except Exception as e:                              # noqa: BLE001 - said in the log, never raised
+            return 0, str(e) or e.__class__.__name__
+        finally:
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:                           # noqa: BLE001
+                    pass
+
+    def _run(self):
+        while True:
+            with self.cv:
+                while not self.queue:
+                    self.cv.wait()
+                item = self.queue.pop(0)
+            if item[0] == "live":
+                if time.time() < self.hold_until:
+                    continue
+                st, why = self.post(item[2], self.LIVE_WAIT)
+                if not 200 <= st < 300:
+                    self.hold_until = time.time() + self.LIVE_HOLD
+                    log("score feed: a live event not taken - %s (the next ones wait 5 s)" % why)
+                continue
+            _k, number, body = item
+            for n in range(1, self.TRIES + 1):
+                st, why = self.post(body, self.WAIT)
+                if 200 <= st < 300:
+                    log("score feed: game %d posted to %s (HTTP %d): %s" % (number, self.url, st, body))
+                    break
+                log("score feed: game %d not taken on try %d of %d - %s" % (number, n, self.TRIES, why))
+                if n < self.TRIES:
+                    time.sleep(self.GAP)
+            else:
+                log("score feed: game %d DROPPED after %d tries" % (number, self.TRIES))
+
+
+def online_json(body, campaign, team, machine, key, counts):
+    """PAD-2137: online co-op's fields after a report's "insider", as Stern's (tools/jjp_emu/jjp_feed.c
+    feed_online_json): the campaign, team, machine and join key (with a campaign), then the game's counts (with a
+    campaign, or any count)."""
+    if not campaign and not counts:
+        return body
+    out = body[:-1]
+    if campaign:
+        out += ',"campaign":%s,"team":%s,"machine":%s,"key":%s' % (
+            _json_str(campaign), _json_str(team), _json_str(machine), _json_str(key))
+    out += ',"counts":{%s}' % ",".join("%s:%d" % (_json_str(k), v) for k, v in counts[:ONLINE_MAX])
+    return out + "}"
+
+
+def make_feed(mode_dir):
+    """The score feed scorefeed.cfg in the mode folder asks for, or None (no file, ``off``, or an address the
+    machine cannot post to: said in the log)."""
+    path = os.path.join(mode_dir, FEED_CFG)
+    if not os.path.isfile(path):
+        return None
+    url, title, port_name, live, off = "", "", "", False, False
+    online = {"online": "", "team": "", "machine": "", "key": ""}      # PAD-2137: online co-op
+    for raw in _read(path).splitlines():
+        ln = raw.strip()
+        w = ln.split(None, 1)
+        if len(w) == 2 and w[0] in online:
+            online[w[0]] = w[1].strip()[:47 if w[0] == "key" else 31]
+        elif ln.startswith("feed "):
+            url = ln[5:].strip()
+        elif ln.startswith("title "):
+            title = ln[6:].strip()
+        elif ln.startswith("port "):
+            port_name = ln[5:].strip()
+        elif ln == "live":
+            live = True
+        elif ln == "off":
+            off = True
+    if off:
+        log("score feed: off (scorefeed.cfg says so)")
+        return None
+    if not url:
+        log("score feed: scorefeed.cfg names no address - nothing is sent")
+        return None
+    import re
+    m = re.match(r"^http://(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?(/[^\s]*)?$", url)
+    if not m or not all(0 <= int(x) <= 255 for x in m.group(1).split(".")) or not 0 < int(m.group(2) or 80) < 65536:
+        log("score feed: %s is not an http:// address with an IPv4 server - nothing is sent" % url)
+        return None
+    fd = Feed(url, m.group(1), int(m.group(2) or 80), m.group(3) or "/", title or "Spooky game",
+              port_name or "", live)
+    fd.campaign, fd.team, fd.machine, fd.key = online["online"], online["team"], online["machine"], online["key"]
+    _state["feed"] = fd
+    log("score feed: armed - each game's scores to %s%s" % (url, " (and the live events)" if live else ""))
+    if fd.campaign:
+        log('score feed: online co-op - campaign "%s", team "%s", machine "%s"%s' % (
+            fd.campaign, fd.team, fd.machine, ", with a join key" if fd.key else ""))
+    return fd
+
+
 def _closed_now(game, tr):
     """The switches closed now (the contacts, not active: an NC opto with a ball is open), as the board
     says; the ones the trace has seen when it cannot."""
@@ -1812,12 +4613,24 @@ def colour(hexs, default=(255, 255, 255, 255)):
 
 
 def commas(n):
+    if isinstance(n, str):           # PAD-2130: the settings page's values are text
+        return n
     return "{:,}".format(int(n))
+
+
+def _hd(f):
+    """An HD (TrueType) font of the game's: the panel sizes its rows with it. American Pinball's older procgame keeps
+    bitmap DMD fonts beside them (Houdini's "default" is one), which have no name to size by."""
+    return f is not None and hasattr(f, "name") and hasattr(f, "draw")
 
 
 def _font(game, name):
     fonts = getattr(game, "fonts", {}) or {}
-    return fonts.get(name) or fonts.get("default") or (list(fonts.values())[0] if fonts else None)
+    for k in (name, "default"):
+        if _hd(fonts.get(k)):
+            return fonts[k]
+    hd = [k for k in sorted(fonts) if _hd(fonts[k])]
+    return fonts[hd[0]] if hd else None
 
 
 def _fit(font, text, width, size):
@@ -1848,7 +4661,7 @@ def panel_layer(game, m, secs, scr=None):
     (PAD-2039) go under them, and its panel may be hidden to leave only those lines."""
     from procgame import dmd
     cfg = m["cfg"]
-    W, H = int(game.display_width), int(game.display_height)
+    W, H = _display_size(game)
     on = scr is None or scr[0]
     extra = [r for r in blocks_rows(m, secs, scr) if r[0].startswith("line")]
     if not on and not extra:
@@ -1896,6 +4709,19 @@ def _asset_list(game):
         return {}
 
 
+def _is_voice(snd, entry):
+    """A sound of the game's is a voice line: Spooky's procgame keeps a dict per key (is_voice); American Pinball's
+    older one a list of Sound objects, each with its sound_type (PAD-2155)."""
+    if isinstance(entry, dict):
+        return bool(entry.get("is_voice"))
+    mod = sys.modules.get(type(snd).__module__) if snd is not None else None
+    tv = getattr(mod, "TYPE_VOICE", None)
+    try:
+        return tv is not None and any(getattr(x, "sound_type", None) == tv for x in entry)
+    except TypeError:
+        return False
+
+
 def _machine_switches(game):
     """{name: label} from the machine yaml the game loaded (PRSwitches)."""
     cfg = getattr(game, "config", None) or {}
@@ -1911,6 +4737,20 @@ def _machine_switches(game):
 def _switch_order(sw):
     n = getattr(sw, "number", None)
     return (0, n, sw.name) if isinstance(n, int) else (1, 0, sw.name)
+
+
+def _display_size(game):
+    """(width, height) of the game's screen: SkeletonGame's display_width/height, else (American Pinball's older
+    procgame) config.yaml's dmd_dots_w/h, else 1280x720."""
+    w, h = getattr(game, "display_width", 0), getattr(game, "display_height", 0)
+    if not (w and h):
+        try:
+            from procgame import config
+            w = w or config.value_for_key_path("dmd_dots_w", 0)
+            h = h or config.value_for_key_path("dmd_dots_h", 0)
+        except Exception:
+            pass
+    return int(w or 1280), int(h or 720)
 
 
 def port_report(game):
@@ -1931,9 +4771,9 @@ def port_report(game):
                 paths.setdefault(e["key"], "%s/%s" % (kind.lower(), e["file"]))
     snd = getattr(game, "sound", None)
     sounds = getattr(snd, "sounds", {}) or {}
-    voice = sorted(k for k, v in sounds.items() if v.get("is_voice"))
-    effects = sorted(k for k, v in sounds.items() if not v.get("is_voice"))
-    fonts = sorted((getattr(game, "fonts", {}) or {}).keys())
+    voice = sorted(k for k, v in sounds.items() if _is_voice(snd, v))
+    effects = sorted(k for k, v in sounds.items() if not _is_voice(snd, v))
+    fonts = sorted(k for k, f in (getattr(game, "fonts", {}) or {}).items() if _hd(f))
     font_files = {}
     hd = (assets.get("Fonts") or {}).get("HDFonts") or ()
     for e in hd:
@@ -1949,13 +4789,14 @@ def port_report(game):
     return {
         "engine": "proc", "runtime": VERSION, "game_class": type(game).__name__,
         "display": ([UNITY_W, UNITY_H] if unity_client(game) is not None else
-                    [int(getattr(game, "display_width", 0)), int(getattr(game, "display_height", 0))]),
+                    list(_display_size(game))),
         "screen": "unity_player" if unity_client(game) is not None else "skeletongame",
         "switches": sw, "switch_ids": dict((s.name, getattr(s, "number", "")) for s in sws),
         "switch_labels": dict((s.name, labels.get(s.name, s.name)) for s in sws),
         "lamps": lamps, "sounds": voice + effects, "voice_lines": len(voice), "sound_paths": paths,
         "music": sorted(getattr(snd, "music", {}).keys()) if hasattr(snd, "music") else [],
         "game_modes": modes, "game_mode_types": types, "fonts": fonts, "font_files": font_files,
+        "coils": sorted(c.name for c in _items(getattr(game, "coils", None) or [])),
     }
 
 

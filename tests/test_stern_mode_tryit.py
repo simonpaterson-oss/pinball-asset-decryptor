@@ -10,6 +10,7 @@ lays out the payload a real one does; the real cards of every ported title run i
 this PC has them (read-only, a second or two each). Desk only.
 """
 
+from tests import stern_cards
 import json
 import os
 
@@ -23,7 +24,7 @@ from pinball_decryptor.plugins.stern import mode_project as MP
 from pinball_decryptor.plugins.stern import mode_runtime as MR
 from pinball_decryptor.plugins.stern import mode_tryit as MT
 
-CARD = r"D:\Pinball\images\Stern\spike2\godzilla_pro-1_15_0_spike2.Release.8G.sdcard.raw"
+CARD = stern_cards.card(r"D:\Pinball\images\Stern\spike2\godzilla_pro-1_15_0_spike2.Release.8G.sdcard.raw")
 GZ = MP.GODZILLA_PRO_1_15
 
 
@@ -762,10 +763,9 @@ def test_the_real_cards_give_a_run_through_writes_code(tmp_path, monkeypatch, ke
     """The real thing, no stand-in: Try it on each ported title's real card image (read-only)
     builds its set with engine.write_overrides in a second or two. The stage carries the
     pinned object, the title's own port and the mode file; the set holds the patched game
-    program where the title has a validator to bypass (every one but Jaws), so the run binds
-    it; Jaws' set holds only the manifest beside the title, so its run takes the object alone
-    (run_game.sh would refuse a set that binds nothing)."""
-    card = os.path.join(SPIKE2_IMAGES, card_name)
+    program on every title, so the run binds it: the validator bypass where the title has one
+    (every one but Jaws) and, since PR #94, the automatic update install turned off on all."""
+    card = stern_cards.in_library(SPIKE2_IMAGES, card_name)
     if not os.path.isfile(card):
         pytest.skip("%s is not here" % card_name)
     pytest.importorskip("numpy")
@@ -790,11 +790,8 @@ def test_the_real_cards_give_a_run_through_writes_code(tmp_path, monkeypatch, ke
     cfg = open(os.path.join(ts.stage_dir, "mode.cfg"), encoding="utf-8").read()
     assert cfg == MP.runtime_cfg(ts.specs[slug], slug)
     assert "spk/index/%s-%s.sidx" % (prof.game_dir, card_version.replace(".", "_")) in ts.files
-    if key == "jaws_le_1_02":
-        assert MT.title_files(ts) == [] and MT.run_env(ts) == ["PAD_MODE_SO=/lib/pad_mode.so"]
-    else:
-        assert MT.title_files(ts) == ["%s/game" % prof.game_dir]
-        assert MT.run_env(ts) == MT.try_env(ts.set_dir)
+    assert MT.title_files(ts) == ["%s/game" % prof.game_dir]
+    assert MT.run_env(ts) == MT.try_env(ts.set_dir)
 
 
 @pytest.mark.skipif(not _bash() or (hasattr(os, "geteuid") and os.geteuid() == 0),

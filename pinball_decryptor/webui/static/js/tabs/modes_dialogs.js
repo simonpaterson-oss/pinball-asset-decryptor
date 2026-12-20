@@ -224,7 +224,8 @@ export function HandicapLevelsDialog({ s, onClose, kind = "levels" }) {
   useEffect(() => { call(rpc.refresh); }, [kind]);
   // a cell: the app's default (its words), the game's own value, or any value the game's own setting offers
   const opts = (r, c) => [{ value: "", label: `app: ${c.default}` }, { value: "own", label: "game's own" },
-    ...Array.from({ length: r.hi - r.lo + 1 }, (_, k) => ({ value: String(r.lo + k), label: String(r.lo + k) }))];
+    ...Array.from({ length: Math.floor((r.hi - r.lo) / (r.step || 1)) + 1 },
+      (_, k) => ({ value: String(r.lo + k * (r.step || 1)), label: String(r.lo + k * (r.step || 1)) }))];
   const ink = pre ? (l) => (/hard/i.test(l) ? "warn-ink" : l === "medium" || l === "Medium" ? "" : "ok-ink")
     : (l) => (l.startsWith("-") ? "warn-ink" : "ok-ink");
   const what = pre ? "preset" : "level";
@@ -235,8 +236,8 @@ export function HandicapLevelsDialog({ s, onClose, kind = "levels" }) {
         title=${`Every ${what} as the app worked it out for this game again.`}>Defaults<//>
       <${Button} onClick=${onClose}>Close<//>`}>
     <div class="small dim wrap">${pre
-      ? `Each column is a preset and each row one of the game's difficulty settings. "app:" marks the app's choice. Pick another value to set your own. Medium is the game's own settings unless you change it. A player's handicap goes on top of the preset.`
-      : `Each column is a level, each row one of the game's own difficulty settings. "app:" is the app's choice; pick the game's own value or any value the setting offers in the service menu instead. Level 0 is always the game's own settings.`}</div>
+      ? `Each column is a preset and each row one of the game's settings, timers included. "app:" marks the app's choice. Pick another value to set your own. Medium is the game's own settings unless you change it. A player's handicap goes on top of the preset.`
+      : `Each column is a level, each row one of the game's own settings. "app:" is the app's choice; pick the game's own value or any value the setting offers in the service menu instead. Level 0 is always the game's own settings.`}</div>
     ${lv.why ? html`<${Note} kind="info">${lv.why}<//>` : null}
     ${grid.length ? html`<div class="modes-hand-grid" style=${`grid-template-columns: minmax(170px, 1fr) repeat(${levels.length}, 136px)`}>
       <span></span>${levels.map((l) => html`<b key=${l} class=${cx("modes-hand-lv", ink(l))}>${label(l)}</b>`)}
@@ -511,7 +512,7 @@ export function CoopCharsDialog({ s, onClose }) {
         ${ch.ceremony ? "Awards video ✓" : "Awards video…"}<//>
       ${ch.ceremony ? html`<${Button} size="xs" kind="ghost" icon="x" title=${ch.drawn ? "No video of your own: the award cards show on a dark blue screen." : "No video of your own: the game's End of Ball Bonus loop plays behind the award cards."}
         onClick=${() => call("modes.coop_ceremony", true)} />` : null}
-      <span class="small dim wrap">${ch.drawn ? (ch.ceremony ? `${ch.ceremony} fills the screen behind the award cards at a co-op game's end. Up to its first ${ch.film_s || 6} seconds play, looped and silent.` : "At a co-op game's end the award cards show on a dark blue screen. Choose a video of your own to play behind them.") : ch.ceremony ? `${ch.ceremony} plays behind the award cards at a co-op game's end, looped and silent, with the final score along the bottom and the score panels, power-up meter and credits line off the screen.` : "At a co-op game's end the award cards show over the game's End of Ball Bonus loop, with the final score along the bottom and the score panels, power-up meter and credits line off the screen. Choose a video of your own to play there instead."}</span>
+      <span class="small dim wrap">${ch.drawn ? (ch.ceremony ? `${ch.ceremony} fills the screen behind the award cards at a co-op game's end. Up to its first ${Math.round((ch.film_s || 120) / 60)} minutes play, looped and silent.` : "At a co-op game's end the award cards show on a dark blue screen. Choose a video of your own to play behind them.") : ch.ceremony ? `${ch.ceremony} plays behind the award cards at a co-op game's end, looped and silent, with the final score along the bottom and the score panels, power-up meter and credits line off the screen.` : "At a co-op game's end the award cards show over the game's End of Ball Bonus loop, with the final score along the bottom and the score panels, power-up meter and credits line off the screen. Choose a video of your own to play there instead."}</span>
     </div>
     <div class="row" style="margin-top:8px; gap:8px">
       <${Button} size="sm" kind="ghost" icon="wave" disabled=${!rows.length || !ch.pick} onClick=${() => call("modes.coop_ceremony_sound", false)}
@@ -549,10 +550,10 @@ export function CoopCharsDialog({ s, onClose }) {
       <span class="small dim wrap">${bm.off || "Each mode's file plays in place of mode 1's while the operator's MUSIC MODE is set to it. Name the modes, or add more, on the Audio tab."}</span>
     </div>` : null}
     <div class="row" style="margin-top:8px; gap:8px">
-      <${Check} checked=${!!ch.bonus} label="Show each teammate's character on their End of Ball Bonus" disabled=${!rows.length || ch.drawn}
+      <${Check} checked=${!!ch.bonus} label="Show each teammate's character on their End of Ball Bonus" disabled=${!rows.length}
         title="Its picture (or video) in a big lit frame in the bottom-right corner, its name across the bottom of the picture, while that teammate's bonus counts."
         onChange=${(v) => call("modes.coop_chars_bonus", v)} />
-      <span class="small dim wrap">${ch.drawn ? "This game keeps its own End of Ball Bonus: the character does not show there." : ch.bonus ? "Its video plays in the frame bottom-right, or its picture shows when it has no video, with its name across the bottom of it. A character with neither keeps the game's own bonus." : ""}</span>
+      <span class="small dim wrap">${ch.drawn ? (ch.bonus ? "Its card shows bottom-right over the game's own bonus, with its video playing in it, or its picture when it has no video. A character with neither shows no card." : "") : ch.bonus ? "Its video plays in the frame bottom-right, or its picture shows when it has no video, with its name across the bottom of it. A character with neither keeps the game's own bonus." : ""}</span>
     </div>
     ${looking && ch.look ? html`<${CoopLook} look=${ch.look} />` : null}
     ${ch.preview ? html`<div class="modes-coop-ch-pv">

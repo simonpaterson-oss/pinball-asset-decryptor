@@ -24,7 +24,8 @@ const GOTO = {
   coop_awards: { tab: "playopts", sub: "coop", sel: ".goto-coop-play" },
   coop_pick_time: { tab: "playopts", sub: "coop", sel: ".goto-coop-play" },
   online_coop: { tab: "playopts", sub: "online", sel: ".goto-online-row" },
-  image_set: { tab: "images", sel: ".unlock-box" },
+  image_set: { tab: "themes", sel: ".themes-body" },
+  themes: { tab: "themes", sel: ".themes-body" },          // Simon (2026-12-16): the Themes tab
   music_mode: { tab: "audio", sel: ".aud-card" },
   music_gain_1: { tab: "audio", sel: ".aud-card" },
   music_gain_2: { tab: "audio", sel: ".aud-card" },
@@ -39,6 +40,13 @@ const GOTO = {
   brightness: { tab: "write", sel: ".goto-picture" },
   saved_progress: { tab: "modes", sel: ".modes-list" },
   video_modes: { tab: "vmodes", sel: ".vm-page" },
+  battle_idle: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_menu: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_rounds: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_combo: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_power: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_allies: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
+  battle_tourney: { tab: "playopts", sub: "battle", sel: ".goto-battle" },
   boot_show: { tab: "multiboot", sel: ".mb-menu" },
   boot_timer: { tab: "multiboot", sel: ".mb-menu" },
   boot_flip: { tab: "multiboot", sel: ".mb-menu" },
@@ -346,7 +354,8 @@ const SET_UP_WHERE = {
   edition: "name the editions on the Write tab (Name the editions...)",
   music_mode: "give a sound more than one music choice on the Audio tab",
   audio_profile: "add a second audio profile at the top of the Audio tab",
-  image_set: "make themes on the Images tab (Themes, under Advanced)",
+  image_set: "make a theme with pictures of its own on the Themes tab",
+  themes: "make themes on the Themes tab",
   online_coop: "set up online co-op on the Network tab",
   saved_progress: "it follows a project that saves progress between games",
   video_modes: "it follows a project with a video mode",
@@ -954,17 +963,27 @@ function MenuMap({ lay, onOpen }) {
       : it.empty ? "Nothing set up for it yet: the stand-in values do nothing"
       : to === "pool" ? "Not in the menu: the machine always uses this value" : "The value the menu row starts at";
     const dis = to === "unused" || (to === "pool" && !it.fixed_ok);
-    return html`<select class="mm-val" value=${String(valueOf(k))} disabled=${dis} title=${why}
+    const start = html`<select class="mm-val" value=${String(Math.min(valueOf(k), labels.length))} disabled=${dis} title=${why}
         onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
         onChange=${(e) => setValue(k, Number(e.target.value))}>
       ${labels.map((l, i) => html`<option key=${i} value=${String(i + 1)}>${l}</option>`)}
+    </select>`;
+    // PAD-2068 (DoomWalrus666): the most the row offers on the machine, picked here (Practice Ball Save's seconds)
+    if (!(it.mosts || []).length) return start;
+    return html`${start}<select class="mm-val mm-most" value=${String(it.most)} disabled=${to === "unused"}
+        title="The most seconds the row offers the operator on the machine"
+        onClick=${(e) => e.stopPropagation()} onMouseDown=${(e) => e.stopPropagation()}
+        onChange=${(e) => call("svcmenu.set_most", k, Number(e.target.value))}>
+      ${it.mosts.map((m) => html`<option key=${m} value=${String(m)}>up to ${m} s</option>`)}
     </select>`;
   };
   const tileEl = (k, to, style, colour) => html`<div key=${k} draggable=${edit !== k}
       class=${cx("mm-tile", "sm-key-" + k, k === "edition" && "fixed",   /* Simon (2026-12-17): found by goTo from the tab it is set on */ flash === k && "flash", drag && drag.key === k && "dragging",
         warning && warning.at === "tile:" + k && "deny",
         drag && over && over.to === "tile:" + k && (over.bad ? "deny-over" : over.how === "after" ? "over-after" : "over-before"),
-        to === "pool" && "in-pool", to === "unused" && "in-off", (info[k] || {}).empty && "mm-blank")}
+        to === "pool" && "in-pool", to === "unused" && "in-off", (info[k] || {}).empty && "mm-blank",
+        // Simon (2026-12-16): "any setting which has been setup - make it have a colour - perhaps a dim green"
+        info[k] && !info[k].empty && !info[k].standin && "mm-setup")}
       title=${[(info[k] || {}).standin ? "A stand-in: this setting is switched off, so its row is in the menu but does nothing.\nSwitch it on where it is set up to make it real."
         : (info[k] || {}).empty ? "Nothing set up for this yet. It can still go in the menu, where it shows 0 and does nothing." : "",
         k === "edition" ? "Edition: lets the operator choose which image a Multi-boot SD card starts when the machine is next turned on." : "",
@@ -1268,6 +1287,13 @@ function LevelScreen({ menu, level, setLevel, onOwn, onSub, colourOf, ed, want }
     : pick ? mine.find((r) => "r" + r.key === pick) : null;
   const row = picked ? (picked.link != null ? { caption: picked.name, help: picked.help || "", link: picked.link, ours: true }
     : { ...picked, ours: true }) : null;
+  // Simon (2026-12-13): a folder the card lists after the settings here (link.after) is drawn below them
+  const linkRow = (l) => html`<button type="button" key=${"l" + l.link}
+      class=${cx("sm-row ours link", (!pick || pick === "l" + l.link) && "on", pick === "l" + l.link && "picked")}
+      style=${colourOf ? { "--pc": colourOf(l.link) } : null}
+      title=${pick === "l" + l.link ? `Open ${l.name}` : `Show ${l.name}'s help. Click again to open it`}
+      onClick=${() => (pick === "l" + l.link ? onSub(l.link) : setPick("l" + l.link))}>
+      <span class="sm-cap">${l.name} ›</span></button>`;
   return html`${up ? html`<div class="row sm-sub-back"><${Button} size="sm" kind="ghost" icon="left"
       onClick=${() => setLevel(up)} title="As the machine's BACK button">Back<//></div>` : null}
     <div class="sm-screen sm-list-screen" aria-label=${lv.title}>
@@ -1279,15 +1305,11 @@ function LevelScreen({ menu, level, setLevel, onOwn, onSub, colourOf, ed, want }
               title=${go ? `Open ${n}` : "The game's own: nothing of the app's here"}
               onClick=${() => (go === "own" ? onOwn() : go && setLevel(go))}><span class="sm-cap">${n}</span></button>`;
         })}
-        ${links.map((l) => html`<button type="button" key=${"l" + l.link}
-            class=${cx("sm-row ours link", (!pick || pick === "l" + l.link) && "on", pick === "l" + l.link && "picked")}
-            style=${colourOf ? { "--pc": colourOf(l.link) } : null}
-            title=${pick === "l" + l.link ? `Open ${l.name}` : `Show ${l.name}'s help. Click again to open it`}
-            onClick=${() => (pick === "l" + l.link ? onSub(l.link) : setPick("l" + l.link))}>
-            <span class="sm-cap">${l.name} ›</span></button>`)}
+        ${links.filter((l) => !l.after).map(linkRow)}
         ${mine.map((r) => html`<button type="button" key=${"r" + r.key} class=${cx("sm-row ours", pick === "r" + r.key && "on picked")}
             title="Show its help" onClick=${() => setPick("r" + r.key)}>
             <span class="sm-cap">${r.caption}</span><span class="sm-val">${r.value}</span></button>`)}
+        ${links.filter((l) => l.after).map(linkRow)}
       </div>
       ${row ? html`<${HelpBox} r=${row} now="" ed=${ed} />`
         : level === "machine" && menu.own_help ? html`<div class="sm-help"><div class="sm-help-text">${menu.own_help}</div></div>` : null}

@@ -491,6 +491,7 @@ class ModeBuild:
     mode_files: list = field(default_factory=list)  # runtime mode file names, slot order
     new_files: list = field(default_factory=list)   # of `files`, the ones a stock card lacks
     port: str = ""                                  # "game.port" in padmode/ when the title's port shipped (item 148)
+    assets: list = field(default_factory=list)      # PAD-2152: [(padmode name, path)] - the drawn screens' set and screens.cfg
 
 
 def mode_file_name(slot):
@@ -570,9 +571,13 @@ def build(project, stock_hud, stock_bank, out_dir, ffmpeg=None, only=None, code=
                for slug, spec in own if spec.screen and prof.can("screen")]
     screens += _code_screens(project, code, prof)
     from . import coop_play as CP                      # PAD-1031: the co-op pick's screens, in the same pass
-    if CP.wants_screens(project, prof):
+    if CP.wants_screens(project, prof) and not prof.drawn_screens:   # PAD-2015: Spike 3's co-op draws its own set
         screens += CP.pick_screens(project, words_for=CP.words_for(project))
         screens += CP.award_screens(project)          # PAD-1028 round 2: the awards on the characters
+    picked = [spec for _slug, spec in own if MP.starts_on_select(spec)]
+    if picked and prof.can("screen"):                  # PAD-2107: MODE SELECT's panel, drawn over the modes' screens
+        from . import mode_menus as MN
+        screens += MN.menu_screens(MP.SELECT_SLUG, [{"title": MP.select_title(picked[0]), "color": MN.COLOR}])
     huds = _code_huds(project, code, prof, hud_font)
     select = _more_scene(project, own, code, prof, stock_select)     # PAD-707: the new monsters' tiles
     if select is not None:
@@ -593,6 +598,14 @@ def build(project, stock_hud, stock_bank, out_dir, ffmpeg=None, only=None, code=
         _build_grafted(project, prof, stock_hud, screens, clips, code_clips, out_dir, ffmpeg,
                        result, write, progress, stock_font)
         clips = code_clips = []
+        screens = []
+    if screens and prof is not None and prof.drawn_screens:
+        # PAD-2152: no HUD scene to graft into (Spike 3) - the runtime draws the screens from a picture set
+        from . import mode_drawn
+        try:
+            result.assets = mode_drawn.write(screens, os.path.join(out_dir, "padmode"))
+        except mode_drawn.DrawnError as e:
+            raise ModeAssetError(str(e)) from None
         screens = []
     if (screens or huds) and not shared:
         hud, _infos = SW.add_screens(stock_hud, screens, font_source=stock_font, huds=huds,
