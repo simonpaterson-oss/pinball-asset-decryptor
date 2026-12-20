@@ -9382,7 +9382,8 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
         and not stock_mode_edits and shader_prof is None
         and not own_clips and not score_edits
         and not (not _is_spike3(disk_f)
-                 and _SvM_off.placeholder_jobs(assets_dir, set(), lambda *_a, **_k: None)))
+                 and _SvM_off.placeholder_jobs(assets_dir, set(), lambda *_a, **_k: None))
+        and not (not _is_spike3(disk_f) and _start_menu_due(assets_dir)))
     if (not audio_edits and not music_edits and not video_edits
             and not image_edits and not texture_edits and not radimg_edits
             and not text_edits and not color_edits and not layout_edits
@@ -9394,7 +9395,11 @@ def _compute_patches_inner(disk_f, parts, assets_dir, log, progress, cancel,
             and not stock_mode_edits and shader_prof is None
             and not own_clips and not score_edits and not wifi_menu
             and not (not _is_spike3(disk_f)
-                     and _SvM_off.placeholder_jobs(assets_dir, set(), lambda *_a, **_k: None))):
+                     and _SvM_off.placeholder_jobs(assets_dir, set(), lambda *_a, **_k: None))
+            # Simon (2026-12-20, the Pro 1.17 proof): Practice Mode, the start menu's rows or a start menu laid out
+            # on the Start menu tab are a change of their own - a project with only those was written as the
+            # stock card
+            and not (not _is_spike3(disk_f) and _start_menu_due(assets_dir))):
         # (PR #40 review: a row ticked on the Service menu tab is a change of its own, a placeholder when the
         # project has nothing behind it yet - the Write tab lists it, so the Write must not say there is nothing)
         raise NothingToWrite(
@@ -14091,6 +14096,18 @@ class _ModeSelectMenu(_MusicModeMenu):
         self.why = str(why).rstrip(".") or "unknown"
         self.log("Practice mode: PRACTICE MODE could not be added to the operator menu (%s), so the card has no "
                  "practice mode." % self.why, "warning")
+
+
+def _start_menu_due(project):
+    """Simon (2026-12-20): whether *project* asks for anything on the start menu - PRACTICE MODE or a start menu row
+    ticked on the Service menu tab, or the game's own entries moved, hidden or laid out on the Start menu tab."""
+    from . import service_menu as _SvM
+    from . import start_menu as _SMn
+    try:
+        on = set(_SvM.on_keys(project))
+    except Exception:                                   # noqa: BLE001 - unreadable: no rows
+        on = set()
+    return bool(_SvM.MSEL_KEY in on or on & set(_SMn.ROW_KEYS) or _own_menu_changed(project))
 
 
 def _own_menu_changed(project):
