@@ -49,3 +49,14 @@ def test_too_many_in_folders_leaves_only_the_last_off(game, tmp_path):
     assert refused and all(v.startswith(MS.ROOM_REFUSAL) for v in refused.values())
     placed = [s.key for s in settings if not MS.is_slot(s) and not MS.is_fixed(s)]
     assert len(placed) >= 20 and len(placed) + len(refused) == len(on)
+
+
+def test_the_finished_write_names_the_ones_left_off():
+    from pinball_decryptor.plugins.stern import engine, pipeline
+    counts = engine._with_stock_modes((0, 0, 0, 0), menu=[("HANDICAP", False)], menu_off=["VIDEO MODES", "DEFAULT STYLE"])
+    parts = pipeline._menu_parts(counts)
+    assert parts == ["1 service menu setting(s) (HANDICAP)"]
+    assert pipeline._menu_left_off_note(counts) == (
+        "\nLeft off because the service menu is full: VIDEO MODES, DEFAULT STYLE. Move some settings to Not used on the "
+        "Service menu tab to make room.")
+    assert pipeline._menu_left_off_note(engine._with_stock_modes((0, 0, 0, 0), menu=[("HANDICAP", False)])) == ""
