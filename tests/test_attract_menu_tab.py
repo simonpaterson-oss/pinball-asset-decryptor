@@ -21,7 +21,7 @@ def test_the_tab_sits_just_above_service_menu():
 
 def test_play_options_no_longer_has_the_two_pages():
     from pinball_decryptor.webui.tabs import playopts as PO
-    assert [s[0] for s in PO.SUBS] == ["handicap", "coop", "online", "flipper"]
+    assert [s[0] for s in PO.SUBS] == ["handicap", "coop", "online", "battle", "insider", "encounters", "flipper"]
 
 
 def test_the_map_is_the_service_menus():
